@@ -1,0 +1,656 @@
+<script>
+  /**
+   * Module_Tunda_DashboardAndExecutiveView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.1.0 OOP Architecture)
+   *
+   * OOP Role: Tunda (IASC / Penundaan Transaksi) Interactive 1-Page Dashboard & Executive Slide
+   * - Interactive hover/tap tooltips & permanent data labels on ALL charts
+   * - Rich filters (Periode, Granularitas Bulanan/Harian, Aging, Modus, Saldo > Rp10 Jt + Reset)
+   * - HD .PNG / Landscape .PDF / .SVG Vector Export with HH:mm:ss WIB timestamp
+   * - Executive Slide 05 (Dashboard) & Slide 05B (8-row Paginated Details Table)
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, InteractiveTooltip, TundaAnalyticsEngine, events } = HiPortal.core;
+    const { CompactBarListComponent, DashboardVectorExporter, DashboardHtmlExporter } = HiPortal.charts;
+
+    class TundaSvgCharts {
+      static renderTrendSvg(trend, gradId, widthPx, heightPx) {
+        const labels = trend.labels || [];
+        const counts = trend.counts || [];
+        const keys = trend.keys || [];
+        const maxVal = Math.max.apply(null, counts.concat([4]));
+        const yMax = Math.max(maxVal + Math.max(1, Math.ceil(maxVal * 0.16)), 4);
+
+        const W = Math.max(280, Math.round(widthPx || 640));
+        const H = Math.max(130, Math.round(heightPx || 210));
+        const padL = 30, padR = 16, padT = 22, padB = 24;
+        const cW = W - padL - padR, cH = H - padT - padB;
+        const stepX = labels.length > 1 ? cW / (labels.length - 1) : cW;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridCol = isDark ? 'rgba(132,185,191,0.16)' : 'rgba(132,185,191,0.32)';
+        const axisCol = isDark ? '#9BB6BA' : '#647B80';
+        const valCol = isDark ? '#EDF3F4' : '#12272A';
+        const haloCol = isDark ? '#112124' : '#FFFFFF';
+
+        const pts = counts.map(function (v, i) {
+          return {
+            x: padL + i * stepX,
+            y: padT + cH - (v / yMax) * cH,
+            v: v,
+            lbl: labels[i] || '',
+            key: keys[i] || '',
+            peak: trend.maxCount > 0 && v === trend.maxCount
+          };
+        });
+
+        let gridSvg = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = padT + cH - (g / 4) * cH;
+          gridSvg += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="' + gridCol + '" stroke-dasharray="' + (g === 0 ? '0' : '3 3') + '"/>';
+          gridSvg += '<text x="' + (padL - 6) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="' + axisCol + '" font-family="var(--font-mono)">' + Math.round((yMax / 4) * g) + '</text>';
+        }
+
+        if (!pts.length) return '<svg viewBox="0 0 ' + W + ' ' + H + '"><text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" font-size="12" fill="' + axisCol + '">Tidak ada data tren</text></svg>';
+
+        const poly = pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+        const area = 'M ' + pts[0].x.toFixed(1) + ' ' + (padT + cH) + ' ' +
+          pts.map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ') +
+          ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (padT + cH) + ' Z';
+
+        const dots = pts.map(function (p) {
+          const fill = p.peak ? '#D95829' : '#047F8C';
+          return '<g class="hp-interactive" data-td-period="' + DomHelper.escapeHtml(p.key) + '" data-tt-title="Periode ' + DomHelper.escapeHtml(p.lbl) + '" data-tt-val="' + p.v + ' Rekening Ditunda" data-tt-sub="' + (p.peak ? 'Puncak Tertinggi · ' : '') + 'Klik untuk filter periode">' +
+            (p.peak ? '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="8.5" fill="rgba(217,88,41,0.22)"/>' : '') +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="13" fill="transparent"/>' +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (p.peak ? 4.8 : 3.8) + '" fill="' + fill + '" stroke="' + haloCol + '" stroke-width="1.8"/>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 9.5).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="' + (p.peak ? '#D95829' : valCol) + '" font-family="var(--font-mono)">' + p.v + '</text>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="10" font-weight="' + (p.peak ? '700' : '600') + '" fill="' + (p.peak ? '#D95829' : axisCol) + '">' + DomHelper.escapeHtml(p.lbl) + '</text></g>';
+        }).join('');
+
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Tren Penundaan IASC">' +
+          '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#D95829" stop-opacity="' + (isDark ? '0.32' : '0.24') + '"/><stop offset="100%" stop-color="#D95829" stop-opacity="0.02"/></linearGradient></defs>' +
+          gridSvg + '<path d="' + area + '" fill="url(#' + gradId + ')"/>' +
+          '<polyline fill="none" stroke="#D95829" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="' + poly + '"/>' +
+          dots + '</svg>';
+      }
+
+      static mountTrendResponsive(hostEl, trend, gradId, onSelectPeriod) {
+        if (!hostEl) return function () {};
+        let lastW = 0, lastH = 0, rafId = 0;
+        const draw = function (force) {
+          const w = Math.round(hostEl.clientWidth || 0), h = Math.round(hostEl.clientHeight || 0);
+          if (!w || !h) return;
+          if (!force && Math.abs(w - lastW) <= 2 && Math.abs(h - lastH) <= 2) return;
+          lastW = w; lastH = h;
+          hostEl.innerHTML = TundaSvgCharts.renderTrendSvg(trend, gradId, w, h);
+          if (typeof onSelectPeriod === 'function') {
+            hostEl.querySelectorAll('[data-td-period]').forEach(function (el) {
+              el.addEventListener('click', function () {
+                const pk = el.getAttribute('data-td-period');
+                if (pk) onSelectPeriod(pk);
+              });
+            });
+          }
+        };
+        draw(true);
+        let obs = null;
+        if (typeof global.ResizeObserver === 'function') {
+          obs = new global.ResizeObserver(function () {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(function () { draw(false); });
+          });
+          obs.observe(hostEl);
+        }
+        const offTheme = events.on('theme:changed', function () { if (document.body.contains(hostEl)) draw(true); });
+        return function cleanup() {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (obs) obs.disconnect();
+          offTheme();
+        };
+      }
+
+      static renderAgingBarsSvg(agingSummary, widthPx, heightPx) {
+        const items = agingSummary || [];
+        const W = Math.max(260, Math.round(widthPx || 440));
+        const H = Math.max(135, Math.round(heightPx || 205));
+        const padL = 28, padR = 14, padT = 24, padB = 26;
+        const cW = W - padL - padR, cH = H - padT - padB;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridCol = isDark ? 'rgba(132,185,191,0.16)' : 'rgba(132,185,191,0.30)';
+        const axisCol = isDark ? '#9BB6BA' : '#647B80';
+        const valCol = isDark ? '#EDF3F4' : '#12272A';
+
+        const maxVal = Math.max.apply(null, items.map(function (x) { return x.rekening; }).concat([4]));
+        const yMax = Math.max(4, Math.ceil(maxVal * 1.22));
+        let grid = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = padT + cH - (g / 4) * cH;
+          grid += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="' + gridCol + '" stroke-dasharray="' + (g === 0 ? '0' : '3 3') + '"/>';
+          grid += '<text x="' + (padL - 5) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + axisCol + '" font-family="var(--font-mono)">' + Math.round((yMax / 4) * g) + '</text>';
+        }
+
+        const slotW = cW / Math.max(1, items.length);
+        const barW = Math.min(44, Math.max(18, slotW * 0.56));
+        const bars = items.map(function (it, idx) {
+          const cx = padL + slotW * idx + slotW / 2;
+          const bH = yMax > 0 ? (it.rekening / yMax) * cH : 0;
+          const bY = padT + cH - bH;
+          const bX = cx - barW / 2;
+          return '<g class="hp-interactive" data-td-aging="' + DomHelper.escapeHtml(it.key) + '" data-tt-title="Aging: ' + DomHelper.escapeHtml(it.fullLabel) + '" data-tt-val="' + it.rekening + ' Rekening · ' + it.cif + ' CIF (' + it.pct + '%)" data-tt-sub="Klik untuk filter bucket aging ini">' +
+            '<rect x="' + bX.toFixed(1) + '" y="' + bY.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(2, bH).toFixed(1) + '" rx="4" fill="' + it.color + '"/>' +
+            '<text x="' + cx.toFixed(1) + '" y="' + Math.max(13, bY - 6).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="800" fill="' + valCol + '" font-family="var(--font-mono)">' + it.rekening + ' (' + it.pct + '%)</text>' +
+            '<text x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="9.5" font-weight="700" fill="' + axisCol + '">' + DomHelper.escapeHtml(it.label) + '</text></g>';
+        }).join('');
+
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Distribusi 6 Bucket Aging">' + grid + bars + '</svg>';
+      }
+
+      static mountAgingResponsive(hostEl, agingSummary, onSelectAging) {
+        if (!hostEl) return function () {};
+        let lastW = 0, lastH = 0, rafId = 0;
+        const draw = function (force) {
+          const w = Math.round(hostEl.clientWidth || 0), h = Math.round(hostEl.clientHeight || 0);
+          if (!w || !h) return;
+          if (!force && Math.abs(w - lastW) <= 2 && Math.abs(h - lastH) <= 2) return;
+          lastW = w; lastH = h;
+          hostEl.innerHTML = TundaSvgCharts.renderAgingBarsSvg(agingSummary, w, h);
+          if (typeof onSelectAging === 'function') {
+            hostEl.querySelectorAll('[data-td-aging]').forEach(function (el) {
+              el.addEventListener('click', function () {
+                onSelectAging(el.getAttribute('data-td-aging'));
+              });
+            });
+          }
+        };
+        draw(true);
+        let obs = null;
+        if (typeof global.ResizeObserver === 'function') {
+          obs = new global.ResizeObserver(function () {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(function () { draw(false); });
+          });
+          obs.observe(hostEl);
+        }
+        const offTheme = events.on('theme:changed', function () { if (document.body.contains(hostEl)) draw(true); });
+        return function cleanup() {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (obs) obs.disconnect();
+          offTheme();
+        };
+      }
+
+      static renderCohortMonthlySvg(cohort, widthPx, heightPx) {
+        const series = (cohort && cohort.monthlySeries) || [];
+        const W = Math.max(240, Math.round(widthPx || 340));
+        const H = Math.max(96, Math.round(heightPx || 124));
+        const padL = 34, padR = 8, padT = 18, padB = 20;
+        const cW = W - padL - padR, cH = H - padT - padB;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridCol = isDark ? 'rgba(132,185,191,0.16)' : 'rgba(132,185,191,0.30)';
+        const axisCol = isDark ? '#9BB6BA' : '#647B80';
+        const valCol = isDark ? '#EDF3F4' : '#12272A';
+        const barTeal = isDark ? '#2DD4BF' : '#047F8C';
+        const barOrange = '#D95829';
+
+        const maxRatio = Math.max.apply(null, series.map(function (s) { return s.ratioPct || 0; }).concat([0.15]));
+        const yMax = Math.max(0.10, Math.ceil((maxRatio * 1.22) * 20) / 20);
+        const avgRatio = Number(cohort.ratioPct || 0);
+
+        let grid = '';
+        for (let g = 0; g <= 2; g++) {
+          const gy = padT + cH - (g / 2) * cH;
+          const gv = ((yMax / 2) * g).toFixed(2).replace('.', ',');
+          grid += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="' + gridCol + '" stroke-dasharray="' + (g === 0 ? '0' : '3 3') + '"/>';
+          grid += '<text x="' + (padL - 4) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="8.5" fill="' + axisCol + '" font-family="var(--font-mono)">' + gv + '%</text>';
+        }
+
+        // Reference dashed average line
+        let avgLine = '';
+        if (avgRatio > 0 && avgRatio <= yMax) {
+          const ay = padT + cH - (avgRatio / yMax) * cH;
+          avgLine = '<line x1="' + padL + '" y1="' + ay.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + ay.toFixed(1) + '" stroke="#D95829" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.75"/>';
+        }
+
+        const slotW = cW / Math.max(1, series.length);
+        const barW = Math.min(20, Math.max(8, slotW * 0.62));
+        const tight = slotW < 28;
+        const peakIdx = series.reduce(function (best, s, i) { return (s.ratioPct || 0) > (series[best] ? series[best].ratioPct || 0 : -1) ? i : best; }, 0);
+        const bars = series.map(function (s, idx) {
+          const cx = padL + slotW * idx + slotW / 2;
+          const bH = yMax > 0 ? (s.ratioPct / yMax) * cH : 0;
+          const bY = padT + cH - bH;
+          const bX = cx - barW / 2;
+          const isPeak = maxRatio > 0 && s.ratioPct === maxRatio;
+          const isHigh = s.ratioPct >= avgRatio && s.ratioPct > 0;
+          const fill = isPeak ? barOrange : isHigh ? '#BF7154' : barTeal;
+          const oneIn = s.tundaCif > 0 && s.onboard > 0 ? ' · 1 dari ' + Math.round(s.onboard / s.tundaCif) : '';
+          const lblTxt = s.ratioPct > 0 ? s.ratioPct.toFixed(2).replace('.', ',') : '0';
+          const showTopVal = !tight
+            ? (isPeak || s.tundaCif > 0)
+            : (isPeak || idx === 0 || (idx % 2 === 0 && Math.abs(idx - peakIdx) > 1));
+          return '<g class="hp-interactive" data-td-coh-period="' + DomHelper.escapeHtml(s.monthKey) + '" data-tt-title="Cohort ' + DomHelper.escapeHtml(s.label) + ' 2026" data-tt-val="' + s.ratioPct.toFixed(3).replace('.', ',') + '% (' + s.tundaCif + ' CIF / ' + s.onboard.toLocaleString('id-ID') + ' Onboard)" data-tt-sub="Rasio bulanan' + oneIn + ' · Klik untuk filter">' +
+            '<rect x="' + (cx - slotW / 2).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + cH + '" fill="transparent"/>' +
+            '<rect x="' + bX.toFixed(1) + '" y="' + bY.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(2, bH).toFixed(1) + '" rx="3" fill="' + fill + '"/>' +
+            (showTopVal ? '<text x="' + cx.toFixed(1) + '" y="' + Math.max(10, bY - 4).toFixed(1) + '" text-anchor="middle" font-size="8.2" font-weight="' + (isPeak ? '800' : '600') + '" fill="' + (isPeak ? barOrange : valCol) + '" font-family="var(--font-mono)">' + lblTxt + '</text>' : '') +
+            '<text x="' + cx.toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" font-size="8.5" font-weight="' + (isPeak ? '800' : '600') + '" fill="' + (isPeak ? barOrange : axisCol) + '">' + DomHelper.escapeHtml(s.label) + '</text></g>';
+        }).join('');
+
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Tren Rasio Cohort Bulanan">' + grid + avgLine + bars + '</svg>';
+      }
+
+      static mountCohortResponsive(hostEl, cohort, onSelectPeriod) {
+        if (!hostEl) return function () {};
+        let lastW = 0, lastH = 0, rafId = 0;
+        const draw = function (force) {
+          const w = Math.round(hostEl.clientWidth || 0), h = Math.round(hostEl.clientHeight || 0);
+          if (!w || !h) return;
+          if (!force && Math.abs(w - lastW) <= 2 && Math.abs(h - lastH) <= 2) return;
+          lastW = w; lastH = h;
+          hostEl.innerHTML = TundaSvgCharts.renderCohortMonthlySvg(cohort, w, h);
+          if (typeof onSelectPeriod === 'function') {
+            hostEl.querySelectorAll('[data-td-coh-period]').forEach(function (el) {
+              el.addEventListener('click', function () {
+                const pk = el.getAttribute('data-td-coh-period');
+                if (pk) onSelectPeriod(pk);
+              });
+            });
+          }
+        };
+        draw(true);
+        let obs = null;
+        if (typeof global.ResizeObserver === 'function') {
+          obs = new global.ResizeObserver(function () {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(function () { draw(false); });
+          });
+          obs.observe(hostEl);
+        }
+        const offTheme = events.on('theme:changed', function () { if (document.body.contains(hostEl)) draw(true); });
+        return function cleanup() {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (obs) obs.disconnect();
+          offTheme();
+        };
+      }
+
+      static buildExportSvg(an) {
+        const W = 1600, H = 920;
+        const xmlEsc = DomHelper.xmlEsc;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const bg = isDark ? '#0B1618' : '#F0F1F2', card = isDark ? '#112124' : '#FFFFFF', alt = isDark ? '#162B2F' : '#F6F8F8';
+        const border = isDark ? '#24454B' : '#CBE0E3', ink = isDark ? '#EDF3F4' : '#12272A', muted = isDark ? '#9BB6BA' : '#4A6266', track = isDark ? '#1B3136' : '#E8ECEE';
+        const nowTxt = DomHelper.formatExportTimestamp();
+        const k = an.kpis;
+
+        const maxModus = Math.max.apply(null, an.topModus.map(function (m) { return m.count; }).concat([1]));
+        const modusSvg = an.topModus.slice(0, 5).map(function (m, idx) {
+          const my = 620 + idx * 48;
+          const bw = Math.max(12, Math.round((m.count / maxModus) * 440));
+          return '<text x="52" y="' + my + '" font-size="12.5" font-weight="600" fill="' + ink + '">' + xmlEsc(m.label.slice(0, 36)) + '</text>' +
+            '<text x="492" y="' + my + '" text-anchor="end" font-size="12.5" font-weight="700" fill="' + ink + '">' + m.count + ' (' + m.pct + '%)</text>' +
+            '<rect x="52" y="' + (my + 8) + '" width="440" height="8" rx="4" fill="' + track + '"/>' +
+            '<rect x="52" y="' + (my + 8) + '" width="' + bw + '" height="8" rx="4" fill="#D95829"/>';
+        }).join('');
+
+        const hvSvg = an.highValueList.slice(0, 6).map(function (r, idx) {
+          const ry = 620 + idx * 42;
+          return '<text x="1028" y="' + ry + '" font-size="12" font-weight="700" fill="' + ink + '">' + (idx + 1) + '. ' + xmlEsc(r.nama.slice(0, 22)) + '</text>' +
+            '<text x="1290" y="' + ry + '" font-size="11.5" fill="' + muted + '">' + xmlEsc(r.norek) + '</text>' +
+            '<text x="1548" y="' + ry + '" text-anchor="end" font-size="12" font-weight="800" fill="#D95829">' + xmlEsc(TundaAnalyticsEngine.formatRpShort(r.saldo)) + '</text>';
+        }).join('');
+
+        return '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' +
+          '<rect width="' + W + '" height="' + H + '" fill="' + bg + '"/>' +
+          '<rect x="0" y="0" width="' + W + '" height="66" fill="#02545D"/>' +
+          '<text x="32" y="40" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="22" font-weight="800" fill="#D95829">Hi<tspan fill="#FFFFFF">Portal</tspan></text>' +
+          '<text x="132" y="40" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#84B9BF">|  Dashboard Tunda / IASC — PT Bank Hibank Indonesia</text>' +
+          '<text x="1570" y="40" text-anchor="end" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="13" fill="#F0F1F2">Periode: ' + xmlEsc(an.filters.period) + ' · ' + xmlEsc(nowTxt) + '</text>' +
+          '<g font-family="Plus Jakarta Sans, Segoe UI, sans-serif">' +
+          '<rect x="30" y="84" width="370" height="86" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="30" y="84" width="5" height="86" fill="#047F8C"/><text x="50" y="112" font-size="13" font-weight="600" fill="' + muted + '">Total Rekening Ditunda</text><text x="50" y="152" font-size="34" font-weight="800" fill="' + ink + '">' + k.totalNorek + '</text><text x="380" y="148" text-anchor="end" font-size="12.5" font-weight="700" fill="#047F8C">' + k.uniqueCif + ' CIF Unik</text>' +
+          '<rect x="418" y="84" width="370" height="86" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="418" y="84" width="5" height="86" fill="#D95829"/><text x="438" y="112" font-size="13" font-weight="600" fill="' + muted + '">Total Nominal Saldo Ditunda</text><text x="438" y="152" font-size="28" font-weight="800" fill="' + ink + '">' + xmlEsc(TundaAnalyticsEngine.formatRpShort(k.totalSaldo)) + '</text>' +
+          '<rect x="806" y="84" width="370" height="86" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="806" y="84" width="5" height="86" fill="#BF7154"/><text x="826" y="112" font-size="13" font-weight="600" fill="' + muted + '">Saldo &gt; Rp 10 Juta</text><text x="826" y="152" font-size="34" font-weight="800" fill="' + ink + '">' + k.gt10mCount + '</text>' +
+          '<rect x="1194" y="84" width="376" height="86" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="1194" y="84" width="5" height="86" fill="#DC2626"/><text x="1214" y="112" font-size="13" font-weight="600" fill="' + muted + '">Tunda Instan (&le; 1 Hari)</text><text x="1214" y="152" font-size="34" font-weight="800" fill="' + ink + '">' + k.instantPct + '%</text><text x="1552" y="148" text-anchor="end" font-size="12.5" font-weight="700" fill="#DC2626">' + k.instantCount + ' Norek</text>' +
+          '<rect x="30" y="188" width="910" height="330" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="52" y="218" font-size="15" font-weight="700" fill="' + ink + '">Tren Penundaan Transaksi IASC</text><g transform="translate(42, 232)">' + TundaSvgCharts.renderTrendSvg(an.trend, 'tdExpGrad', 884, 274) + '</g>' +
+          '<rect x="958" y="188" width="612" height="330" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="980" y="218" font-size="15" font-weight="700" fill="' + ink + '">Distribusi 6 Bucket Aging Rekening</text><g transform="translate(970, 232)">' + TundaSvgCharts.renderAgingBarsSvg(an.agingSummary, 588, 274) + '</g>' +
+          '<rect x="30" y="536" width="490" height="354" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="52" y="566" font-size="15" font-weight="700" fill="' + ink + '">Top Modus Penipuan IASC</text>' + modusSvg +
+          '<rect x="538" y="536" width="452" height="354" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="560" y="566" font-size="15" font-weight="700" fill="' + ink + '">Rasio Cohort Onboard vs Tunda (%)</text>' +
+          '<text x="560" y="608" font-size="28" font-weight="800" fill="#D95829">' + an.cohort.ratioPct.toFixed(3).replace('.', ',') + '%</text>' +
+          '<text x="970" y="604" text-anchor="end" font-size="12" font-weight="700" fill="#047F8C">' + (an.cohort.oneInEvery ? '1 dari ' + an.cohort.oneInEvery.toLocaleString('id-ID') + ' Onboard' : '—') + '</text>' +
+          '<g transform="translate(552, 622)">' + TundaSvgCharts.renderCohortMonthlySvg(an.cohort, 424, 198) + '</g>' +
+          '<text x="764" y="866" text-anchor="middle" font-size="12.5" font-weight="600" fill="' + muted + '">Cust Onboard: ' + an.cohort.onboardTotal.toLocaleString('id-ID') + '  ·  CIF Tunda: ' + an.cohort.tundaCif + '  ·  Norek: ' + an.cohort.tundaNorek + '</text>' +
+          '<rect x="1008" y="536" width="562" height="354" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="1028" y="566" font-size="15" font-weight="700" fill="' + ink + '">High-Value Nasabah (&gt; Rp 10 Juta)</text>' + hvSvg +
+          '</g></svg>';
+      }
+
+      static exportDashboard(format, an, showToast) {
+        const svgStr = TundaSvgCharts.buildExportSvg(an);
+        const tsFile = DomHelper.formatFileTimestamp();
+        const tsLabel = DomHelper.formatExportTimestamp();
+        const baseName = 'HiPortal_Dashboard_Tunda_IASC_' + tsFile;
+        if (format === 'svg') {
+          DashboardVectorExporter.triggerBlob(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }), baseName + '.svg');
+          showToast('Dashboard Tunda berhasil diunduh (.SVG) · ' + tsLabel);
+          return;
+        }
+        if (format === 'png') {
+          const url = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }));
+          const img = new Image();
+          img.onload = function () {
+            const canvas = document.createElement('canvas');
+            canvas.width = 3200; canvas.height = 1840;
+            const c = canvas.getContext('2d');
+            c.scale(2, 2); c.drawImage(img, 0, 0);
+            URL.revokeObjectURL(url);
+            canvas.toBlob(function (blob) {
+              if (blob) {
+                DashboardVectorExporter.triggerBlob(blob, baseName + '.png');
+                showToast('Dashboard Tunda berhasil diunduh (.PNG HD) · ' + tsLabel);
+              }
+            }, 'image/png');
+          };
+          img.src = url;
+          return;
+        }
+        if (format === 'pdf') {
+          const w = global.open('', '_blank', 'width=1200,height=780');
+          if (!w) { showToast('Izinkan popup browser untuk mencetak PDF.', true); return; }
+          w.document.write(
+            '<!DOCTYPE html><html><head><title>HiPortal — Dashboard Tunda (' + DomHelper.escapeHtml(tsLabel) + ')</title>' +
+            '<style>@page{size:A4 landscape;margin:8mm;}body{margin:0;background:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;}svg{width:100%;height:auto;max-height:100vh;}</style>' +
+            '</head><body>' + svgStr + '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>'
+          );
+          w.document.close();
+          showToast('Jendela PDF Landscape dibuka (' + tsLabel + ').');
+        }
+      }
+    }
+
+    class TundaDashboardView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const uid = 'tdGrad_' + Math.random().toString(36).slice(2, 8);
+        const filters = { period: 'ALL', aging: 'ALL', modus: 'ALL', saldoTier: 'ALL', granularity: 'MONTHLY' };
+        let cleanups = [];
+        let docClickHandler = null;
+        InteractiveTooltip.bindContainer(targetEl);
+
+        const disposeAll = function () {
+          cleanups.forEach(function (fn) { try { fn(); } catch (e) {} });
+          cleanups = [];
+          if (docClickHandler) { document.removeEventListener('click', docClickHandler); docClickHandler = null; }
+        };
+        if (typeof ctx.registerCleanup === 'function') ctx.registerCleanup(disposeAll);
+
+        const hasActiveFilter = function () {
+          return filters.period !== 'ALL' || filters.aging !== 'ALL' || filters.modus !== 'ALL' || filters.saldoTier !== 'ALL';
+        };
+
+        const renderFromStore = () => {
+          disposeAll();
+          const an = this.store.getAnalytics(filters);
+          const k = an.kpis, coh = an.cohort;
+          const peakSum = DomHelper.summarizeList(an.trend.peaks.map(function (p) { return p.label + ' (' + p.count + ')'; }), 2);
+          const peakTxt = an.trend.peaks.length ? 'Puncak: ' + peakSum.short : '—';
+          const peakFull = an.trend.peaks.length ? 'Puncak: ' + peakSum.full : '';
+
+          const periodOpts = an.availablePeriods.map(function (p) {
+            return '<option value="' + esc(p) + '"' + (filters.period === p ? ' selected' : '') + '>' + esc(TundaAnalyticsEngine.formatMonthLabel(p)) + '</option>';
+          }).join('');
+          const agingOpts = TundaAnalyticsEngine.AGING_ORDER.map(function (a) {
+            return '<option value="' + esc(a) + '"' + (filters.aging === a ? ' selected' : '') + '>' + esc(TundaAnalyticsEngine.AGING_SHORT[a]) + '</option>';
+          }).join('');
+          const modusOpts = an.availableModuses.map(function (m) {
+            return '<option value="' + esc(m) + '"' + (filters.modus === m ? ' selected' : '') + '>' + esc(m) + '</option>';
+          }).join('');
+
+          const hvRows = an.highValueList.map(function (r) {
+            return '<tr class="hp-interactive" data-tt-title="' + esc(r.nama) + '" data-tt-val="' + esc(TundaAnalyticsEngine.formatRp(r.saldo)) + '" data-tt-sub="Norek ' + esc(r.norek) + ' · ' + esc(r.aging) + ' · ' + esc(r.modus) + '">' +
+              '<td style="font-weight:700;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(r.nama) + '</td>' +
+              '<td style="font-family:var(--font-mono);font-size:10.5px;color:var(--hibank-ink-muted);">' + esc(r.norek) + '</td>' +
+              '<td style="text-align:right;font-family:var(--font-mono);font-weight:800;color:var(--hibank-orange);white-space:nowrap;">' + esc(TundaAnalyticsEngine.formatRpShort(r.saldo)) + '</td></tr>';
+          }).join('') || '<tr><td colspan="3" style="text-align:center;padding:16px;color:var(--hibank-ink-subtle);">Tidak ada nasabah &gt; Rp 10 Jt pada filter ini.</td></tr>';
+
+          targetEl.innerHTML =
+            '<div class="td-shell">' +
+            '<div class="kd-topstrip">' +
+            '<div class="kd-topstrip-left">' +
+            '<select class="form-select kd-select-compact td-f-period" aria-label="Filter Periode"><option value="ALL">Semua Periode (' + an.allTotal + ')</option>' + periodOpts + '</select>' +
+            '<select class="form-select kd-select-compact td-f-aging" aria-label="Filter Aging"><option value="ALL">Semua Aging</option>' + agingOpts + '</select>' +
+            '<select class="form-select kd-select-compact td-f-modus" aria-label="Filter Modus"><option value="ALL">Semua Modus</option>' + modusOpts + '</select>' +
+            '<select class="form-select kd-select-compact td-f-saldo" aria-label="Filter Saldo"><option value="ALL"' + (filters.saldoTier === 'ALL' ? ' selected' : '') + '>Semua Saldo</option><option value="GT10M"' + (filters.saldoTier === 'GT10M' ? ' selected' : '') + '>&gt; Rp 10 Juta</option><option value="LTE10M"' + (filters.saldoTier === 'LTE10M' ? ' selected' : '') + '>&le; Rp 10 Juta</option></select>' +
+            (hasActiveFilter() ? '<button type="button" class="kd-filter-chip td-f-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
+            '<button type="button" class="topbar-icon-btn td-dash-refresh" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '</div>' +
+            '<div class="kd-topstrip-right">' +
+            '<button type="button" class="btn-secondary td-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('file-text', 'icon-sm') + '<span>CSV</span></button>' +
+            '<button type="button" class="kd-export-btn td-export-trigger" aria-haspopup="true" aria-expanded="false">' +
+            iconSvg('download', 'icon-sm') + '<span>Unduh Dashboard</span>' + iconSvg('chevron-down', 'icon-sm') + '</button>' +
+            '<div class="kd-export-menu hidden td-export-menu">' +
+            '<button type="button" class="kd-export-item" data-td-exp="png"><span>Unduh Gambar HD</span><span class="kd-export-ext">.PNG</span></button>' +
+            '<button type="button" class="kd-export-item" data-td-exp="pdf"><span>Unduh Dokumen Cetak</span><span class="kd-export-ext">.PDF</span></button>' +
+            '<button type="button" class="kd-export-item" data-td-exp="svg"><span>Unduh Vektor Grafis</span><span class="kd-export-ext">.SVG</span></button>' +
+            '<button type="button" class="kd-export-item" data-td-exp="html"><span>Unduh Dashboard Interaktif</span><span class="kd-export-ext">.HTML</span></button>' +
+            '</div></div></div>' +
+
+            '<div class="td-row1">' +
+            '<div class="kd-kpi-card accent-teal hp-interactive" data-tt-title="Total Rekening & CIF Ditunda" data-tt-val="' + k.totalNorek + ' Norek · ' + k.uniqueCif + ' CIF Unik" data-tt-sub="Data Penundaan Transaksi IASC"><div><div class="kd-kpi-label">Total Rekening Ditunda</div><div class="kd-kpi-num">' + k.totalNorek + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-VIEW">' + k.uniqueCif + ' CIF Unik</span></div></div>' +
+            '<div class="kd-kpi-card accent-orange hp-interactive" data-tt-title="Total Nominal Saldo Ditunda" data-tt-val="' + esc(TundaAnalyticsEngine.formatRp(k.totalSaldo)) + '" data-tt-sub="Akumulasi saldo akhir rekening tertunda"><div><div class="kd-kpi-label">Total Saldo Ditunda</div><div class="kd-kpi-num" style="font-size:clamp(16px,1.5vw,21px);">' + esc(TundaAnalyticsEngine.formatRpShort(k.totalSaldo)) + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-MAKER">IASC</span></div></div>' +
+            '<div class="kd-kpi-card accent-brown hp-interactive" data-td-kpi-hv="1" data-tt-title="High-Value (> Rp 10 Juta)" data-tt-val="' + k.gt10mCount + ' Rekening" data-tt-sub="Klik untuk filter hanya rekening saldo > Rp 10 Jt"><div><div class="kd-kpi-label">Saldo &gt; Rp 10 Juta</div><div class="kd-kpi-num">' + k.gt10mCount + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-EXECUTIVE">High Value</span></div></div>' +
+            '<div class="kd-kpi-card accent-soft hp-interactive" data-td-kpi-inst="1" data-tt-title="Tunda Instan (≤ 1 Hari Buka)" data-tt-val="' + k.instantCount + ' Norek (' + k.instantPct + '%)" data-tt-sub="Indikasi rekening penampung baru · Klik untuk filter"><div><div class="kd-kpi-label">Instan (&le; 1 Hari Buka)</div><div class="kd-kpi-num">' + DomHelper.formatIdDecimal(k.instantPct) + '%</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-MAKER">' + k.instantCount + ' Norek</span></div></div>' +
+            '</div>' +
+
+            '<div class="td-row2">' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('trending-up') + '<span>Tren Penundaan Transaksi IASC</span></div>' +
+            '<div class="pd-head-controls"><span class="kores-peak-badge" title="' + esc(peakFull) + '">' + esc(peakTxt) + '</span>' +
+            '<div class="pd-seg-switch">' +
+            '<button type="button" class="pd-seg-btn' + (filters.granularity === 'MONTHLY' ? ' active' : '') + '" data-td-gran="MONTHLY">Bulanan</button>' +
+            '<button type="button" class="pd-seg-btn' + (filters.granularity === 'DAILY' ? ' active' : '') + '" data-td-gran="DAILY">Harian</button>' +
+            '</div></div></div>' +
+            '<div class="kd-card-body chart-bleed"><div class="kd-line-host" data-td-trend="1"></div></div></section>' +
+
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('clock') + '<span>Distribusi 6 Bucket Aging</span></div><span class="slot-tag">Klik Bar untuk Filter</span></div>' +
+            '<div class="kd-card-body chart-bleed"><div class="pd-svg-host" data-td-agingchart="1"></div></div></section>' +
+            '</div>' +
+
+            '<div class="td-row3">' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('shield-check') + '<span>Top Modus Penipuan IASC</span></div></div>' +
+            '<div class="kd-card-body top">' + CompactBarListComponent.renderHtml(an.topModus, 'orange', '') + '</div></section>' +
+
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('bar-chart-2') + '<span>Cohort Onboard vs Tunda</span></div><span class="slot-tag">Rasio % / Bln</span></div>' +
+            '<div class="kd-card-body"><div class="td-cohort-box">' +
+            '<div class="td-cohort-hero" data-tt-title="Rasio Cohort Keseluruhan" data-tt-val="' + coh.ratioPct.toFixed(3).replace('.', ',') + '% (' + coh.tundaCif + ' CIF / ' + coh.onboardTotal.toLocaleString('id-ID') + ' Onboard)" data-tt-sub="' + (coh.oneInEvery ? 'Setara 1 dari ' + coh.oneInEvery.toLocaleString('id-ID') + ' nasabah baru' : 'Rasio CIF Tunda') + '">' +
+            '<div class="td-cohort-hero-left"><span class="td-cohort-pct">' + coh.ratioPct.toFixed(3).replace('.', ',') + '%</span><span class="td-cohort-sub">CIF / Onboard</span></div>' +
+            '<span class="td-cohort-ratio-chip">' + (coh.oneInEvery ? '1 : ' + coh.oneInEvery.toLocaleString('id-ID') : '—') + '</span></div>' +
+            '<div class="td-cohort-chart-host" data-td-cohortchart="1"></div>' +
+            '<div class="td-cohort-tiles">' +
+            '<div class="td-cohort-tile"><div class="td-cohort-tile-lbl">Onboard</div><div class="td-cohort-tile-val">' + coh.onboardTotal.toLocaleString('id-ID') + '</div></div>' +
+            '<div class="td-cohort-tile"><div class="td-cohort-tile-lbl">CIF Tunda</div><div class="td-cohort-tile-val" style="color:var(--hibank-orange);">' + coh.tundaCif + '</div></div>' +
+            '<div class="td-cohort-tile"><div class="td-cohort-tile-lbl">Norek</div><div class="td-cohort-tile-val" style="color:var(--hibank-teal);">' + coh.tundaNorek + '</div></div>' +
+            '</div></div></div></section>' +
+
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('banknote') + '<span>High-Value (&gt; Rp 10 Juta)</span></div><span class="slot-tag">' + an.highValueList.length + ' Rek</span></div>' +
+            '<div class="pd-branch-table-scroll"><table class="pd-mini-table"><thead><tr><th>Nasabah</th><th>No. Rekening</th><th style="text-align:right;">Saldo</th></tr></thead><tbody>' + hvRows + '</tbody></table></div></section>' +
+            '</div></div>';
+
+          cleanups.push(TundaSvgCharts.mountTrendResponsive(targetEl.querySelector('[data-td-trend="1"]'), an.trend, uid, function (pk) {
+            filters.period = filters.period === pk ? 'ALL' : pk;
+            renderFromStore();
+          }));
+          cleanups.push(TundaSvgCharts.mountAgingResponsive(targetEl.querySelector('[data-td-agingchart="1"]'), an.agingSummary, function (ag) {
+            filters.aging = filters.aging === ag ? 'ALL' : ag;
+            renderFromStore();
+          }));
+          cleanups.push(TundaSvgCharts.mountCohortResponsive(targetEl.querySelector('[data-td-cohortchart="1"]'), an.cohort, function (pk) {
+            filters.period = filters.period === pk ? 'ALL' : pk;
+            renderFromStore();
+          }));
+
+          targetEl.querySelector('.td-f-period')?.addEventListener('change', function (e) { filters.period = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.td-f-aging')?.addEventListener('change', function (e) { filters.aging = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.td-f-modus')?.addEventListener('change', function (e) { filters.modus = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.td-f-saldo')?.addEventListener('change', function (e) { filters.saldoTier = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.td-f-reset')?.addEventListener('click', function () {
+            filters.period = 'ALL'; filters.aging = 'ALL'; filters.modus = 'ALL'; filters.saldoTier = 'ALL';
+            renderFromStore();
+          });
+          targetEl.querySelectorAll('[data-td-gran]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+              filters.granularity = btn.getAttribute('data-td-gran');
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-bar-key]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const mk = el.getAttribute('data-bar-key');
+              filters.modus = filters.modus === mk ? 'ALL' : mk;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelector('[data-td-kpi-hv]')?.addEventListener('click', function () {
+            filters.saldoTier = filters.saldoTier === 'GT10M' ? 'ALL' : 'GT10M';
+            renderFromStore();
+          });
+          targetEl.querySelector('[data-td-kpi-inst]')?.addEventListener('click', function () {
+            filters.aging = filters.aging === '1. <= 1 hari' ? 'ALL' : '1. <= 1 hari';
+            renderFromStore();
+          });
+
+          targetEl.querySelector('.td-csv-btn')?.addEventListener('click', () => this.store.downloadCsv(an.filteredRecords, 'Dashboard', ctx.showToast));
+          const refBtn = targetEl.querySelector('.td-dash-refresh');
+          if (refBtn) refBtn.addEventListener('click', async () => {
+            refBtn.disabled = true;
+            const res = await this.store.ensureLoaded(ctx.token, true);
+            if (res && res.ok) { renderFromStore(); ctx.showToast('Dashboard Tunda berhasil disinkronkan.'); }
+            else { refBtn.disabled = false; ctx.showToast((res && res.message) || 'Gagal sinkronisasi.', true); }
+          });
+
+          const expTrig = targetEl.querySelector('.td-export-trigger'), expMenu = targetEl.querySelector('.td-export-menu');
+          if (expTrig && expMenu) {
+            expTrig.addEventListener('click', function (evt) {
+              evt.stopPropagation();
+              const isOpen = !expMenu.classList.contains('hidden');
+              expMenu.classList.toggle('hidden', isOpen);
+              expTrig.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+            });
+            expMenu.querySelectorAll('[data-td-exp]').forEach(function (btn) {
+              btn.addEventListener('click', function (evt) {
+                evt.stopPropagation();
+                expMenu.classList.add('hidden');
+                expTrig.setAttribute('aria-expanded', 'false');
+                const fmt = btn.getAttribute('data-td-exp');
+                if (fmt === 'html') {
+                  DashboardHtmlExporter.export({ storeKey: 'tunda', routeId: 'assign-TUNDA-dashboard', title: 'Dashboard Tunda (IASC)', fileBase: 'HiPortal_Dashboard_Tunda', user: ctx.user, showToast: ctx.showToast });
+                  return;
+                }
+                TundaSvgCharts.exportDashboard(fmt, an, ctx.showToast);
+              });
+            });
+            docClickHandler = function () {
+              if (!expMenu.classList.contains('hidden')) {
+                expMenu.classList.add('hidden');
+                expTrig.setAttribute('aria-expanded', 'false');
+              }
+            };
+            document.addEventListener('click', docClickHandler);
+          }
+        };
+
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Dashboard Tunda (IASC)…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) {
+          targetEl.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat Dashboard Tunda.') + '</div>';
+          return;
+        }
+        renderFromStore();
+      }
+    }
+
+    class TundaExecutiveDetailsView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat rincian Tunda…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { targetEl.innerHTML = '<div class="shell-card">Gagal memuat detail Tunda.</div>'; return; }
+
+        const all = this.store.getRecords();
+        let query = '', agingF = 'ALL', saldoF = 'ALL', page = 1;
+        const pageSize = 8;
+
+        targetEl.innerHTML =
+          '<div class="exec-detail-card">' +
+          '<div class="slot-card-header" style="padding:10px 14px;"><div class="slot-card-title" style="font-size:13px;">' + iconSvg('pause-circle', 'icon-sm') + '<span>Daftar Detail Rekening Penundaan IASC (' + all.length + ')</span></div>' +
+          '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:170px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input type="text" class="form-input with-left-icon td-ed-search" placeholder="Cari nama, CIF, norek…" /></div>' +
+          '<select class="form-select td-ed-aging"><option value="ALL">Semua Aging</option>' + TundaAnalyticsEngine.AGING_ORDER.map(function (a) { return '<option value="' + esc(a) + '">' + esc(TundaAnalyticsEngine.AGING_SHORT[a]) + '</option>'; }).join('') + '</select>' +
+          '<select class="form-select td-ed-saldo"><option value="ALL">Semua Saldo</option><option value="GT10M">&gt; Rp 10 Juta</option></select></div></div>' +
+          '<div class="exec-detail-scroll"><table class="shell-table"><thead><tr><th>Nama &amp; CIF</th><th>No. Rekening</th><th>Cabang</th><th>Tgl Tunda</th><th>Aging</th><th>Modus</th><th style="text-align:right;">Saldo Akhir</th></tr></thead><tbody class="td-ed-tbody"></tbody></table></div>' +
+          '<div class="exec-pager-bar"><span class="td-ed-info">—</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary td-ed-prev" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" class="btn-secondary td-ed-next" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></div>';
+
+        const tbody = targetEl.querySelector('.td-ed-tbody'), infoEl = targetEl.querySelector('.td-ed-info');
+        const tableEl = targetEl.querySelector('.exec-detail-scroll .shell-table');
+        const prevBtn = targetEl.querySelector('.td-ed-prev'), nextBtn = targetEl.querySelector('.td-ed-next');
+
+        const renderPage = function () {
+          const q = query.trim().toLowerCase();
+          const filtered = all.filter(function (r) {
+            if (agingF !== 'ALL' && r.aging !== agingF) return false;
+            if (saldoF === 'GT10M' && Number(r.saldo || 0) <= 10000000) return false;
+            if (q && (r.nama + ' ' + r.cif + ' ' + r.norek + ' ' + r.cabang + ' ' + r.modus).toLowerCase().indexOf(q) === -1) return false;
+            return true;
+          });
+          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          if (page > totalPages) page = totalPages;
+          const start = (page - 1) * pageSize;
+          const slice = filtered.slice(start, start + pageSize);
+          if (tableEl) tableEl.classList.toggle('exec-fill-8', slice.length === pageSize);
+          tbody.innerHTML = slice.length
+            ? slice.map(function (r) {
+                const agCls = r.aging === '1. <= 1 hari' ? 'td-aging-crit' : r.aging === '2. 2 - 7 hari' ? 'td-aging-warn' : 'td-aging-ok';
+                return '<tr><td><strong>' + esc(r.nama) + '</strong><div style="font-family:var(--font-mono);font-size:11px;color:var(--hibank-ink-subtle);">CIF ' + esc(r.cif) + '</div></td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;">' + esc(r.norek) + '</td>' +
+                  '<td style="font-size:12px;">' + esc(r.cabang) + '</td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;">' + esc(r.tglTundaDisplay) + '</td>' +
+                  '<td><span class="td-aging-pill ' + agCls + '">' + esc(TundaAnalyticsEngine.AGING_SHORT[r.aging] || r.aging) + '</span></td>' +
+                  '<td style="font-size:12px;">' + esc(r.modus) + '</td>' +
+                  '<td style="text-align:right;font-family:var(--font-mono);font-weight:700;white-space:nowrap;">' + esc(TundaAnalyticsEngine.formatRp(r.saldo)) + '</td></tr>';
+              }).join('')
+            : '<tr><td colspan="7" class="shell-table-empty">Tidak ada data rekening yang sesuai filter.</td></tr>';
+          infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' rekening · Halaman ' + page + '/' + totalPages;
+          prevBtn.disabled = page <= 1;
+          nextBtn.disabled = page >= totalPages;
+        };
+
+        renderPage();
+        targetEl.querySelector('.td-ed-search').addEventListener('input', function (e) { query = e.target.value; page = 1; renderPage(); });
+        targetEl.querySelector('.td-ed-aging').addEventListener('change', function (e) { agingF = e.target.value; page = 1; renderPage(); });
+        targetEl.querySelector('.td-ed-saldo').addEventListener('change', function (e) { saldoF = e.target.value; page = 1; renderPage(); });
+        prevBtn.addEventListener('click', function () { if (page > 1) { page--; renderPage(); } });
+        nextBtn.addEventListener('click', function () { page++; renderPage(); });
+      }
+    }
+
+    const store = HiPortal.stores.tunda;
+    const dashView = new TundaDashboardView(store);
+    const execDetView = new TundaExecutiveDetailsView(store);
+    HiPortal.views.tundaDashboard = dashView;
+    HiPortal.views.tundaExecDetails = execDetView;
+
+    global.PortalModules.register('assign-TUNDA-dashboard', function (ctx) { return dashView.mount(ctx.container, ctx); });
+    global.PortalModules.register('exec-slot-TUNDA', function (ctx) { return dashView.mount(ctx.container, ctx); });
+    global.PortalModules.register('exec-detail-TUNDA', function (ctx) { return execDetView.mount(ctx.container, ctx); });
+  })(window);
+</script>

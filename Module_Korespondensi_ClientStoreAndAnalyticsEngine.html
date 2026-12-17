@@ -1,0 +1,360 @@
+<script>
+  /**
+   * Module_Korespondensi_ClientStoreAndAnalyticsEngine.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Korespondensi Client State Store, Zero-Latency Client Analytics & Shared UI Helpers
+   * - KorespondensiAnalyticsEngine: computes all 6 Dashboard visualizations & instansi filtering
+   *   directly in browser RAM (<2ms, ZERO Google Apps Script RPC on filter change!)
+   * - KorespondensiClientStore extends BaseClientStore: loads 1 single `apiKoresSyncBundle` once
+   *   per session and serves Dashboard, Input, Master Kantor, Hasil Review, Antrean Review & Executive instantly
+   * - KorespondensiUiHelpers: shared date formatting, subject badges, and GDocs/PDF preview modal
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { BaseClientStore, GasRpcClient, DomHelper } = HiPortal.core;
+
+    class KorespondensiAnalyticsEngine {
+      static parseDateSafe(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '').trim());
+        return m ? new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)) : null;
+      }
+
+      static resolveInstansiGroup(instansiStr, modulStr) {
+        const m = String(modulStr || '').toUpperCase();
+        const s = String(instansiStr || '').toUpperCase();
+        if (m.indexOf('(PPATK)') === 0 || s.indexOf('PPATK') !== -1) return 'PPATK';
+        if (
+          m.indexOf('(DJP)') === 0 || m.indexOf('(DJBC)') === 0 ||
+          s.indexOf('DJP') !== -1 || s.indexOf('PAJAK') !== -1 ||
+          s.indexOf('BEA') !== -1 || s.indexOf('CUKAI') !== -1 || s.indexOf('DJBC') !== -1
+        ) return 'DJP_DJBC';
+        return 'OJK';
+      }
+
+      static cleanSubModulLabel(modulStr) {
+        const raw = String(modulStr || '').trim();
+        if (raw.indexOf('(DJP)') === 0) return 'DJP — ' + raw.replace(/^\(DJP\)\s*/, '');
+        if (raw.indexOf('(DJBC)') === 0) return 'DJBC — ' + raw.replace(/^\(DJBC\)\s*/, '');
+        return raw.replace(/^\([^)]+\)\s*/, '').trim() || 'Lainnya';
+      }
+
+      static compute(allEntries, filtersInput, slaDaysLimit) {
+        const list = Array.isArray(allEntries) ? allEntries : [];
+        const f = typeof filtersInput === 'string'
+          ? { instansi: filtersInput, month: 'ALL', status: 'ALL', maker: 'ALL' }
+          : Object.assign({ instansi: 'ALL', month: 'ALL', status: 'ALL', maker: 'ALL' }, filtersInput || {});
+        const filterKey = String(f.instansi || 'ALL').trim();
+        const monthKey = String(f.month === undefined || f.month === null ? 'ALL' : f.month).trim();
+        const statusKey = String(f.status || 'ALL').trim();
+        const makerKey = String(f.maker || 'ALL').trim();
+        const now = new Date();
+        const slaLimitMs = (slaDaysLimit || 14) * 24 * 60 * 60 * 1000;
+
+        const allMakersSet = {};
+        list.forEach(function (e) {
+          const mk = String(e.picInput || '-').trim() || '-';
+          allMakersSet[mk] = true;
+        });
+        const makersList = Object.keys(allMakersSet).sort();
+
+        const entries = list.filter(function (e) {
+          if (filterKey !== 'ALL' && KorespondensiAnalyticsEngine.resolveInstansiGroup(e.instansi, e.kategoriModul) !== filterKey) return false;
+          const dt = KorespondensiAnalyticsEngine.parseDateSafe(e.tanggalDiterima) || KorespondensiAnalyticsEngine.parseDateSafe(e.tanggalSurat);
+          if (monthKey !== 'ALL') {
+            const targetMo = parseInt(monthKey, 10);
+            if (!dt || dt.getMonth() !== targetMo) return false;
+          }
+          if (makerKey !== 'ALL') {
+            const mk = String(e.picInput || '-').trim() || '-';
+            if (mk !== makerKey) return false;
+          }
+          if (statusKey !== 'ALL') {
+            const statusLow = String(e.statusBalasan || '').toLowerCase();
+            const isClosed = statusLow.indexOf('closed') !== -1 || statusLow.indexOf('selesai') !== -1;
+            const isOverdue = !isClosed && Boolean(dt && (now.getTime() - dt.getTime()) > slaLimitMs);
+            if (statusKey === 'CLOSED' && !isClosed) return false;
+            if (statusKey === 'PROGRESS' && isClosed) return false;
+            if (statusKey === 'OVERDUE' && !isOverdue) return false;
+          }
+          return true;
+        });
+
+        const total = entries.length;
+        const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const monthCounts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+        let closedCount = 0, inProgressOnTrack = 0, overdueCount = 0, terdapatCount = 0, tidakTerdapatCount = 0;
+        const instansiBuckets = { PPATK: 0, DJP_DJBC: 0, OJK: 0 };
+        const groupedModuls = { PPATK: {}, DJP_DJBC: {}, OJK: {} };
+        const makerMap = {};
+        const idBreakdown = {
+          terdapat: { PPATK: 0, DJP_DJBC: 0, OJK: 0, individu: 0, korporasi: 0 },
+          tidakTerdapat: { PPATK: 0, DJP_DJBC: 0, OJK: 0, individu: 0, korporasi: 0 }
+        };
+        const turnAgg = {
+          ALL: { sum: 0, cnt: 0 },
+          PPATK: { sum: 0, cnt: 0 },
+          DJP_DJBC: { sum: 0, cnt: 0 },
+          OJK: { sum: 0, cnt: 0 }
+        };
+
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i];
+          const dt = KorespondensiAnalyticsEngine.parseDateSafe(e.tanggalDiterima) || KorespondensiAnalyticsEngine.parseDateSafe(e.tanggalSurat);
+          if (dt) monthCounts[dt.getMonth()] += 1;
+
+          const statusLow = String(e.statusBalasan || '').toLowerCase();
+          if (statusLow.indexOf('closed') !== -1 || statusLow.indexOf('selesai') !== -1) {
+            closedCount += 1;
+          } else if (dt && (now.getTime() - dt.getTime()) > slaLimitMs) {
+            overdueCount += 1;
+          } else {
+            inProgressOnTrack += 1;
+          }
+
+          const grp = KorespondensiAnalyticsEngine.resolveInstansiGroup(e.instansi, e.kategoriModul);
+          instansiBuckets[grp] = (instansiBuckets[grp] || 0) + 1;
+          const subMod = KorespondensiAnalyticsEngine.cleanSubModulLabel(e.kategoriModul);
+          groupedModuls[grp][subMod] = (groupedModuls[grp][subMod] || 0) + 1;
+
+          const mkKey = String(e.picInput || '-').trim() || '-';
+          makerMap[mkKey] = (makerMap[mkKey] || 0) + 1;
+
+          const isTerdapat = String(e.hasilIdentifikasi || '').trim().toLowerCase() === 'terdapat';
+          const bucketKey = isTerdapat ? 'terdapat' : 'tidakTerdapat';
+          if (isTerdapat) terdapatCount += 1;
+          else tidakTerdapatCount += 1;
+          idBreakdown[bucketKey][grp] = (idBreakdown[bucketKey][grp] || 0) + 1;
+          const tipeLow = String(e.individuKorporasi || '').toLowerCase();
+          if (tipeLow.indexOf('korporasi') !== -1 && tipeLow.indexOf('individu') === -1) idBreakdown[bucketKey].korporasi += 1;
+          else if (e.korporasiPadaSurat && !e.namaPadaSurat) idBreakdown[bucketKey].korporasi += 1;
+          else idBreakdown[bucketKey].individu += 1;
+
+          // Average Turnaround: Tanggal Surat Diterima -> Tanggal Kirim (fallback Tanggal Balasan)
+          const startDt = KorespondensiAnalyticsEngine.parseDateSafe(e.tanggalDiterima);
+          const endDt = KorespondensiAnalyticsEngine.parseDateSafe(e.tanggalPengiriman) || KorespondensiAnalyticsEngine.parseDateSafe(e.tanggalSuratBalasan);
+          if (startDt && endDt) {
+            const diffDays = Math.max(0, Math.round((endDt.getTime() - startDt.getTime()) / 86400000));
+            turnAgg.ALL.sum += diffDays; turnAgg.ALL.cnt += 1;
+            if (turnAgg[grp]) { turnAgg[grp].sum += diffDays; turnAgg[grp].cnt += 1; }
+          }
+        }
+
+        const avgVal = function (o) { return o && o.cnt > 0 ? Math.round((o.sum / o.cnt) * 10) / 10 : 0; };
+        const turnByModule = [
+          { key: 'PPATK', label: 'PPATK', color: '#047F8C', avgDays: avgVal(turnAgg.PPATK), sampleCount: turnAgg.PPATK.cnt },
+          { key: 'DJP_DJBC', label: 'DJP & DJBC', color: '#D95829', avgDays: avgVal(turnAgg.DJP_DJBC), sampleCount: turnAgg.DJP_DJBC.cnt },
+          { key: 'OJK', label: 'OJK', color: '#BF7154', avgDays: avgVal(turnAgg.OJK), sampleCount: turnAgg.OJK.cnt }
+        ];
+        const activeTurnMods = turnByModule.filter(function (m) { return m.sampleCount > 0; });
+        const turnMax = activeTurnMods.length ? Math.max.apply(null, activeTurnMods.map(function (m) { return m.avgDays; })) : 0;
+        const turnMin = activeTurnMods.length ? Math.min.apply(null, activeTurnMods.map(function (m) { return m.avgDays; })) : 0;
+        const turnGap = Math.round((turnMax - turnMin) * 10) / 10;
+        const hasTurnaroundGap = filterKey === 'ALL' && activeTurnMods.length >= 2 && turnGap > 0.5;
+
+        const maxMonthVal = Math.max.apply(null, monthCounts.concat([0]));
+        const peaks = [];
+        if (maxMonthVal > 0) {
+          monthCounts.forEach(function (v, idx) {
+            if (v === maxMonthVal) peaks.push({ month: monthLabels[idx], count: v, index: idx });
+          });
+        }
+
+        const pct1 = function (n) { return total > 0 ? Math.round((n / total) * 1000) / 10 : 0; };
+        const pct0 = function (n) { return total > 0 ? Math.round((n / total) * 100) : 0; };
+
+        const instansiMeta = [
+          { key: 'PPATK', label: 'PPATK', color: '#047F8C' },
+          { key: 'DJP_DJBC', label: 'DJP & DJBC', color: '#D95829' },
+          { key: 'OJK', label: 'OJK', color: '#BF7154' }
+        ];
+
+        const buildIdDetail = function (bKey, bTotal) {
+          const b = idBreakdown[bKey];
+          return {
+            count: bTotal,
+            pct: pct0(bTotal),
+            byInstansi: instansiMeta.map(function (m) {
+              const c = b[m.key] || 0;
+              return { key: m.key, label: m.label, color: m.color, count: c, pctOfGroup: bTotal > 0 ? Math.round((c / bTotal) * 100) : 0 };
+            }),
+            individu: b.individu || 0,
+            korporasi: b.korporasi || 0
+          };
+        };
+
+        return {
+          ok: true,
+          total: total,
+          allTotal: list.length,
+          instansiFilter: filterKey,
+          makersList: makersList,
+          monthlyTrend: { labels: monthLabels, counts: monthCounts, maxCount: maxMonthVal, peaks: peaks },
+          slaStatus: {
+            closedCount: closedCount,
+            inProgressOnTrack: inProgressOnTrack,
+            overdueCount: overdueCount,
+            completedPctRounded: pct0(closedCount),
+            completedPctExact: pct1(closedCount),
+            inProcessTotal: inProgressOnTrack + overdueCount
+          },
+          turnaround: {
+            overallAvgDays: avgVal(turnAgg.ALL),
+            sampleCount: turnAgg.ALL.cnt,
+            gapDays: turnGap,
+            hasGap: hasTurnaroundGap,
+            byModule: turnByModule
+          },
+          instansiDistribution: instansiMeta.map(function (m) {
+            const cnt = instansiBuckets[m.key] || 0;
+            return { key: m.key, label: m.label, color: m.color, count: cnt, pct: pct0(cnt), pctExact: pct1(cnt) };
+          }).sort(function (a, b) { return b.count - a.count; }),
+          modulGroups: instansiMeta.map(function (m) {
+            const subObj = groupedModuls[m.key] || {};
+            const items = Object.keys(subObj).map(function (name) {
+              return { label: name, count: subObj[name], pct: pct0(subObj[name]) };
+            }).sort(function (a, b) { return b.count - a.count; });
+            return { instansi: m.key, label: m.label, color: m.color, total: instansiBuckets[m.key] || 0, pct: pct0(instansiBuckets[m.key] || 0), items: items };
+          }).filter(function (g) { return g.total > 0; }).sort(function (a, b) { return b.total - a.total; }),
+          makerDistribution: Object.keys(makerMap).map(function (label) {
+            return { key: label, label: label, count: makerMap[label], pct: pct0(makerMap[label]), sub: 'Klik untuk filter PIC Maker ini' };
+          }).sort(function (a, b) { return b.count - a.count; }),
+          hasilIdentifikasi: {
+            terdapat: buildIdDetail('terdapat', terdapatCount),
+            tidakTerdapat: buildIdDetail('tidakTerdapat', tidakTerdapatCount)
+          }
+        };
+      }
+    }
+
+    class KorespondensiClientStore extends BaseClientStore {
+      constructor() {
+        super('KorespondensiClientStore', 10 * 60 * 1000);
+        this.pendingEditLogId = '';
+      }
+
+      async fetchFromServer(token) {
+        return GasRpcClient.call('apiKoresSyncBundle', token);
+      }
+
+      getEntries() { return (this.data && this.data.entries) || []; }
+      getMasterKantor() { return (this.data && this.data.masterKantor) || []; }
+      getConfig() { return (this.data && this.data.config) || {}; }
+      getEntryById(logId) { return this.getEntries().find(function (e) { return e.logId === logId; }) || null; }
+
+      getAnalytics(filtersInput) {
+        return KorespondensiAnalyticsEngine.compute(this.getEntries(), filtersInput || 'ALL', this.getConfig().slaDaysLimit || 14);
+      }
+
+      getMakerSummary() {
+        const entries = this.getEntries();
+        return {
+          approvedReady: entries.filter(function (e) { return e.statusReview === 'Approved' && e.statusBalasan !== 'Closed / Selesai'; }).length,
+          needsRevision: entries.filter(function (e) { return e.statusReview === 'Perlu Revisi'; }).length,
+          waitingReview: entries.filter(function (e) { return e.statusReview === 'Menunggu Review'; }).length,
+          closedDone: entries.filter(function (e) { return e.statusBalasan === 'Closed / Selesai'; }).length
+        };
+      }
+
+      getReviewerSummary() {
+        const entries = this.getEntries();
+        return {
+          waitingReview: entries.filter(function (e) { return e.statusReview === 'Menunggu Review'; }).length,
+          urgentWaiting: entries.filter(function (e) { return e.statusReview === 'Menunggu Review' && String(e.prioritas || '').indexOf('Urgent') !== -1; }).length,
+          approved: entries.filter(function (e) { return e.statusReview === 'Approved'; }).length,
+          needsRevision: entries.filter(function (e) { return e.statusReview === 'Perlu Revisi'; }).length
+        };
+      }
+
+      getExecutiveDetailRows() {
+        return this.getEntries().map(function (e) {
+          return {
+            logId: e.logId, tanggalDiterima: e.tanggalDiterima, kategoriModul: e.kategoriModul,
+            instansi: e.instansi, instansiDeskripsi: e.instansiDeskripsi, noSurat: e.noSurat,
+            subjek: e.korporasiPadaSurat || e.namaPadaSurat || '-', hasilIdentifikasi: e.hasilIdentifikasi,
+            picInput: e.picInput, picReviewer: e.picReviewer, noSuratBalasan: e.noSuratBalasan,
+            statusReview: e.statusReview, statusBalasan: e.statusBalasan
+          };
+        });
+      }
+
+      upsertLocalEntry(entry) {
+        if (!this.data || !entry) return;
+        const list = this.data.entries || [];
+        const idx = list.findIndex(function (e) { return e.logId === entry.logId; });
+        if (idx !== -1) list[idx] = entry;
+        else list.unshift(entry);
+        this.notify();
+      }
+
+      setLocalMasterKantor(items) {
+        if (!this.data) return;
+        this.data.masterKantor = Array.isArray(items) ? items : [];
+        this.notify();
+      }
+    }
+
+    class KorespondensiUiHelpers {
+      static formatIdDate(iso) {
+        if (!iso) return '—';
+        const parts = String(iso).split('-');
+        return parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] : iso;
+      }
+
+      static renderSubjectsSummaryHtml(entry) {
+        const esc = DomHelper.escapeHtml;
+        const subs = Array.isArray(entry.subjects) ? entry.subjects : [];
+        if (!subs.length) return '<span style="color:var(--hibank-ink-subtle);font-size:12px;">Belum ada subjek</span>';
+        return subs.map(function (s) {
+          const isFound = s.hasil === 'Terdapat';
+          const cifPart = s.cifRekening || entry.cif;
+          const badgeText = isFound && cifPart ? 'Terdapat • ' + cifPart : s.hasil;
+          return '<div class="kores-subj-cell"><div class="kores-subj-name">' + esc(s.nama) +
+            ' <span class="kores-subj-type">' + esc(s.type) + '</span></div>' +
+            '<span class="' + (isFound ? 'kores-found-pill' : 'kores-notfound-pill') + '">' + esc(badgeText) + '</span></div>';
+        }).join('');
+      }
+
+      static openLetterPreviewModal(ctx, entry, isPdfMode) {
+        const esc = DomHelper.escapeHtml;
+        const url = isPdfMode ? entry.pdfUrl : entry.docUrl;
+        if (url) { global.open(url, '_blank', 'noopener,noreferrer'); return; }
+
+        const subjectRows = (entry.subjects || []).map(function (s, idx) {
+          return '<tr><td>' + (idx + 1) + '</td><td><strong>' + esc(s.nama) + '</strong><div style="font-size:11px;color:var(--hibank-ink-subtle);">' + esc(s.type) + (s.identitas ? ' · ' + esc(s.identitas) : '') + '</div></td>' +
+            '<td>' + esc(s.hasil) + (s.cifRekening ? '<div style="font-family:var(--font-mono);font-size:11px;">' + esc(s.cifRekening) + '</div>' : '') + '</td>' +
+            '<td>' + esc(s.keterangan || '—') + '</td></tr>';
+        }).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--hibank-ink-subtle);">Tidak ada rincian subjek</td></tr>';
+
+        ctx.openModal({
+          icon: isPdfMode ? 'file-text' : 'file-search',
+          title: (isPdfMode ? 'Pratinjau PDF Final · ' : 'Pratinjau Draf Surat · ') + entry.logId,
+          wide: true, scrollable: true,
+          bodyHtml:
+            '<div class="kores-letter-sheet"><div class="kores-letter-head"><div><strong>PT BANK HIBANK INDONESIA</strong><div style="font-size:11.5px;color:var(--hibank-ink-muted);">Anti Money Laundering &amp; Compliance — Korespondensi Regulator</div></div><span class="slot-tag">' + esc(entry.logId) + '</span></div>' +
+            '<div class="kores-letter-meta">' +
+            '<div><span>No. Memo / Surat:</span> <code>' + esc(entry.noSuratBalasan || '—') + '</code></div>' +
+            '<div><span>Modul:</span> ' + esc(entry.kategoriModul) + '</div>' +
+            '<div><span>Rujukan Masuk:</span> ' + esc(entry.noSurat || '—') + ' (' + esc(KorespondensiUiHelpers.formatIdDate(entry.tanggalSurat)) + ')</div>' +
+            '<div><span>Perihal:</span> <strong>' + esc(entry.perihal || '—') + '</strong></div>' +
+            '<div><span>Tujuan:</span> ' + esc(entry.tujuanBalasan || entry.instansiDeskripsi || entry.instansi) + '</div>' +
+            '<div><span>Periode Data:</span> ' + esc(KorespondensiUiHelpers.formatIdDate(entry.periodeMulai)) + ' s.d. ' + esc(KorespondensiUiHelpers.formatIdDate(entry.periodeSelesai)) + (entry.periodePermintaan ? ' (' + esc(entry.periodePermintaan) + ')' : '') + '</div></div>' +
+            '<table class="shell-table" style="margin-top:12px;"><thead><tr><th>No</th><th>Subjek Nasabah / WP</th><th>Hasil &amp; CIF/Rek</th><th>Keterangan</th></tr></thead><tbody>' + subjectRows + '</tbody></table>' +
+            '<div class="info-callout" style="margin-top:14px;">Dokumen Google Docs/PDF otomatis terhubung ke link Drive setelah dideploy di Google Apps Script &amp; klik <strong>Simpan &amp; Buat Dokumen Surat</strong>.</div></div>',
+          footerHtml: '<button type="button" id="koresPrevClose" class="btn-secondary">Tutup</button><button type="button" id="koresPrevPrint" class="btn-primary">' + ctx.iconSvg('file-text', 'icon-sm') + '<span>Cetak / Simpan PDF</span></button>',
+          onMount: function (_body, footer) {
+            footer.querySelector('#koresPrevClose').addEventListener('click', ctx.closeModal);
+            footer.querySelector('#koresPrevPrint').addEventListener('click', function () { global.print(); });
+          }
+        });
+      }
+    }
+
+    HiPortal.stores.korespondensi = new KorespondensiClientStore();
+    HiPortal.core.KorespondensiAnalyticsEngine = KorespondensiAnalyticsEngine;
+    HiPortal.core.KorespondensiUiHelpers = KorespondensiUiHelpers;
+  })(window);
+</script>

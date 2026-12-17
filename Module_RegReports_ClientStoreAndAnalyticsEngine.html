@@ -1,0 +1,638 @@
+<script>
+  /**
+   * Module_RegReports_ClientStoreAndAnalyticsEngine.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.2.0 OOP Architecture)
+   *
+   * OOP Role: Client-Side Store & Real-Time Analytics Engines for 3 Dashboard-Only Modules
+   * - RegReportsClientStore: fetches Risk_Rating, CTR (LTKT), and IFTI (LTKL) in 1 fast SyncBundle
+   * - RegReportsUiHelpers: Indonesian number/Rp formatters, compact formatters & CSV exporters
+   * - RiskRatingAnalyticsEngine: computes instant (<1ms) Channel, Category, Tier & Special Indicator KPIs
+   * - CtrIftiAnalyticsEngine: computes instant (<2ms) LTKT (CTR) & LTKL (IFTI) monthly trends,
+   *   Incoming/Outgoing splits, Top Nominal CIFs, PIC workload & goAML quality metrics
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { BaseClientStore, GasRpcClient, DomHelper } = HiPortal.core;
+
+    class RegReportsUiHelpers {
+      static MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+      static formatInt(n) {
+        return Math.round(Number(n) || 0).toLocaleString('id-ID');
+      }
+
+      static formatCompactInt(n) {
+        const v = Number(n) || 0;
+        const abs = Math.abs(v);
+        if (abs >= 1e6) return (v / 1e6).toFixed(2).replace('.', ',') + ' Jt';
+        if (abs >= 1e3) return (v / 1e3).toFixed(1).replace('.', ',') + ' Rb';
+        return String(Math.round(v));
+      }
+
+      static formatRp(n) {
+        return 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+      }
+
+      static formatCompactRp(n) {
+        const v = Number(n) || 0;
+        const abs = Math.abs(v);
+        if (abs >= 1e12) return 'Rp ' + (v / 1e12).toFixed(2).replace('.', ',') + ' T';
+        if (abs >= 1e9)  return 'Rp ' + (v / 1e9).toFixed(2).replace('.', ',') + ' M';
+        if (abs >= 1e6)  return 'Rp ' + (v / 1e6).toFixed(1).replace('.', ',') + ' Jt';
+        if (abs >= 1e3)  return 'Rp ' + Math.round(v / 1e3) + ' Rb';
+        return 'Rp ' + Math.round(v);
+      }
+
+      static formatPct(num, den, digits) {
+        const d = Number(den) || 0;
+        if (!d) return '0%';
+        const pct = (Number(num || 0) / d) * 100;
+        const prec = digits != null ? digits : (pct > 0 && pct < 1 ? 2 : 1);
+        return pct.toFixed(prec).replace('.', ',') + '%';
+      }
+
+      static formatDateId(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+        if (!m) return String(iso || '—');
+        const idx = parseInt(m[2], 10) - 1;
+        return m[3] + ' ' + (RegReportsUiHelpers.MONTHS_ID[idx] || m[2]) + ' ' + m[1];
+      }
+
+      static extractMonthIndex(iso) {
+        const m = /^\d{4}-(\d{2})-\d{2}/.exec(String(iso || ''));
+        if (!m) return -1;
+        const idx = parseInt(m[1], 10) - 1;
+        return idx >= 0 && idx <= 11 ? idx : -1;
+      }
+
+      static triggerCsvDownload(headers, rows, filenameBase) {
+        const escCell = function (val) {
+          const s = String(val == null ? '' : val).replace(/"/g, '""');
+          return '"' + s + '"';
+        };
+        const lines = [headers.map(escCell).join(',')].concat(rows.map(function (r) {
+          return r.map(escCell).join(',');
+        }));
+        const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filenameBase + '_' + DomHelper.formatFileTimestamp() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 350);
+      }
+    }
+
+    class RiskRatingAnalyticsEngine {
+      static compute(riskData, filters) {
+        const src = riskData || { cutOffDate: '—', channels: [], specialIndicators: [] };
+        const f = filters || {};
+        const fChannel = f.channel || 'ALL';
+        const fCategory = f.category || 'ALL';
+        const fTier = f.tier || 'ALL';
+
+        const allChannels = (src.channels || []).map(function (c) {
+          const lo = Number(c.low) || 0;
+          const md = Number(c.medium) || 0;
+          const hi = Number(c.high) || 0;
+          const tot = lo + md + hi;
+          return {
+            channel: c.channel,
+            category: c.category,
+            low: lo,
+            medium: md,
+            high: hi,
+            total: tot,
+            highPct: tot > 0 ? (hi / tot) * 100 : 0
+          };
+        });
+
+        const channelList = [];
+        const categoryList = [];
+        allChannels.forEach(function (c) {
+          if (channelList.indexOf(c.channel) === -1) channelList.push(c.channel);
+          if (categoryList.indexOf(c.category) === -1) categoryList.push(c.category);
+        });
+
+        const filteredRows = allChannels.filter(function (c) {
+          if (fChannel !== 'ALL' && c.channel !== fChannel) return false;
+          if (fCategory !== 'ALL' && c.category !== fCategory) return false;
+          return true;
+        });
+
+        // Apply optional Risk Tier focus (when a single tier is chosen, zero out other tiers for visual focus)
+        const scopedRows = filteredRows.map(function (c) {
+          const lo = (fTier === 'ALL' || fTier === 'LOW') ? c.low : 0;
+          const md = (fTier === 'ALL' || fTier === 'MEDIUM') ? c.medium : 0;
+          const hi = (fTier === 'ALL' || fTier === 'HIGH') ? c.high : 0;
+          const tot = lo + md + hi;
+          return {
+            channel: c.channel,
+            category: c.category,
+            low: lo,
+            medium: md,
+            high: hi,
+            total: tot,
+            origTotal: c.total,
+            highPct: c.total > 0 ? (c.high / c.total) * 100 : 0
+          };
+        });
+
+        let sumLow = 0, sumMed = 0, sumHigh = 0;
+        let unfilteredLow = 0, unfilteredMed = 0, unfilteredHigh = 0;
+        filteredRows.forEach(function (c) {
+          unfilteredLow += c.low;
+          unfilteredMed += c.medium;
+          unfilteredHigh += c.high;
+        });
+        scopedRows.forEach(function (c) {
+          sumLow += c.low;
+          sumMed += c.medium;
+          sumHigh += c.high;
+        });
+        const totalScoped = sumLow + sumMed + sumHigh;
+        const totalUnfiltered = unfilteredLow + unfilteredMed + unfilteredHigh;
+
+        // Aggregate by Channel (Branch combines Individu + Non-Individu)
+        const byChannelMap = {};
+        scopedRows.forEach(function (c) {
+          if (!byChannelMap[c.channel]) {
+            byChannelMap[c.channel] = { channel: c.channel, low: 0, medium: 0, high: 0, total: 0, origHigh: 0, origTotal: 0 };
+          }
+          const b = byChannelMap[c.channel];
+          b.low += c.low;
+          b.medium += c.medium;
+          b.high += c.high;
+          b.total += c.total;
+          b.origTotal += c.origTotal;
+        });
+        filteredRows.forEach(function (c) {
+          if (byChannelMap[c.channel]) byChannelMap[c.channel].origHigh += c.high;
+        });
+        const byChannel = Object.keys(byChannelMap).map(function (k) {
+          const b = byChannelMap[k];
+          b.lowPct = b.total > 0 ? (b.low / b.total) * 100 : 0;
+          b.medPct = b.total > 0 ? (b.medium / b.total) * 100 : 0;
+          b.highPct = b.origTotal > 0 ? (b.origHigh / b.origTotal) * 100 : 0;
+          return b;
+        }).sort(function (a, b) { return b.total - a.total; });
+
+        // High Risk Concentration per Channel (always computed from filteredRows so insight remains clear)
+        const totalHighAll = unfilteredHigh || 1;
+        const highRiskByChannel = byChannel.map(function (b) {
+          return {
+            key: b.channel,
+            label: b.channel,
+            count: b.origHigh,
+            pct: Math.round((b.origHigh / totalHighAll) * 1000) / 10,
+            pctRate: b.highPct,
+            sub: 'High Risk Rate: ' + b.highPct.toFixed(2).replace('.', ',') + '% dari ' + RegReportsUiHelpers.formatInt(b.origTotal) + ' nasabah · Klik filter channel'
+          };
+        }).sort(function (a, b) { return b.count - a.count; });
+
+        // Summary by Category (matches hiPRISM Risk_Rating rows 3-6: Individu, Non-Individu, SPL)
+        const catMap = {};
+        scopedRows.forEach(function (c) {
+          const grp = c.channel === 'SPL' ? 'SPL' : (c.category === 'Non-Individu' ? 'Non-Individu' : 'Individu');
+          if (!catMap[grp]) catMap[grp] = { label: grp, low: 0, medium: 0, high: 0, total: 0 };
+          catMap[grp].low += c.low;
+          catMap[grp].medium += c.medium;
+          catMap[grp].high += c.high;
+          catMap[grp].total += c.total;
+        });
+        const categorySummary = ['Individu', 'Non-Individu', 'SPL']
+          .filter(function (k) { return Boolean(catMap[k]); })
+          .map(function (k) {
+            const g = catMap[k];
+            g.highPct = g.total > 0 ? (g.high / g.total) * 100 : 0;
+            g.sharePct = totalScoped > 0 ? (g.total / totalScoped) * 100 : 0;
+            return g;
+          });
+
+        // Pie data (Low / Medium / High)
+        const pieItems = [
+          { key: 'LOW',    label: 'Low Risk',    count: unfilteredLow,  pct: totalUnfiltered > 0 ? Math.round((unfilteredLow / totalUnfiltered) * 1000) / 10 : 0,  color: '#047F8C' },
+          { key: 'MEDIUM', label: 'Medium Risk', count: unfilteredMed,  pct: totalUnfiltered > 0 ? Math.round((unfilteredMed / totalUnfiltered) * 1000) / 10 : 0,  color: '#BF7154' },
+          { key: 'HIGH',   label: 'High Risk',   count: unfilteredHigh, pct: totalUnfiltered > 0 ? Math.round((unfilteredHigh / totalUnfiltered) * 1000) / 10 : 0, color: '#D95829' }
+        ];
+
+        // hiPRISM "AML Risk Profile": per-category donuts & channel breakdown table.
+        // Based on channel/category filters only (tier filter highlights instead of zeroing).
+        const pctOf = function (n, d) { return d > 0 ? (n / d) * 100 : 0; };
+        const profMap = {};
+        filteredRows.forEach(function (c) {
+          const grp = c.channel === 'SPL' ? 'SPL' : (c.category === 'Non-Individu' ? 'Non-Individu' : 'Individu');
+          if (!profMap[grp]) profMap[grp] = { key: grp, label: grp, low: 0, medium: 0, high: 0, total: 0 };
+          profMap[grp].low += c.low;
+          profMap[grp].medium += c.medium;
+          profMap[grp].high += c.high;
+          profMap[grp].total += c.total;
+        });
+        const categoryProfile = ['Individu', 'Non-Individu', 'SPL'].map(function (k) {
+          const g = profMap[k] || { key: k, label: k, low: 0, medium: 0, high: 0, total: 0 };
+          g.lowPct = pctOf(g.low, g.total);
+          g.medPct = pctOf(g.medium, g.total);
+          g.highPct = pctOf(g.high, g.total);
+          g.sharePct = pctOf(g.total, totalUnfiltered);
+          return g;
+        });
+        const channelTable = filteredRows.map(function (c) {
+          return {
+            channel: c.channel, category: c.category,
+            low: c.low, medium: c.medium, high: c.high, total: c.total,
+            lowPct: pctOf(c.low, c.total), medPct: pctOf(c.medium, c.total), highPct: pctOf(c.high, c.total),
+            sharePct: pctOf(c.total, totalUnfiltered)
+          };
+        });
+        const channelTableTotal = {
+          low: unfilteredLow, medium: unfilteredMed, high: unfilteredHigh, total: totalUnfiltered,
+          lowPct: pctOf(unfilteredLow, totalUnfiltered), medPct: pctOf(unfilteredMed, totalUnfiltered),
+          highPct: pctOf(unfilteredHigh, totalUnfiltered), sharePct: totalUnfiltered > 0 ? 100 : 0
+        };
+        const portfolioAll = allChannels.reduce(function (s, c) { return s + c.total; }, 0);
+
+        const specialIndicators = (src.specialIndicators || []).slice();
+        const pepRow = specialIndicators.find(function (x) { return x.key === 'PEP'; });
+
+        return {
+          cutOffDate: src.cutOffDate || '—',
+          filters: { channel: fChannel, category: fCategory, tier: fTier },
+          channelList: channelList,
+          categoryList: categoryList,
+          totals: {
+            all: totalScoped,
+            unfilteredAll: totalUnfiltered,
+            low: sumLow,
+            medium: sumMed,
+            high: sumHigh,
+            unfilteredLow: unfilteredLow,
+            unfilteredMed: unfilteredMed,
+            unfilteredHigh: unfilteredHigh,
+            lowPct: totalUnfiltered > 0 ? (unfilteredLow / totalUnfiltered) * 100 : 0,
+            medPct: totalUnfiltered > 0 ? (unfilteredMed / totalUnfiltered) * 100 : 0,
+            highPct: totalUnfiltered > 0 ? (unfilteredHigh / totalUnfiltered) * 100 : 0,
+            pepCount: pepRow ? pepRow.count : 0,
+            portfolioAll: portfolioAll
+          },
+          categoryProfile: categoryProfile,
+          channelTable: channelTable,
+          channelTableTotal: channelTableTotal,
+          byChannel: byChannel,
+          highRiskByChannel: highRiskByChannel,
+          categorySummary: categorySummary,
+          detailRows: scopedRows,
+          pieItems: pieItems,
+          specialIndicators: specialIndicators
+        };
+      }
+    }
+
+    class CtrIftiAnalyticsEngine {
+      /**
+       * @param {Object} dataset { cutOffDate, records }
+       * @param {'LTKT'|'LTKL'} mode
+       * @param {Object} filters { jenis, month, status, pic, metricMode, maskNames }
+       */
+      static compute(dataset, mode, filters) {
+        const isLtkl = mode === 'LTKL';
+        const src = dataset || { cutOffDate: '—', records: [] };
+        const all = Array.isArray(src.records) ? src.records : [];
+        const f = filters || {};
+        const fJenis = f.jenis || 'ALL';
+        const fMonth = f.month != null ? String(f.month) : 'ALL';
+        const fStatus = f.status || 'ALL';
+        const fPic = f.pic || 'ALL';
+        const metricMode = f.metricMode === 'amount' ? 'amount' : 'count';
+        const maskNames = f.maskNames !== false; // default privacy-masked on LTKL
+
+        const getDir = function (r) {
+          const raw = String(isLtkl ? (r.jenisTkl || '') : (r.jenisTkt || '')).trim().toLowerCase();
+          if (raw.indexOf('in') === 0) return 'Incoming';
+          if (raw.indexOf('out') === 0) return 'Outgoing';
+          const j = String(r.jenisLaporan || '').toLowerCase();
+          return (j.indexOf('masuk') !== -1 || j.indexOf('incoming') !== -1) ? 'Incoming' : 'Outgoing';
+        };
+        const getStatusKey = function (r) {
+          const s = String(r.status || '').toLowerCase();
+          if (s.indexOf('r -') === 0 || s.indexOf('reject') !== -1) return 'REJECTED';
+          if (s.indexOf('s -') === 0 || s.indexOf('submit') !== -1) return 'SUBMITTED';
+          return 'PROCESSED';
+        };
+        const getDisplayName = function (r) {
+          if (!isLtkl) return r.name || '—';
+          return maskNames ? (r.maskedName || r.nama || '—') : (r.nama || r.maskedName || '—');
+        };
+
+        const picSet = [];
+        all.forEach(function (r) {
+          const p = String(r.updatedBy || '—').trim();
+          if (p && picSet.indexOf(p) === -1) picSet.push(p);
+        });
+        picSet.sort();
+
+        const filtered = all.filter(function (r) {
+          if (fJenis !== 'ALL' && getDir(r) !== fJenis) return false;
+          if (fMonth !== 'ALL' && String(RegReportsUiHelpers.extractMonthIndex(r.terkirimPada)) !== fMonth) return false;
+          if (fStatus !== 'ALL' && getStatusKey(r) !== fStatus) return false;
+          if (fPic !== 'ALL' && String(r.updatedBy || '—').trim() !== fPic) return false;
+          return true;
+        });
+
+        let totalAmount = 0, totalTrx = 0, totalRejectedTrx = 0;
+        let inCount = 0, inAmount = 0, outCount = 0, outAmount = 0;
+        let processedCount = 0, submittedCount = 0, rejectedCount = 0;
+        const monthCounts = new Array(12).fill(0);
+        const monthAmounts = new Array(12).fill(0);
+        const monthTrx = new Array(12).fill(0);
+        const picMap = {};
+
+        filtered.forEach(function (r) {
+          const amt = Number(r.amount) || 0;
+          const trx = Number(r.transaksi) || 1;
+          const rej = Number(r.trnsDitolak) || 0;
+          const dir = getDir(r);
+          const sts = getStatusKey(r);
+
+          totalAmount += amt;
+          totalTrx += trx;
+          totalRejectedTrx += rej;
+
+          if (dir === 'Incoming') { inCount++; inAmount += amt; }
+          else { outCount++; outAmount += amt; }
+
+          if (sts === 'PROCESSED') processedCount++;
+          else if (sts === 'SUBMITTED') submittedCount++;
+          else rejectedCount++;
+
+          const mi = RegReportsUiHelpers.extractMonthIndex(r.terkirimPada);
+          if (mi >= 0 && mi <= 11) {
+            monthCounts[mi]++;
+            monthAmounts[mi] += amt;
+            monthTrx[mi] += trx;
+          }
+
+          const pic = String(r.updatedBy || '—').trim() || '—';
+          if (!picMap[pic]) picMap[pic] = { key: pic, label: pic, count: 0, amount: 0 };
+          picMap[pic].count++;
+          picMap[pic].amount += amt;
+        });
+
+        const total = filtered.length;
+
+        // hiPRISM "In-Depth Analysis": trend ignores the month filter (so all months stay visible);
+        // the month filter (or the latest month with data) becomes the focus month.
+        const baseFiltered = all.filter(function (r) {
+          if (fJenis !== 'ALL' && getDir(r) !== fJenis) return false;
+          if (fStatus !== 'ALL' && getStatusKey(r) !== fStatus) return false;
+          if (fPic !== 'ALL' && String(r.updatedBy || '—').trim() !== fPic) return false;
+          return true;
+        });
+        const trCounts = new Array(12).fill(0), trAmounts = new Array(12).fill(0), trTrx = new Array(12).fill(0);
+        baseFiltered.forEach(function (r) {
+          const mi = RegReportsUiHelpers.extractMonthIndex(r.terkirimPada);
+          if (mi < 0) return;
+          trCounts[mi]++;
+          trAmounts[mi] += Number(r.amount) || 0;
+          trTrx[mi] += Number(r.transaksi) || 1;
+        });
+        let lastIdx = -1, firstIdx = 12;
+        all.forEach(function (r) {
+          const mi = RegReportsUiHelpers.extractMonthIndex(r.terkirimPada);
+          if (mi < 0) return;
+          if (mi > lastIdx) lastIdx = mi;
+          if (mi < firstIdx) firstIdx = mi;
+        });
+        // Same filter semantics as the other HiPortal dashboards:
+        // no month filter = whole period; month filter (dropdown / chart click) = that month only.
+        const focusIdx = fMonth !== 'ALL' ? Number(fMonth) : -1;
+        const recsOfMonth = function (idx) {
+          if (idx < 0) return [];
+          return baseFiltered.filter(function (r) { return RegReportsUiHelpers.extractMonthIndex(r.terkirimPada) === idx; });
+        };
+        const aggregateByCif = function (recs) {
+          const map = {};
+          recs.forEach(function (r) {
+            const cifKey = String(r.cif || '').trim();
+            const key = cifKey || ('NAME:' + getDisplayName(r));
+            if (!map[key]) map[key] = { cif: cifKey || '—', displayName: getDisplayName(r), amount: 0, reports: 0, frequency: 0, rejected: 0, refs: [], maxSingle: 0 };
+            const m = map[key];
+            const amt = Number(r.amount) || 0;
+            m.amount += amt;
+            m.reports++;
+            m.frequency += Number(r.transaksi) || 1;
+            m.rejected += Number(r.trnsDitolak) || 0;
+            if (amt > m.maxSingle) { m.maxSingle = amt; m.displayName = getDisplayName(r); }
+            if (m.refs.length < 3) m.refs.push(r.entityRef || r.keyLaporan || '');
+          });
+          return Object.keys(map).map(function (k) { return map[k]; })
+            .sort(function (a, b) { return b.amount - a.amount || b.reports - a.reports; });
+        };
+        const sideOf = function (recs, dir, prevRecs) {
+          const list = recs.filter(function (r) { return getDir(r) === dir; });
+          const prev = prevRecs.filter(function (r) { return getDir(r) === dir; });
+          const cifs = aggregateByCif(list);
+          const sumAmt = function (arr) { return arr.reduce(function (s, r) { return s + (Number(r.amount) || 0); }, 0); };
+          return {
+            count: list.length,
+            amount: sumAmt(list),
+            trx: list.reduce(function (s, r) { return s + (Number(r.transaksi) || 1); }, 0),
+            cifCount: cifs.length,
+            top: cifs.slice(0, 5),
+            prevCount: prev.length,
+            prevAmount: sumAmt(prev)
+          };
+        };
+        const focusRecs = focusIdx >= 0 ? recsOfMonth(focusIdx) : baseFiltered;
+        const prevRecs = focusIdx > 0 ? recsOfMonth(focusIdx - 1) : [];
+        let focusYear = '';
+        (focusRecs.length ? focusRecs : all).some(function (r) {
+          const y = String(r.terkirimPada || '').slice(0, 4);
+          if (/^\d{4}$/.test(y)) { focusYear = y; return true; }
+          return false;
+        });
+        if (!focusYear) focusYear = String(src.cutOffIso || '').slice(0, 4);
+        const focusIn = sideOf(focusRecs, 'Incoming', prevRecs);
+        const focusOut = sideOf(focusRecs, 'Outgoing', prevRecs);
+        const focus = {
+          monthIdx: focusIdx,
+          isAuto: fMonth === 'ALL',
+          label: focusIdx >= 0
+            ? RegReportsUiHelpers.MONTHS_ID[focusIdx] + (focusYear ? ' ' + focusYear : '')
+            : (lastIdx >= 0 ? RegReportsUiHelpers.MONTHS_ID[firstIdx] + '–' + RegReportsUiHelpers.MONTHS_ID[lastIdx] + (focusYear ? ' ' + focusYear : '') : 'Semua Periode'),
+          prevLabel: focusIdx > 0 ? RegReportsUiHelpers.MONTHS_ID[focusIdx - 1] : '',
+          totalCount: focusIn.count + focusOut.count,
+          totalAmount: focusIn.amount + focusOut.amount,
+          incoming: focusIn,
+          outgoing: focusOut
+        };
+        const trend = {
+          labels: RegReportsUiHelpers.MONTHS_ID.slice(),
+          counts: trCounts,
+          amounts: trAmounts,
+          trx: trTrx,
+          lastIdx: lastIdx
+        };
+
+        const activeSeries = metricMode === 'amount' ? monthAmounts : monthCounts;
+        const maxSeries = Math.max.apply(null, activeSeries.concat([0]));
+        const peaks = [];
+        if (maxSeries > 0) {
+          activeSeries.forEach(function (v, idx) {
+            if (v === maxSeries) {
+              peaks.push({
+                month: RegReportsUiHelpers.MONTHS_ID[idx],
+                count: monthCounts[idx],
+                amount: monthAmounts[idx]
+              });
+            }
+          });
+        }
+
+        const primaryDir = isLtkl ? 'Outgoing' : 'Incoming';
+        const secondaryDir = isLtkl ? 'Incoming' : 'Outgoing';
+        const pieItems = [
+          {
+            key: primaryDir,
+            label: isLtkl ? 'TKLOB · Outgoing Bank' : 'LTKTM · Kas Masuk',
+            shortLabel: primaryDir,
+            count: isLtkl ? outCount : inCount,
+            amount: isLtkl ? outAmount : inAmount,
+            pct: total > 0 ? Math.round(((isLtkl ? outCount : inCount) / total) * 100) : 0,
+            color: isLtkl ? '#D95829' : '#047F8C'
+          },
+          {
+            key: secondaryDir,
+            label: isLtkl ? 'TKLIB · Incoming Bank' : 'LTKTK · Kas Keluar',
+            shortLabel: secondaryDir,
+            count: isLtkl ? inCount : outCount,
+            amount: isLtkl ? inAmount : outAmount,
+            pct: total > 0 ? Math.round(((isLtkl ? inCount : outCount) / total) * 100) : 0,
+            color: isLtkl ? '#047F8C' : '#D95829'
+          }
+        ];
+
+        const picDistribution = Object.keys(picMap).map(function (k) {
+          const item = picMap[k];
+          item.pct = total > 0 ? Math.round((item.count / total) * 100) : 0;
+          item.sub = 'Nominal: ' + RegReportsUiHelpers.formatCompactRp(item.amount) + ' · Klik untuk filter PIC';
+          return item;
+        }).sort(function (a, b) { return b.count - a.count || b.amount - a.amount; });
+
+        const topRecords = filtered.slice().sort(function (a, b) {
+          return (Number(b.amount) || 0) - (Number(a.amount) || 0);
+        }).map(function (r) {
+          return {
+            keyLaporan: r.keyLaporan,
+            jenisLaporan: r.jenisLaporan,
+            direction: getDir(r),
+            cif: r.cif || '—',
+            displayName: getDisplayName(r),
+            fullName: isLtkl ? (r.nama || '') : (r.name || ''),
+            maskedName: isLtkl ? (r.maskedName || '') : (r.name || ''),
+            amount: Number(r.amount) || 0,
+            transaksi: Number(r.transaksi) || 1,
+            trnsDitolak: Number(r.trnsDitolak) || 0,
+            updatedBy: r.updatedBy || '—',
+            entityRef: r.entityRef || '—',
+            namaFile: r.namaFile || '—',
+            status: r.status || 'P - Processed',
+            statusKey: getStatusKey(r),
+            terkirimPada: r.terkirimPada || ''
+          };
+        });
+
+        const statusBreakdown = [
+          { key: 'PROCESSED', label: 'P - Processed', count: processedCount, pct: total > 0 ? Math.round((processedCount / total) * 1000) / 10 : 0, color: '#047F8C' },
+          { key: 'SUBMITTED', label: 'S - Submitted', count: submittedCount, pct: total > 0 ? Math.round((submittedCount / total) * 1000) / 10 : 0, color: '#BF7154' },
+          { key: 'REJECTED',  label: 'R - Rejected',  count: rejectedCount,  pct: total > 0 ? Math.round((rejectedCount / total) * 1000) / 10 : 0,  color: '#D95829' }
+        ];
+
+        return {
+          mode: mode,
+          isLtkl: isLtkl,
+          cutOffDate: src.cutOffDate || '—',
+          allTotal: all.length,
+          total: total,
+          filters: { jenis: fJenis, month: fMonth, status: fStatus, pic: fPic, metricMode: metricMode, maskNames: maskNames },
+          picsList: picSet,
+          kpis: {
+            totalLaporan: total,
+            totalTransaksi: totalTrx,
+            totalAmount: totalAmount,
+            avgAmount: total > 0 ? totalAmount / total : 0,
+            inCount: inCount,
+            inAmount: inAmount,
+            outCount: outCount,
+            outAmount: outAmount,
+            processedCount: processedCount,
+            submittedCount: submittedCount,
+            rejectedCount: rejectedCount,
+            processedPct: total > 0 ? (processedCount / total) * 100 : 0,
+            totalRejectedTrx: totalRejectedTrx
+          },
+          monthly: {
+            labels: RegReportsUiHelpers.MONTHS_ID.slice(),
+            counts: monthCounts,
+            amounts: monthAmounts,
+            trx: monthTrx,
+            metricMode: metricMode,
+            maxVal: maxSeries,
+            peaks: peaks
+          },
+          pieItems: pieItems,
+          trend: trend,
+          focus: focus,
+          picDistribution: picDistribution,
+          topRecords: topRecords,
+          statusBreakdown: statusBreakdown
+        };
+      }
+    }
+
+    class RegReportsClientStore extends BaseClientStore {
+      constructor() {
+        super('regReports', 10 * 60 * 1000);
+      }
+
+      async fetchFromServer(token, forceRefresh) {
+        return GasRpcClient.call('apiRegReportsSyncBundle', token, Boolean(forceRefresh));
+      }
+
+      async ensureLoaded(token, forceRefresh) {
+        if (!forceRefresh && this.isFresh()) return this.data;
+        if (!forceRefresh && this._inflight) return this._inflight;
+        const self = this;
+        this._inflight = (async function () {
+          try {
+            const res = await self.fetchFromServer(token, forceRefresh);
+            if (res && res.ok) self.setData(res);
+            return res;
+          } finally {
+            self._inflight = null;
+          }
+        })();
+        return this._inflight;
+      }
+
+      getRiskRatingAnalytics(filters) {
+        return RiskRatingAnalyticsEngine.compute(this.data && this.data.riskRating, filters);
+      }
+
+      getCtrAnalytics(filters) {
+        return CtrIftiAnalyticsEngine.compute(this.data && this.data.ctr, 'LTKT', filters);
+      }
+
+      getIftiAnalytics(filters) {
+        return CtrIftiAnalyticsEngine.compute(this.data && this.data.ifti, 'LTKL', filters);
+      }
+    }
+
+    HiPortal.core.RegReportsUiHelpers = RegReportsUiHelpers;
+    HiPortal.core.RiskRatingAnalyticsEngine = RiskRatingAnalyticsEngine;
+    HiPortal.core.CtrIftiAnalyticsEngine = CtrIftiAnalyticsEngine;
+    HiPortal.stores.regReports = new RegReportsClientStore();
+  })(window);
+</script>

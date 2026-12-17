@@ -1,0 +1,914 @@
+<style>
+  /* ==========================================================================
+     Style_06_PengkinianDataPages.html — Pengkinian Data 15-Second 1-Page Dashboard & Kertas Kerja
+     100% PALLETE HIBANK (#F0F1F2, #047F8C, #84B9BF, #D95829, #BF7154) + Dark Mode
+     ========================================================================== */
+
+  /* 1-Page Zero-Scroll Pengkinian Dashboard Grid (3 spacious cards Row 2 + 3 cards Row 3) */
+  .pd-shell {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1.06fr) minmax(0, 1.06fr);
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  .pd-row1 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .pd-row2 {
+    display: grid;
+    grid-template-columns: 0.84fr 1.38fr 1.02fr;
+    gap: 8px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .pd-row3 {
+    display: grid;
+    grid-template-columns: 1.44fr 0.78fr 1.18fr;
+    gap: 8px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .kd-kpi-card.accent-brown {
+    border-left: 3px solid var(--hibank-brown);
+  }
+
+  .pd-kpi-bar {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--hibank-chart-track);
+    overflow: hidden;
+    margin-top: 5px;
+  }
+
+  .pd-kpi-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--hibank-teal);
+  }
+
+  /* Hero Teal Semi-Circular Gauge Card */
+  .pd-hero-gauge-card {
+    background: radial-gradient(circle at 82% 14%, rgba(132, 185, 191, 0.24) 0%, transparent 55%),
+      linear-gradient(148deg, #02545D 0%, #047F8C 100%);
+    color: #FFFFFF;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(4, 127, 140, 0.45);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .pd-hero-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.94);
+    flex-shrink: 0;
+  }
+
+  .pd-hero-status-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: none;
+    letter-spacing: 0;
+    color: #FFFFFF;
+  }
+
+  .pd-hero-status-pill.alert {
+    background: rgba(217, 88, 41, 0.28);
+    border-color: rgba(217, 88, 41, 0.55);
+  }
+
+  .pd-gauge-host {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .pd-gauge-svg {
+    width: 100%;
+    height: 100%;
+    max-width: 245px;
+    max-height: 145px;
+    display: block;
+  }
+
+  .pd-hero-pills {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .pd-hero-pill {
+    background: rgba(255, 255, 255, 0.13);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 7px;
+    padding: 5px 4px;
+    text-align: center;
+  }
+
+  .pd-hero-pill-lbl {
+    font-size: 9.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: rgba(240, 241, 242, 0.85);
+    line-height: 1.15;
+  }
+
+  .pd-hero-pill-val {
+    font-size: 15px;
+    font-weight: 800;
+    color: #FFFFFF;
+    font-family: var(--font-mono);
+    line-height: 1.25;
+  }
+
+  /* Inline Header Legend & Mode Toggle for Row 2 Primary Chart */
+  .pd-head-controls {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+
+  .pd-inline-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--hibank-ink-muted);
+  }
+
+  .pd-leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .pd-leg-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+
+  .pd-leg-swatch.circle {
+    border-radius: 50%;
+  }
+
+  .pd-seg-switch {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--hibank-surface-alt);
+    border: 1px solid var(--hibank-border);
+    gap: 2px;
+  }
+
+  .pd-seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--hibank-ink-muted);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    white-space: nowrap;
+  }
+
+  .pd-seg-btn.active {
+    background: var(--hibank-teal);
+    color: #FFFFFF;
+  }
+
+  /* Compact Chart SVG Host */
+  .pd-svg-host {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .pd-svg-host svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Dominant Region Pie in Row 2 */
+  .pd-region-layout {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 2px 4px;
+  }
+
+  .pd-region-visual {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .pd-region-visual .kd-pie-svg {
+    max-height: 215px;
+  }
+
+  .pd-region-legend {
+    width: 162px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .pd-region-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4.5px 8px;
+    border-radius: 5px;
+    background: var(--hibank-surface-alt);
+    font-size: 11px;
+  }
+
+  /* Row 3 Card 1: 14 KC/KCP Compact Paginated Table (Top 10 + Prev/Next) */
+  .pd-branch-table-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(132, 185, 191, 0.45) transparent;
+  }
+
+  .pd-branch-table-scroll::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  .pd-branch-table-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .pd-branch-table-scroll::-webkit-scrollbar-thumb {
+    background: rgba(132, 185, 191, 0.45);
+    border-radius: 999px;
+  }
+
+  .pd-mini-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10.5px;
+  }
+
+  .pd-mini-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--hibank-surface-alt);
+    color: var(--hibank-ink-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--hibank-border);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .pd-mini-table tbody td {
+    padding: 2.5px 8px;
+    border-bottom: 1px solid rgba(132, 185, 191, 0.14);
+    color: var(--hibank-ink);
+    vertical-align: middle;
+    line-height: 1.3;
+  }
+
+  .pd-mini-table tbody tr:nth-child(even) td {
+    background: rgba(132, 185, 191, 0.045);
+  }
+
+  .pd-mini-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  .pd-mini-table tbody tr:hover td {
+    background: var(--hibank-teal-soft);
+  }
+
+  .pd-num-col {
+    text-align: right !important;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .pd-pct-cell {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+    width: 100%;
+  }
+
+  .pd-inline-track {
+    width: 52px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--hibank-chart-track);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .pd-inline-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--hibank-teal);
+  }
+
+  .pd-inline-fill.tier-mid { background: var(--hibank-brown); }
+  .pd-inline-fill.tier-low { background: var(--hibank-orange); }
+
+  .pd-pct-txt.tier-high { color: var(--hibank-teal); }
+  .pd-pct-txt.tier-mid { color: var(--hibank-brown); }
+  .pd-pct-txt.tier-low { color: var(--hibank-orange); }
+
+  /* Row 3 Card 2: Individu / Korporasi Donut + Balanced Tiles + Ratio Strip */
+  .pd-seg-wrap {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 7px;
+  }
+
+  .pd-seg-donut-host {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .pd-seg-donut-svg {
+    height: 100%;
+    max-height: 158px;
+    width: auto;
+    aspect-ratio: 1 / 1;
+    display: block;
+  }
+
+  .pd-seg-tiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+
+  .pd-seg-tile {
+    padding: 6px 9px;
+    border-radius: 7px;
+    background: var(--hibank-surface-alt);
+    border: 1px solid rgba(132, 185, 191, 0.24);
+    border-top: 2.5px solid var(--hibank-teal);
+  }
+
+  .pd-seg-tile.corp {
+    border-top-color: var(--hibank-orange);
+  }
+
+  .pd-seg-lbl {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--hibank-ink-muted);
+  }
+
+  .pd-seg-val {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-top: 2px;
+  }
+
+  .pd-seg-val strong {
+    font-size: 17px;
+    font-weight: 800;
+    color: var(--hibank-ink);
+    font-family: var(--font-mono);
+  }
+
+  .pd-seg-val span {
+    font-size: 11px;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    color: var(--hibank-teal);
+  }
+
+  .pd-seg-tile.corp .pd-seg-val span {
+    color: var(--hibank-orange);
+  }
+
+  /* Row 3 Card 3: 2x2 Compact Q1-Q4 Executive Scorecards (2 Rows x 2 Columns — Zero Vertical Stretch!) */
+  .pd-q-unified-grid {
+    height: 100%;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .pd-qu-card {
+    background: var(--hibank-surface-alt);
+    border: 1px solid rgba(132, 185, 191, 0.26);
+    border-left: 3.5px solid #16A34A;
+    border-radius: 8px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 5px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .pd-qu-card.gap {
+    border-left-color: #DC2626;
+  }
+
+  .pd-qu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .pd-qu-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pd-qu-name {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--hibank-ink);
+  }
+
+  .pd-qu-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #16A34A;
+    flex-shrink: 0;
+  }
+
+  .pd-qu-card.gap .pd-qu-dot {
+    background: #DC2626;
+  }
+
+  .pd-qu-pct-big {
+    font-family: var(--font-mono);
+    font-size: clamp(14px, 1.25vw, 18px);
+    font-weight: 800;
+    color: #16A34A;
+    line-height: 1;
+  }
+
+  .pd-qu-card.gap .pd-qu-pct-big {
+    color: #DC2626;
+  }
+
+  .pd-qu-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--hibank-chart-track);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .pd-qu-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #16A34A;
+  }
+
+  .pd-qu-card.gap .pd-qu-bar-fill {
+    background: #DC2626;
+  }
+
+  .pd-qu-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 4px;
+    border-top: 1px dashed rgba(132, 185, 191, 0.28);
+    min-width: 0;
+  }
+
+  .pd-qu-metrics {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 10.5px;
+    color: var(--hibank-ink-muted);
+    white-space: nowrap;
+  }
+
+  .pd-qu-metrics strong {
+    font-family: var(--font-mono);
+    color: var(--hibank-ink);
+    font-size: 11px;
+  }
+
+  .pd-qu-delta {
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    background: rgba(22, 163, 74, 0.12);
+    color: #15803D;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .pd-qu-card.gap .pd-qu-delta {
+    background: rgba(220, 38, 38, 0.12);
+    color: #DC2626;
+  }
+
+  /* ==========================================================================
+     PENGKINIAN DATA — KERTAS KERJA (READ-ONLY MONITORING TABLE & 14-BRANCH RAIL)
+     ========================================================================== */
+  .pd-branch-rail {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px 0 6px;
+    margin-bottom: 12px;
+    scrollbar-width: thin;
+  }
+
+  .pd-branch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--hibank-border);
+    background: var(--hibank-surface);
+    color: var(--hibank-ink);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: all 0.14s ease;
+  }
+
+  .pd-branch-pill:hover {
+    border-color: var(--hibank-teal);
+    color: var(--hibank-teal);
+  }
+
+  .pd-branch-pill.active {
+    background: var(--hibank-teal);
+    border-color: var(--hibank-teal);
+    color: #FFFFFF;
+  }
+
+  .pd-branch-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--hibank-orange-soft);
+    color: var(--hibank-orange);
+  }
+
+  .pd-branch-count.zero {
+    background: var(--hibank-surface-alt);
+    color: var(--hibank-ink-subtle);
+  }
+
+  .pd-branch-pill.active .pd-branch-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: #FFFFFF;
+  }
+
+  .shell-table tbody tr.pd-row-adhoc td {
+    background: rgba(217, 88, 41, 0.055);
+  }
+
+  .shell-table tbody tr.pd-row-adhoc td:first-child {
+    box-shadow: inset 3.5px 0 0 var(--hibank-orange);
+  }
+
+  .pd-adhoc-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--hibank-orange-soft);
+    color: var(--hibank-orange);
+    border: 1px solid rgba(217, 88, 41, 0.32);
+  }
+
+  .pd-risk-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .pd-risk-high { background: rgba(217, 88, 41, 0.14); color: var(--hibank-orange); }
+  .pd-risk-med { background: rgba(191, 113, 84, 0.16); color: var(--hibank-brown); }
+  .pd-risk-low { background: var(--hibank-teal-soft); color: var(--hibank-teal); }
+
+  .pd-steps-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .pd-step-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    min-width: 0;
+  }
+
+  .pd-step-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .pd-step-ok {
+    background: rgba(4, 127, 140, 0.14);
+    color: var(--hibank-teal);
+    border: 1px solid rgba(4, 127, 140, 0.3);
+  }
+
+  .pd-step-fail {
+    background: rgba(217, 88, 41, 0.14);
+    color: var(--hibank-orange);
+    border: 1px solid rgba(217, 88, 41, 0.3);
+  }
+
+  .pd-step-empty {
+    background: var(--hibank-surface-alt);
+    color: var(--hibank-ink-subtle);
+    border: 1px solid var(--hibank-border);
+  }
+
+  .pd-step-note {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 225px;
+    color: var(--hibank-ink-muted);
+  }
+
+  .pd-step-note.fail {
+    color: var(--hibank-orange);
+  }
+
+  /* Branch Maker Action Controls & Modals (Kantor Cabang Role) */
+  .btn-orange {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: var(--radius-sm);
+    border: none;
+    background: var(--hibank-orange);
+    color: #FFFFFF;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.14s ease, transform 0.1s ease;
+  }
+
+  .btn-orange:hover:not(:disabled) {
+    background: var(--hibank-orange-hover);
+  }
+
+  .btn-orange:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .pd-action-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    align-items: stretch;
+  }
+
+  .pd-chip-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .pd-chip-btn {
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--hibank-border);
+    background: var(--hibank-surface-alt);
+    color: var(--hibank-ink-muted);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+
+  .pd-chip-btn:hover {
+    border-color: var(--hibank-teal);
+    color: var(--hibank-teal);
+    background: var(--hibank-teal-soft);
+  }
+
+  .pd-call-action-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .pd-edit-action-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .pd-edit-option-btn {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 11px 13px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--hibank-border);
+    background: var(--hibank-surface);
+    color: var(--hibank-ink);
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+
+  .pd-edit-option-btn:hover:not(:disabled) {
+    border-color: var(--hibank-teal);
+    background: var(--hibank-surface-alt);
+  }
+
+  .pd-edit-option-btn.danger:hover:not(:disabled) {
+    border-color: var(--hibank-orange);
+    color: var(--hibank-orange);
+  }
+
+  /* Dark Mode Refinements */
+  html[data-theme="dark"] .pd-qu-pct-big,
+  html[data-theme="dark"] .pd-qu-delta {
+    color: #4ADE80;
+  }
+
+  html[data-theme="dark"] .pd-qu-card {
+    border-left-color: #22C55E;
+  }
+
+  html[data-theme="dark"] .pd-qu-dot,
+  html[data-theme="dark"] .pd-qu-bar-fill {
+    background: #22C55E;
+  }
+
+  html[data-theme="dark"] .pd-qu-card.gap {
+    border-left-color: #EF4444;
+  }
+
+  html[data-theme="dark"] .pd-qu-card.gap .pd-qu-dot,
+  html[data-theme="dark"] .pd-qu-card.gap .pd-qu-bar-fill {
+    background: #EF4444;
+  }
+
+  html[data-theme="dark"] .pd-qu-card.gap .pd-qu-pct-big,
+  html[data-theme="dark"] .pd-qu-card.gap .pd-qu-delta {
+    color: #F87171;
+  }
+
+  html[data-theme="dark"] .pd-pct-txt.tier-high,
+  html[data-theme="dark"] .pd-seg-val span,
+  html[data-theme="dark"] .pd-step-ok,
+  html[data-theme="dark"] .pd-risk-low {
+    color: var(--hibank-teal-light);
+  }
+
+  html[data-theme="dark"] .pd-row-adhoc td {
+    background: rgba(217, 88, 41, 0.11);
+  }
+
+  .pd-region-row.interactive { cursor: pointer; transition: background-color 0.14s ease; }
+  .pd-region-row.interactive:hover { background: var(--hibank-teal-soft); }
+  .pd-region-row.active-filter { outline: 1.5px solid var(--hibank-orange); }
+
+  @media (max-width: 1120px) {
+    .pd-row2 { grid-template-columns: 1fr 1fr; }
+    .pd-row3 { grid-template-columns: 1fr 1fr; }
+  }
+
+  @media (max-width: 1024px) {
+    .pd-shell { grid-template-rows: auto; height: auto; overflow: visible; gap: 10px; }
+    .pd-row1 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pd-row2, .pd-row3 { grid-template-columns: 1fr; }
+    .pd-svg-host { min-height: 215px; }
+    .pd-region-layout { flex-direction: column; }
+    .pd-region-legend { width: 100%; }
+    .pd-q-unified-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
+  }
+
+  @media (max-width: 640px) {
+    .pd-row1 { grid-template-columns: 1fr; }
+    .pd-q-unified-grid { grid-template-columns: 1fr; }
+    .pd-head-controls { flex-wrap: wrap; }
+    .pd-call-action-grid { grid-template-columns: 1fr; }
+    /* Branch / mini tables fit the phone width: tighter cells, shorter inline bar */
+    .pd-mini-table thead th, .pd-mini-table tbody td { padding-left: 5px; padding-right: 5px; }
+    .pd-inline-track { width: 30px; }
+    .pd-pct-cell { gap: 5px; }
+  }
+</style>

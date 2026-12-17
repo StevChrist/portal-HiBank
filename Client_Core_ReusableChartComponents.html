@@ -1,0 +1,669 @@
+<script>
+  /**
+   * Client_Core_ReusableChartComponents.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Reusable Visualization & Vector Export Components (Shared Across All 7 Assignments)
+   * - AreaLineChartComponent: Full-bleed 4-side responsive SVG Area Line Chart (rAF ResizeObserver)
+   * - PieChartComponent: Dominant SVG Pie Chart + legend builder
+   * - GroupedModuleBarsComponent: 2-column sub-grouped horizontal bars (PPATK | DJP & DJBC + OJK)
+   * - CompactBarListComponent: Unified 6px horizontal bar list
+   * - IdentificationRatioComponent: Zero-void 3-part stat tiles + bars + segmented ratio panel
+   * - DashboardVectorExporter: Zero-dependency HD .PNG, Landscape .PDF, and .SVG exporter
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, events } = HiPortal.core;
+
+    class AreaLineChartComponent {
+      static renderSvg(monthly, gradId, widthPx, heightPx) {
+        const labels = monthly.labels || ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const counts = monthly.counts || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        const maxVal = Math.max.apply(null, counts.concat([4]));
+        const yMax = Math.max(maxVal + Math.max(1, Math.ceil(maxVal * 0.12)), 4);
+
+        const W = Math.max(300, Math.round(widthPx || 680));
+        const H = Math.max(125, Math.round(heightPx || 210));
+        const padL = 30, padR = 16, padT = 22, padB = 22;
+        const chartW = W - padL - padR;
+        const chartH = H - padT - padB;
+        const stepX = labels.length > 1 ? chartW / (labels.length - 1) : chartW;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+
+        const gridCol = isDark ? 'rgba(132,185,191,0.16)' : 'rgba(132,185,191,0.34)';
+        const axisCol = isDark ? '#9BB6BA' : '#6E8589';
+        const valCol = isDark ? '#EDF3F4' : '#12272A';
+        const dotStroke = isDark ? '#112124' : '#FFFFFF';
+
+        const pts = counts.map(function (v, i) {
+          return {
+            x: padL + i * stepX,
+            y: padT + chartH - (v / yMax) * chartH,
+            v: v, m: labels[i],
+            peak: monthly.maxCount > 0 && v === monthly.maxCount
+          };
+        });
+
+        let gridSvg = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = padT + chartH - (g / 4) * chartH;
+          const gVal = Math.round((yMax / 4) * g);
+          gridSvg += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="' + gridCol + '" stroke-width="1" stroke-dasharray="' + (g === 0 ? '0' : '3 3') + '" />';
+          gridSvg += '<text x="' + (padL - 7) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="' + axisCol + '" font-family="var(--font-mono)">' + gVal + '</text>';
+        }
+
+        const linePoints = pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+        const areaPath = 'M ' + pts[0].x.toFixed(1) + ' ' + (padT + chartH) + ' ' +
+          pts.map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ') +
+          ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (padT + chartH) + ' Z';
+
+        const totalAll = counts.reduce(function (s, v) { return s + (Number(v) || 0); }, 0);
+        const dotsSvg = pts.map(function (p, idx) {
+          const fill = p.peak ? '#D95829' : '#047F8C';
+          const r = p.peak ? 4.8 : 3.8;
+          const share = totalAll > 0 ? Math.round((p.v / totalAll) * 100) : 0;
+          const ttSub = (p.peak ? 'Puncak Tertinggi · ' : '') + share + '% dari total · Klik untuk filter bulan';
+          return '<g class="hp-interactive" data-chart-month="' + idx + '" data-tt-title="Bulan ' + DomHelper.escapeHtml(p.m) + '" data-tt-val="' + p.v + ' Surat Masuk" data-tt-sub="' + DomHelper.escapeHtml(ttSub) + '">' +
+            (p.peak ? '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="8.5" fill="rgba(217,88,41,0.22)" />' : '') +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="13" fill="transparent" />' +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r + '" fill="' + fill + '" stroke="' + dotStroke + '" stroke-width="1.8" />' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 9.5).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="' + (p.peak ? '#D95829' : valCol) + '" font-family="var(--font-mono)">' + p.v + '</text>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="10.5" font-weight="' + (p.peak ? '700' : '600') + '" fill="' + (p.peak ? '#D95829' : axisCol) + '">' + DomHelper.escapeHtml(p.m) + '</text>' +
+            '</g>';
+        }).join('');
+
+        return (
+          '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Tren Permintaan Masuk Bulanan">' +
+          '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="#047F8C" stop-opacity="' + (isDark ? '0.34' : '0.26') + '"/>' +
+          '<stop offset="100%" stop-color="#047F8C" stop-opacity="0.02"/>' +
+          '</linearGradient></defs>' +
+          gridSvg +
+          '<path d="' + areaPath + '" fill="url(#' + gradId + ')" />' +
+          '<polyline fill="none" stroke="#047F8C" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="' + linePoints + '" />' +
+          dotsSvg + '</svg>'
+        );
+      }
+
+      static mountResponsive(hostEl, monthly, gradId, onSelectIdx) {
+        if (!hostEl) return function () {};
+        let lastW = 0, lastH = 0, rafId = 0;
+
+        const draw = function (force) {
+          const w = Math.round(hostEl.clientWidth || 0);
+          const h = Math.round(hostEl.clientHeight || 0);
+          if (!w || !h) return;
+          if (!force && Math.abs(w - lastW) <= 2 && Math.abs(h - lastH) <= 2) return;
+          lastW = w; lastH = h;
+          hostEl.innerHTML = AreaLineChartComponent.renderSvg(monthly, gradId, w, h);
+          if (typeof onSelectIdx === 'function') {
+            hostEl.querySelectorAll('[data-chart-month]').forEach(function (g) {
+              g.addEventListener('click', function () {
+                onSelectIdx(Number(g.getAttribute('data-chart-month')));
+              });
+            });
+          }
+        };
+
+        draw(true);
+        let obs = null;
+        if (typeof global.ResizeObserver === 'function') {
+          obs = new global.ResizeObserver(function () {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(function () { draw(false); });
+          });
+          obs.observe(hostEl);
+        }
+
+        const offTheme = events.on('theme:changed', function () {
+          if (document.body.contains(hostEl)) draw(true);
+        });
+
+        return function cleanup() {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (obs) obs.disconnect();
+          offTheme();
+        };
+      }
+    }
+
+    class PieChartComponent {
+      static renderSvg(items, total) {
+        const cx = 110, cy = 110, r = 102;
+        const active = (items || []).filter(function (x) { return x.count > 0; });
+        if (!total || !active.length) {
+          return '<svg class="kd-pie-svg" viewBox="0 0 220 220"><circle cx="110" cy="110" r="100" fill="var(--hibank-chart-track)"/></svg>';
+        }
+        if (active.length === 1) {
+          const one = active[0];
+          return '<svg class="kd-pie-svg" viewBox="0 0 220 220">' +
+            '<circle class="hp-interactive" data-pie-key="' + DomHelper.escapeHtml(one.key || one.label) + '" data-tt-title="' + DomHelper.escapeHtml(one.label) + '" data-tt-val="' + one.count + ' (' + one.pct + '%)" data-tt-sub="Klik untuk filter kategori" cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + one.color + '"/>' +
+            '<text x="' + cx + '" y="' + (cy + 5) + '" text-anchor="middle" font-size="16" font-weight="800" fill="#FFFFFF" font-family="var(--font-mono)" pointer-events="none">100%</text></svg>';
+        }
+
+        let startAngle = -Math.PI / 2;
+        const slices = active.map(function (it) {
+          const sliceAngle = (it.count / total) * Math.PI * 2;
+          const endAngle = startAngle + sliceAngle;
+          const x1 = cx + r * Math.cos(startAngle), y1 = cy + r * Math.sin(startAngle);
+          const x2 = cx + r * Math.cos(endAngle), y2 = cy + r * Math.sin(endAngle);
+          const largeArc = sliceAngle > Math.PI ? 1 : 0;
+          const midAngle = startAngle + sliceAngle / 2;
+          const lr = it.pct < 12 ? r * 0.72 : r * 0.60;
+          const lx = cx + lr * Math.cos(midAngle), ly = cy + lr * Math.sin(midAngle);
+          startAngle = endAngle;
+          const d = 'M ' + cx + ' ' + cy + ' L ' + x1.toFixed(2) + ' ' + y1.toFixed(2) + ' A ' + r + ' ' + r + ' 0 ' + largeArc + ' 1 ' + x2.toFixed(2) + ' ' + y2.toFixed(2) + ' Z';
+          const lbl = it.pct >= 6
+            ? '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4.5).toFixed(1) + '" text-anchor="middle" font-size="12" font-weight="800" fill="#FFFFFF" font-family="var(--font-mono)" pointer-events="none">' + it.pct + '%</text>'
+            : '';
+          const k = DomHelper.escapeHtml(it.key || it.label);
+          return '<path class="hp-interactive" data-pie-key="' + k + '" data-tt-title="' + DomHelper.escapeHtml(it.label) + '" data-tt-val="' + it.count + ' data (' + it.pct + '%)" data-tt-sub="Klik untuk filter kategori" d="' + d + '" fill="' + it.color + '" stroke="var(--hibank-surface)" stroke-width="2.2"/>' + lbl;
+        }).join('');
+
+        return '<svg class="kd-pie-svg" viewBox="0 0 220 220" role="img" aria-label="Distribusi per Instansi">' + slices + '</svg>';
+      }
+
+      static renderLegendHtml(items) {
+        return (items || []).map(function (it) {
+          const k = DomHelper.escapeHtml(it.key || it.label);
+          return '<div class="kd-pie-row interactive hp-interactive" data-pie-key="' + k + '" data-tt-title="' + DomHelper.escapeHtml(it.label) + '" data-tt-val="' + it.count + ' data (' + it.pct + '%)" data-tt-sub="Klik untuk filter">' +
+            '<span style="display:inline-flex;align-items:center;gap:7px;font-weight:700;color:var(--hibank-ink);">' +
+            '<span class="kores-legend-dot" style="background:' + it.color + ';"></span><span>' + DomHelper.escapeHtml(it.label) + '</span></span>' +
+            '<span style="font-family:var(--font-mono);font-weight:700;color:var(--hibank-ink);">' + it.count + ' <span class="kd-pct">(' + it.pct + '%)</span></span></div>';
+        }).join('');
+      }
+    }
+
+    class CompactBarListComponent {
+      static renderHtml(items, fillClass, extraContainerClass) {
+        if (!items || !items.length) {
+          return '<div style="font-size:12px;color:var(--hibank-ink-subtle);text-align:center;padding:12px 0;">Belum ada data.</div>';
+        }
+        const maxCount = Math.max.apply(null, items.map(function (x) { return x.count || 0; }).concat([1]));
+        return '<div class="kd-compact-bars' + (extraContainerClass ? ' ' + extraContainerClass : '') + '">' +
+          items.map(function (item) {
+            const w = Math.max(item.count > 0 ? 5 : 0, Math.round((item.count / maxCount) * 100));
+            const cls = item.fillClass || fillClass || '';
+            return '<div class="kores-hbar-item interactive hp-interactive" data-bar-key="' + DomHelper.escapeHtml(item.key || item.label) + '" data-tt-title="' + DomHelper.escapeHtml(item.label) + '" data-tt-val="' + item.count + ' berkas (' + item.pct + '%)" data-tt-sub="' + DomHelper.escapeHtml(item.sub || 'Klik untuk filter') + '">' +
+              '<div class="kores-hbar-top">' +
+              '<span class="kores-hbar-label" title="' + DomHelper.escapeHtml(item.label) + '">' + DomHelper.escapeHtml(item.label) + '</span>' +
+              '<span class="kores-hbar-val">' + item.count + ' <span class="kd-pct">(' + item.pct + '%)</span></span>' +
+              '</div>' +
+              '<div class="kores-hbar-track"><div class="kores-hbar-fill' + (cls ? ' ' + cls : '') + '" style="width:' + w + '%;"></div></div>' +
+              '</div>';
+          }).join('') + '</div>';
+      }
+    }
+
+    class GroupedModuleBarsComponent {
+      static renderHtml(modulGroups) {
+        if (!modulGroups || !modulGroups.length) {
+          return '<div style="font-size:12px;color:var(--hibank-ink-subtle);text-align:center;padding:12px 0;">Belum ada data modul.</div>';
+        }
+        const globalMax = Math.max.apply(null, modulGroups.reduce(function (acc, g) {
+          g.items.forEach(function (it) { acc.push(it.count || 0); });
+          return acc;
+        }, [1]));
+
+        const renderGroup = function (g) {
+          const subHtml = g.items.map(function (it) {
+            const w = Math.max(it.count > 0 ? 6 : 0, Math.round((it.count / globalMax) * 100));
+            return '<div class="kd-mod-subrow hp-interactive" data-tt-title="' + DomHelper.escapeHtml(it.label) + '" data-tt-val="' + it.count + ' surat (' + it.pct + '%)" data-tt-sub="Grup ' + DomHelper.escapeHtml(g.label) + ' · Total grup: ' + g.total + '">' +
+              '<div class="kd-mod-subtop"><span title="' + DomHelper.escapeHtml(it.label) + '">' + DomHelper.escapeHtml(it.label) + '</span>' +
+              '<strong>' + it.count + ' <span class="kd-pct">(' + it.pct + '%)</span></strong></div>' +
+              '<div class="kd-mini-track"><div class="kd-mini-fill" style="width:' + w + '%;background:' + g.color + ';"></div></div>' +
+              '</div>';
+          }).join('');
+          return '<div class="kd-mod-group">' +
+            '<div class="kd-mod-group-head">' +
+            '<span style="display:inline-flex;align-items:center;gap:6px;"><span class="kores-legend-dot" style="width:7px;height:7px;background:' + g.color + ';"></span><span>' + DomHelper.escapeHtml(g.label) + '</span></span>' +
+            '<span class="kd-mod-group-total">' + g.total + ' <span class="kd-pct">(' + g.pct + '%)</span></span>' +
+            '</div><div class="kd-mod-sublist">' + subHtml + '</div></div>';
+        };
+
+        if (modulGroups.length >= 2) {
+          return '<div class="kd-mod-layout">' + renderGroup(modulGroups[0]) +
+            '<div class="kd-mod-right-col">' + modulGroups.slice(1).map(renderGroup).join('') + '</div></div>';
+        }
+        return renderGroup(modulGroups[0]);
+      }
+    }
+
+    class IdentificationRatioComponent {
+      static renderHtml(hi) {
+        const esc = DomHelper.escapeHtml;
+        const renderCol = function (title, accentCls, grp) {
+          const instRows = (grp.byInstansi || []).map(function (it) {
+            return '<div class="kd-hi-subrow">' +
+              '<span style="display:inline-flex;align-items:center;gap:5px;min-width:0;"><span class="kores-legend-dot" style="width:6px;height:6px;background:' + it.color + ';"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(it.label) + '</span></span>' +
+              '<strong>' + it.count + ' <span class="kd-pct">(' + it.pctOfGroup + '%)</span></strong></div>';
+          }).join('');
+          return '<div class="kd-hi-detail-col' + (accentCls ? ' ' + accentCls : '') + '">' +
+            '<div class="kd-hi-detail-head"><span class="kd-hi-detail-title">' + esc(title) + '</span><span class="kd-hi-detail-badge">' + grp.count + ' (' + grp.pct + '%)</span></div>' +
+            '<div class="kd-hi-sublist">' + instRows + '</div>' +
+            '<div class="kd-hi-subj-foot"><span>Indiv: <strong>' + (grp.individu || 0) + '</strong></span><span>Korp: <strong>' + (grp.korporasi || 0) + '</strong></span></div>' +
+            '</div>';
+        };
+
+        return '<div class="kd-hi-wrap">' +
+          '<div class="kd-hi-ratio" style="padding:5px 8px;">' +
+          '<div class="kd-hi-ratio-head"><span>Terdapat <strong>' + hi.terdapat.pct + '%</strong> (' + hi.terdapat.count + ')</span><span>Tidak Terdapat <strong>' + hi.tidakTerdapat.pct + '%</strong> (' + hi.tidakTerdapat.count + ')</span></div>' +
+          '<div class="kd-hi-ratio-track"><div class="kd-hi-ratio-seg-a" style="width:' + hi.terdapat.pct + '%;"></div><div class="kd-hi-ratio-seg-b" style="width:' + hi.tidakTerdapat.pct + '%;"></div></div></div>' +
+          '<div class="kd-hi-detail-grid">' +
+          renderCol('Terdapat', '', hi.terdapat) +
+          renderCol('Tidak Terdapat', 'soft', hi.tidakTerdapat) +
+          '</div></div>';
+      }
+    }
+
+    class DashboardVectorExporter {
+      static triggerBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click();
+        setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 400);
+      }
+
+      static buildKorespondensiSvg(data) {
+        const W = 1600, H = 920;
+        const xmlEsc = DomHelper.xmlEsc;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const bg = isDark ? '#0B1618' : '#F0F1F2', card = isDark ? '#112124' : '#FFFFFF', alt = isDark ? '#162B2F' : '#F6F8F8';
+        const border = isDark ? '#24454B' : '#CBE0E3', ink = isDark ? '#EDF3F4' : '#12272A', muted = isDark ? '#9BB6BA' : '#4A6266', track = isDark ? '#1B3136' : '#E8ECEE';
+
+        const sla = data.slaStatus, monthly = data.monthlyTrend, instList = data.instansiDistribution || [];
+        const modGroups = data.modulGroups || [], makers = data.makerDistribution || [], hi = data.hasilIdentifikasi;
+        const turn = data.turnaround || { overallAvgDays: 0, hasGap: false, byModule: [] };
+        const nowTxt = DomHelper.formatExportTimestamp();
+        const peakLabel = monthly.peaks && monthly.peaks.length ? 'Tertinggi: ' + monthly.peaks.map(function (p) { return p.month + ' (' + p.count + ')'; }).join(' & ') : '';
+
+        const lx = 80, ly = 265, lw = 845, lh = 220;
+        const yMax = Math.max((monthly.maxCount || 4) + Math.ceil((monthly.maxCount || 4) * 0.14), 4);
+        const pts = monthly.counts.map(function (v, i) {
+          return { x: lx + (lw * i) / 11, y: ly + lh - (v / yMax) * lh, v: v, m: monthly.labels[i], peak: monthly.maxCount > 0 && v === monthly.maxCount };
+        });
+        const polyPts = pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+        const areaD = 'M ' + pts[0].x.toFixed(1) + ' ' + (ly + lh) + ' ' + pts.map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ') + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (ly + lh) + ' Z';
+
+        let lineGrid = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = ly + lh - (g / 4) * lh;
+          lineGrid += '<line x1="' + lx + '" y1="' + gy.toFixed(1) + '" x2="' + (lx + lw) + '" y2="' + gy.toFixed(1) + '" stroke="' + border + '" stroke-dasharray="4 4"/>' +
+            '<text x="' + (lx - 10) + '" y="' + (gy + 4).toFixed(1) + '" text-anchor="end" font-size="12" fill="' + muted + '">' + Math.round((yMax / 4) * g) + '</text>';
+        }
+        const lineDots = pts.map(function (p) {
+          const col = p.peak ? '#D95829' : '#047F8C';
+          return (p.peak ? '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="11" fill="rgba(217,88,41,0.22)"/>' : '') +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (p.peak ? 6 : 5) + '" fill="' + col + '" stroke="#FFFFFF" stroke-width="2"/>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 13).toFixed(1) + '" text-anchor="middle" font-size="13" font-weight="700" fill="' + (p.peak ? '#D95829' : ink) + '">' + p.v + '</text>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (ly + lh + 24) + '" text-anchor="middle" font-size="13" font-weight="600" fill="' + (p.peak ? '#D95829' : muted) + '">' + p.m + '</text>';
+        }).join('');
+
+        const pcx = 1135, pcy = 385, pr = 112;
+        let pAngle = -Math.PI / 2;
+        const activeInst = instList.filter(function (x) { return x.count > 0; });
+        const pieSlices = activeInst.length === 1
+          ? '<circle cx="' + pcx + '" cy="' + pcy + '" r="' + pr + '" fill="' + activeInst[0].color + '"/>'
+          : activeInst.map(function (it) {
+              const ang = (it.count / (data.total || 1)) * Math.PI * 2;
+              const x1 = pcx + pr * Math.cos(pAngle), y1 = pcy + pr * Math.sin(pAngle);
+              const x2 = pcx + pr * Math.cos(pAngle + ang), y2 = pcy + pr * Math.sin(pAngle + ang);
+              const mid = pAngle + ang / 2;
+              pAngle += ang;
+              return '<path d="M ' + pcx + ' ' + pcy + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' A ' + pr + ' ' + pr + ' 0 ' + (ang > Math.PI ? 1 : 0) + ' 1 ' + x2.toFixed(1) + ' ' + y2.toFixed(1) + ' Z" fill="' + it.color + '" stroke="' + card + '" stroke-width="2.5"/>' +
+                (it.pct >= 7 ? '<text x="' + (pcx + pr * 0.62 * Math.cos(mid)).toFixed(1) + '" y="' + (pcy + pr * 0.62 * Math.sin(mid) + 5).toFixed(1) + '" text-anchor="middle" font-size="14" font-weight="800" fill="#FFFFFF">' + it.pct + '%</text>' : '');
+            }).join('');
+
+        const pieLegend = instList.map(function (it, idx) {
+          const ry = 325 + idx * 46;
+          return '<rect x="1285" y="' + (ry - 18) + '" width="265" height="36" rx="6" fill="' + alt + '"/>' +
+            '<circle cx="1303" cy="' + ry + '" r="6" fill="' + it.color + '"/>' +
+            '<text x="1319" y="' + (ry + 5) + '" font-size="13.5" font-weight="700" fill="' + ink + '">' + xmlEsc(it.label) + '</text>' +
+            '<text x="1535" y="' + (ry + 5) + '" text-anchor="end" font-size="13.5" font-weight="700" fill="' + ink + '">' + it.count + ' (' + it.pct + '%)</text>';
+        }).join('');
+
+        const gPos = [{ x: 48, y: 604, w: 282, h: 270 }, { x: 342, y: 604, w: 280, h: 158 }, { x: 342, y: 772, w: 280, h: 102 }];
+        const maxSub = Math.max.apply(null, modGroups.reduce(function (a, g) { g.items.forEach(function (i) { a.push(i.count); }); return a; }, [1]));
+        const modSvg = modGroups.slice(0, 3).map(function (g, gi) {
+          const box = gPos[gi];
+          const rows = g.items.slice(0, 4).map(function (it, ri) {
+            const sy = box.y + 54 + ri * 48;
+            const bw = Math.max(10, Math.round((it.count / maxSub) * (box.w - 24)));
+            return '<text x="' + (box.x + 12) + '" y="' + sy + '" font-size="12.5" font-weight="600" fill="' + ink + '">' + xmlEsc(it.label.slice(0, 26)) + '</text>' +
+              '<text x="' + (box.x + box.w - 12) + '" y="' + sy + '" text-anchor="end" font-size="12.5" font-weight="700" fill="' + ink + '">' + it.count + ' <tspan font-weight="500" fill="' + muted + '">(' + it.pct + '%)</tspan></text>' +
+              '<rect x="' + (box.x + 12) + '" y="' + (sy + 7) + '" width="' + (box.w - 24) + '" height="8" rx="4" fill="' + track + '"/>' +
+              '<rect x="' + (box.x + 12) + '" y="' + (sy + 7) + '" width="' + bw + '" height="8" rx="4" fill="' + g.color + '"/>';
+          }).join('');
+          return '<rect x="' + box.x + '" y="' + box.y + '" width="' + box.w + '" height="' + box.h + '" rx="8" fill="' + alt + '" stroke="' + border + '"/>' +
+            '<circle cx="' + (box.x + 18) + '" cy="' + (box.y + 19) + '" r="4.5" fill="' + g.color + '"/>' +
+            '<text x="' + (box.x + 29) + '" y="' + (box.y + 23) + '" font-size="13" font-weight="700" fill="' + ink + '">' + xmlEsc(g.label) + '</text>' +
+            '<text x="' + (box.x + box.w - 12) + '" y="' + (box.y + 23) + '" text-anchor="end" font-size="13" font-weight="700" fill="#047F8C">' + g.total + ' (' + g.pct + '%)</text>' +
+            '<line x1="' + (box.x + 10) + '" y1="' + (box.y + 33) + '" x2="' + (box.x + box.w - 10) + '" y2="' + (box.y + 33) + '" stroke="' + border + '"/>' + rows;
+        }).join('');
+
+        const maxMk = Math.max.apply(null, makers.map(function (m) { return m.count; }).concat([1]));
+        const makerSvg = makers.slice(0, 6).map(function (m, idx) {
+          const my = 622 + idx * 44;
+          const bw = Math.max(8, Math.round((m.count / maxMk) * 430));
+          return '<text x="680" y="' + my + '" font-size="13" font-weight="600" fill="' + ink + '">' + xmlEsc(m.label) + '</text>' +
+            '<text x="1110" y="' + my + '" text-anchor="end" font-size="13" font-weight="700" fill="' + ink + '">' + m.count + ' <tspan font-weight="500" fill="' + muted + '">(' + m.pct + '%)</tspan></text>' +
+            '<rect x="680" y="' + (my + 8) + '" width="430" height="8" rx="4" fill="' + track + '"/>' +
+            '<rect x="680" y="' + (my + 8) + '" width="' + bw + '" height="8" rx="4" fill="#BF7154"/>';
+        }).join('');
+
+        const hiColSvg = function (x, title, accent, grp) {
+          const rows = (grp.byInstansi || []).map(function (it, idx) {
+            const ry = 716 + idx * 32;
+            return '<circle cx="' + (x + 14) + '" cy="' + (ry - 4) + '" r="4" fill="' + it.color + '"/>' +
+              '<text x="' + (x + 24) + '" y="' + ry + '" font-size="12" font-weight="600" fill="' + ink + '">' + xmlEsc(it.label) + '</text>' +
+              '<text x="' + (x + 174) + '" y="' + ry + '" text-anchor="end" font-size="12" font-weight="700" fill="' + ink + '">' + it.count + ' <tspan font-weight="500" fill="' + muted + '">(' + it.pctOfGroup + '%)</tspan></text>';
+          }).join('');
+          return '<rect x="' + x + '" y="654" width="184" height="218" rx="8" fill="' + alt + '" stroke="' + border + '"/>' +
+            '<rect x="' + x + '" y="654" width="184" height="4" rx="2" fill="' + accent + '"/>' +
+            '<text x="' + (x + 12) + '" y="680" font-size="12" font-weight="700" fill="' + ink + '">' + xmlEsc(title) + '</text>' +
+            '<text x="' + (x + 174) + '" y="680" text-anchor="end" font-size="12" font-weight="800" fill="' + accent + '">' + grp.count + ' (' + grp.pct + '%)</text>' +
+            '<line x1="' + (x + 10) + '" y1="690" x2="' + (x + 174) + '" y2="690" stroke="' + border + '"/>' + rows +
+            '<line x1="' + (x + 10) + '" y1="826" x2="' + (x + 174) + '" y2="826" stroke="' + border + '"/>' +
+            '<text x="' + (x + 12) + '" y="852" font-size="11.5" font-weight="600" fill="' + muted + '">Individu: <tspan font-weight="700" fill="' + ink + '">' + (grp.individu || 0) + '</tspan></text>' +
+            '<text x="' + (x + 174) + '" y="852" text-anchor="end" font-size="11.5" font-weight="600" fill="' + muted + '">Korp: <tspan font-weight="700" fill="' + ink + '">' + (grp.korporasi || 0) + '</tspan></text>';
+        };
+        const segAW = Math.round((hi.terdapat.pct / 100) * 356), segBW = Math.max(0, 354 - segAW);
+
+        // Adaptive Row 1 KPI cards (4 cards if no turnaround gap, 6 cards if gap across modules)
+        let row1Svg = '';
+        if (turn.hasGap) {
+          const cards = [
+            { lbl: 'Total Register', val: String(data.total), sub: 'Surat Masuk', col: '#047F8C' },
+            { lbl: 'In Progress & Overdue', val: String(sla.inProcessTotal), sub: 'Overdue: ' + sla.overdueCount, col: '#D95829' },
+            { lbl: 'Closed / Selesai', val: String(sla.closedCount), sub: DomHelper.formatIdDecimal(sla.completedPctExact) + '%', col: '#84B9BF' }
+          ].concat(turn.byModule.map(function (m) {
+            return { lbl: 'Avg · ' + m.label, val: DomHelper.formatIdDecimal(m.avgDays) + ' Hr', sub: 'Diterima → Kirim', col: m.color };
+          }));
+          const cw = 244, cgap = 15;
+          row1Svg = cards.map(function (c, idx) {
+            const cx = 30 + idx * (cw + cgap);
+            return '<rect x="' + cx + '" y="86" width="' + cw + '" height="94" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="' + cx + '" y="86" width="5" height="94" rx="2" fill="' + c.col + '"/>' +
+              '<text x="' + (cx + 18) + '" y="114" font-size="12.5" font-weight="600" fill="' + muted + '">' + xmlEsc(c.lbl) + '</text>' +
+              '<text x="' + (cx + 18) + '" y="156" font-size="30" font-weight="800" fill="' + ink + '">' + xmlEsc(c.val) + '</text>' +
+              '<text x="' + (cx + cw - 12) + '" y="156" text-anchor="end" font-size="11.5" font-weight="700" fill="' + c.col + '">' + xmlEsc(c.sub) + '</text>';
+          }).join('');
+        } else {
+          const cards4 = [
+            { lbl: 'Total Register', val: String(data.total), sub: 'Total Surat Masuk', col: '#047F8C' },
+            { lbl: 'In Progress & Overdue', val: String(sla.inProcessTotal), sub: 'On-Track: ' + sla.inProgressOnTrack + ' · Overdue: ' + sla.overdueCount, col: '#D95829' },
+            { lbl: 'Closed / Selesai', val: String(sla.closedCount), sub: DomHelper.formatIdDecimal(sla.completedPctExact) + '% Selesai', col: '#84B9BF' },
+            { lbl: 'Rata-rata Pengerjaan', val: DomHelper.formatIdDecimal(turn.overallAvgDays) + ' Hari', sub: 'Diterima → Kirim', col: '#BF7154' }
+          ];
+          const cw = 372, cgap = 17;
+          row1Svg = cards4.map(function (c, idx) {
+            const cx = 30 + idx * (cw + cgap);
+            return '<rect x="' + cx + '" y="86" width="' + cw + '" height="94" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="' + cx + '" y="86" width="5" height="94" rx="2" fill="' + c.col + '"/>' +
+              '<text x="' + (cx + 20) + '" y="114" font-size="13.5" font-weight="600" fill="' + muted + '">' + xmlEsc(c.lbl) + '</text>' +
+              '<text x="' + (cx + 20) + '" y="158" font-size="33" font-weight="800" fill="' + ink + '">' + xmlEsc(c.val) + '</text>' +
+              '<text x="' + (cx + cw - 14) + '" y="156" text-anchor="end" font-size="12" font-weight="700" fill="' + c.col + '">' + xmlEsc(c.sub) + '</text>';
+          }).join('');
+        }
+
+        return '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' +
+          '<defs><linearGradient id="expAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#047F8C" stop-opacity="0.28"/><stop offset="100%" stop-color="#047F8C" stop-opacity="0.02"/></linearGradient></defs>' +
+          '<rect width="' + W + '" height="' + H + '" fill="' + bg + '"/>' +
+          '<rect x="0" y="0" width="' + W + '" height="66" fill="#02545D"/>' +
+          '<rect x="28" y="11" width="90" height="44" rx="8" fill="#FFFFFF"/>' +
+          '<g transform="translate(34, 15) scale(0.152)">' +
+          '<circle cx="30.5" cy="30.5" r="29" fill="#D95829"/><circle cx="109" cy="30.5" r="29" fill="#047F8C"/>' +
+          '<circle cx="30.5" cy="106.5" r="29" fill="#D95829"/><circle cx="109" cy="106.5" r="29" fill="#D95829"/>' +
+          '<circle cx="30.5" cy="183" r="29" fill="#D95829"/><circle cx="109" cy="183" r="29" fill="#D95829"/>' +
+          '<path d="M179 139h16v28.2c3.8-5.6 9.6-8.4 16.5-8.4 10.9 0 17.5 7.4 17.5 20.2V211h-16v-29.2c0-6.2-3.1-9.8-8.7-9.8-5.7 0-9.3 3.9-9.3 10.6V211h-16V139z" fill="#047F8C"/>' +
+          '<circle cx="247.5" cy="147.5" r="9.5" fill="#047F8C"/><rect x="239.5" y="160.5" width="16" height="50.5" fill="#047F8C"/>' +
+          '<rect x="272" y="139" width="9.2" height="72" fill="#047F8C"/><circle cx="298" cy="185.5" r="21.5" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+          '<circle cx="358" cy="185.5" r="21.5" fill="none" stroke="#047F8C" stroke-width="9.2"/><rect x="374.9" y="160" width="9.2" height="51" fill="#047F8C"/>' +
+          '<rect x="398.5" y="160" width="9.2" height="51" fill="#047F8C"/><path d="M403.1 181 A17.65 17.65 0 0 1 438.4 181 V211" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+          '<path d="M458 139h9.2v43.5L491 160h12l-25.5 24L503 211h-12.2l-23.6-25.2V211H458V139z" fill="#047F8C"/>' +
+          '<text x="179" y="242" textLength="324" lengthAdjust="spacing" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="600" fill="#444C4E">A MEMBER OF BNI GROUP</text></g>' +
+          '<text x="132" y="38" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="22" font-weight="800" fill="#D95829">Hi<tspan fill="#FFFFFF">Portal</tspan></text>' +
+          '<text x="230" y="38" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#84B9BF">|  Dashboard Korespondensi — PT Bank Hibank Indonesia</text>' +
+          '<text x="1570" y="39" text-anchor="end" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="13" fill="#F0F1F2">Filter: ' + xmlEsc(data.instansiFilter === 'ALL' ? 'Semua Instansi' : data.instansiFilter === 'DJP_DJBC' ? 'DJP & DJBC' : data.instansiFilter) + '  ·  ' + xmlEsc(nowTxt) + '</text>' +
+          '<g font-family="Plus Jakarta Sans, Segoe UI, sans-serif">' +
+          row1Svg +
+          '<rect x="30" y="200" width="930" height="330" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="52" y="232" font-size="16" font-weight="700" fill="' + ink + '">Tren Permintaan Masuk Bulanan (Jan–Des)</text><text x="938" y="232" text-anchor="end" font-size="13" font-weight="700" fill="#D95829">' + xmlEsc(peakLabel) + '</text>' + lineGrid + '<path d="' + areaD + '" fill="url(#expAreaGrad)"/><polyline fill="none" stroke="#047F8C" stroke-width="3" points="' + polyPts + '"/>' + lineDots +
+          '<rect x="980" y="200" width="590" height="330" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="1002" y="232" font-size="16" font-weight="700" fill="' + ink + '">Distribusi per Instansi (PPATK, DJP &amp; DJBC, OJK)</text>' + pieSlices + pieLegend +
+          '<rect x="30" y="550" width="610" height="340" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="52" y="582" font-size="16" font-weight="700" fill="' + ink + '">Distribusi Kategori Modul (Per Instansi)</text>' + modSvg +
+          '<rect x="660" y="550" width="470" height="340" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="680" y="582" font-size="16" font-weight="700" fill="' + ink + '">Distribusi Input per Maker</text>' + makerSvg +
+          '<rect x="1150" y="550" width="420" height="340" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="1170" y="582" font-size="16" font-weight="700" fill="' + ink + '">Komposisi &amp; Rincian Hasil Identifikasi</text>' +
+          '<rect x="1170" y="596" width="380" height="46" rx="8" fill="' + alt + '" stroke="' + border + '"/><text x="1184" y="616" font-size="12" font-weight="600" fill="' + muted + '">Terdapat ' + hi.terdapat.pct + '% (' + hi.terdapat.count + ')</text><text x="1536" y="616" text-anchor="end" font-size="12" font-weight="600" fill="' + muted + '">Tidak Terdapat ' + hi.tidakTerdapat.pct + '% (' + hi.tidakTerdapat.count + ')</text>' +
+          '<rect x="1184" y="625" width="' + segAW + '" height="9" rx="4.5" fill="#047F8C"/><rect x="' + (1186 + segAW) + '" y="625" width="' + segBW + '" height="9" rx="4.5" fill="#84B9BF"/>' +
+          hiColSvg(1170, 'Rincian Terdapat', '#047F8C', hi.terdapat) +
+          hiColSvg(1366, 'Rincian Tidak Terdapat', '#84B9BF', hi.tidakTerdapat) +
+          '</g></svg>';
+      }
+
+      static exportKorespondensi(format, analyticsData, showToast) {
+        const svgStr = DashboardVectorExporter.buildKorespondensiSvg(analyticsData);
+        const stamp = DomHelper.formatFileTimestamp();
+        const baseName = 'HiPortal_Dashboard_Korespondensi_' + stamp;
+
+        if (format === 'svg') {
+          DashboardVectorExporter.triggerBlob(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }), baseName + '.svg');
+          showToast('Dashboard berhasil diunduh sebagai SVG.');
+          return;
+        }
+        if (format === 'png') {
+          const url = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }));
+          const img = new Image();
+          img.onload = function () {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1600 * 2; canvas.height = 920 * 2;
+            const c = canvas.getContext('2d');
+            c.scale(2, 2); c.drawImage(img, 0, 0);
+            URL.revokeObjectURL(url);
+            canvas.toBlob(function (pngBlob) {
+              if (pngBlob) {
+                DashboardVectorExporter.triggerBlob(pngBlob, baseName + '.png');
+                showToast('Dashboard berhasil diunduh sebagai PNG HD.');
+              }
+            }, 'image/png');
+          };
+          img.src = url;
+          return;
+        }
+        if (format === 'pdf') {
+          const w = global.open('', '_blank', 'width=1200,height=780');
+          if (!w) { showToast('Izinkan popup browser untuk mencetak/simpan PDF.', true); return; }
+          w.document.write(
+            '<!DOCTYPE html><html><head><title>HiPortal — Dashboard Korespondensi</title>' +
+            '<style>@page{size:A4 landscape;margin:8mm;}body{margin:0;background:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;}svg{width:100%;height:auto;max-height:100vh;}</style>' +
+            '</head><body>' + svgStr + '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>'
+          );
+          w.document.close();
+          showToast('Jendela PDF Landscape dibuka — pilih Save as PDF.');
+        }
+      }
+    }
+
+    /**
+     * Interactive standalone .HTML export.
+     * Packs the portal CSS, the same client dashboard code (framework + modules, without the
+     * login/router shell) and a snapshot of the module store into ONE offline file.
+     * Filters, Bulanan/Harian toggle, click-to-filter, tooltips, CSV & PNG/PDF/SVG keep working
+     * without login or Apps Script. google.script.run is replaced by a read-only snapshot stub.
+     */
+    class DashboardHtmlExporter {
+      static SYNC_METHODS = Object.freeze({
+        korespondensi: 'apiKoresSyncBundle',
+        pengkinian: 'apiPengkinianSyncBundle',
+        tunda: 'apiTundaSyncBundle',
+        regReports: 'apiRegReportsSyncBundle',
+        advisory: 'apiAdvisorySyncBundle'
+      });
+
+      static collectStyles() {
+        return Array.prototype.map.call(document.querySelectorAll('style'), function (s) { return s.textContent; }).join('\n');
+      }
+
+      static collectScripts() {
+        return Array.prototype.filter.call(document.querySelectorAll('script'), function (s) {
+          const txt = s.textContent || '';
+          return !s.src &&
+            s.id !== 'hpSnapshotData' && s.id !== 'hpSnapshotBoot' &&
+            txt.indexOf('HiPortal') !== -1 &&
+            txt.indexOf('class PortalApplication') === -1;
+        }).map(function (s) { return s.textContent; });
+      }
+
+      static safeJson(obj) {
+        return JSON.stringify(obj)
+          .replace(/</g, '\\u003c')
+          .replace(new RegExp(String.fromCharCode(0x2028), 'g'), '\\u2028')
+          .replace(new RegExp(String.fromCharCode(0x2029), 'g'), '\\u2029');
+      }
+
+      static fileStamp() {
+        const d = new Date();
+        const p = function (n) { return ('0' + n).slice(-2); };
+        return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes());
+      }
+
+      /**
+       * @param {Object} opts
+       * @param {string} opts.storeKey  'korespondensi' | 'pengkinian' | 'tunda'
+       * @param {string} opts.routeId   e.g. 'assign-TUNDA-dashboard'
+       * @param {string} opts.title     e.g. 'Dashboard Tunda (IASC)'
+       * @param {string} opts.fileBase  e.g. 'HiPortal_Dashboard_Tunda'
+       * @param {Object} [opts.user]
+       * @param {Function} [opts.showToast]
+       */
+      static export(opts) {
+        const toast = opts.showToast || function () {};
+        try {
+          const store = HiPortal.stores && HiPortal.stores[opts.storeKey];
+          if (!store || !store.data) {
+            toast('Data dashboard belum dimuat. Coba lagi setelah dashboard tampil.', true);
+            return;
+          }
+          const rawUser = opts.user || (HiPortal.app && HiPortal.app.user) || {};
+          const snapshot = {
+            storeKey: opts.storeKey,
+            routeId: opts.routeId,
+            title: opts.title,
+            syncMethod: DashboardHtmlExporter.SYNC_METHODS[opts.storeKey] || '',
+            exportedAt: DomHelper.formatLocalWibStamp ? DomHelper.formatLocalWibStamp() : new Date().toLocaleString('id-ID'),
+            exportedBy: rawUser.fullName || rawUser.username || '-',
+            theme: document.documentElement.getAttribute('data-theme') || 'light',
+            user: {
+              userId: rawUser.userId || 'SNAPSHOT', username: rawUser.username || 'snapshot',
+              fullName: rawUser.fullName || 'Snapshot', accessType: rawUser.accessType || 'EXECUTIVE',
+              assignments: rawUser.assignments || {}, branchScope: rawUser.branchScope || '',
+              isAdmin: Boolean(rawUser.isAdmin), isExecutive: Boolean(rawUser.isExecutive)
+            },
+            data: store.data
+          };
+
+          const esc = DomHelper.escapeHtml;
+          const bootJs =
+            '(function () {\n' +
+            '  "use strict";\n' +
+            '  var S = JSON.parse(document.getElementById("hpSnapshotData").textContent);\n' +
+            '  var C = HiPortal.core, IconRegistry = C.IconRegistry, DomHelper = C.DomHelper, GasRpcClient = C.GasRpcClient;\n' +
+            '  var root = document.documentElement;\n' +
+            '  root.setAttribute("data-theme", S.theme === "dark" ? "dark" : "light");\n' +
+            '  function toast(msg, isErr) {\n' +
+            '    var box = document.getElementById("toastContainer"); if (!box) return;\n' +
+            '    var n = document.createElement("div"); n.className = "toast" + (isErr ? " toast-error" : "");\n' +
+            '    n.innerHTML = IconRegistry.svg(isErr ? "alert-circle" : "check-circle", "icon-sm") + "<span>" + DomHelper.escapeHtml(msg) + "</span>";\n' +
+            '    box.appendChild(n); setTimeout(function () { if (n.parentNode) n.parentNode.removeChild(n); }, 3600);\n' +
+            '  }\n' +
+            '  var store = HiPortal.stores[S.storeKey];\n' +
+            '  store.ttlMs = 1e15;\n' +
+            '  store.setData(S.data);\n' +
+            '  store.ensureLoaded = function () { return Promise.resolve(S.data); };\n' +
+            '  var ctx = {\n' +
+            '    container: document.getElementById("dashRoot"), token: "SNAPSHOT", user: S.user, assignmentsCatalog: [],\n' +
+            '    route: { routeId: S.routeId, title: S.title }, serverTimestamp: S.exportedAt,\n' +
+            '    gasCall: GasRpcClient.call, iconSvg: IconRegistry.svg, escapeHtml: DomHelper.escapeHtml,\n' +
+            '    showToast: toast, openModal: function () {}, closeModal: function () {},\n' +
+            '    navigateToRoute: function () {}, registerCleanup: function () {}\n' +
+            '  };\n' +
+            '  var themeBtn = document.getElementById("hpSnapThemeBtn");\n' +
+            '  if (themeBtn) themeBtn.addEventListener("click", function () {\n' +
+            '    root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");\n' +
+            '  });\n' +
+            '  try { PortalModules.render(S.routeId, ctx); }\n' +
+            '  catch (err) { ctx.container.innerHTML = "<div class=\\"shell-card\\">Gagal memuat dashboard: " + DomHelper.escapeHtml(err.message) + "</div>"; }\n' +
+            '})();';
+
+          const runStubJs =
+            '(function () {\n' +
+            '  var S = JSON.parse(document.getElementById("hpSnapshotData").textContent);\n' +
+            '  function Runner() { this._ok = function () {}; this._fail = function () {}; }\n' +
+            '  Runner.prototype.withSuccessHandler = function (fn) { var r = new Runner(); r._ok = fn; r._fail = this._fail; return wrap(r); };\n' +
+            '  Runner.prototype.withFailureHandler = function (fn) { var r = new Runner(); r._ok = this._ok; r._fail = fn; return wrap(r); };\n' +
+            '  function wrap(r) { return new Proxy(r, { get: function (t, name) {\n' +
+            '    if (name in t) return typeof t[name] === "function" ? t[name].bind(t) : t[name];\n' +
+            '    return function () { setTimeout(function () {\n' +
+            '      if (name === S.syncMethod) t._ok(S.data);\n' +
+            '      else t._fail(new Error("Fitur ini tidak tersedia pada file snapshot offline."));\n' +
+            '    }, 0); };\n' +
+            '  } }); }\n' +
+            '  window.google = { script: { run: wrap(new Runner()) } };\n' +
+            '})();';
+
+          const snapCss =
+            ':root{--topbar-height:46px;}' +
+            'html,body{background:var(--hibank-gray);}' +
+            'body{margin:0;min-height:100vh;display:flex;flex-direction:column;}' +
+            '.hp-snap-bar{height:46px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:var(--hibank-surface);border-bottom:1px solid var(--hibank-border);}' +
+            '.hp-snap-title{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px;font-weight:700;color:var(--hibank-ink);}' +
+            '.hp-snap-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+            '.hp-snap-meta{font-size:11px;font-weight:600;color:var(--hibank-ink-muted);white-space:nowrap;}' +
+            '.hp-snap-right{display:flex;align-items:center;gap:10px;}' +
+            '.td-dash-refresh,.kores-dash-refresh,.pd-dash-refresh{display:none !important;}' +
+            '@media (max-width:640px){.hp-snap-meta{display:none;}}';
+
+          const html =
+            '<!DOCTYPE html>\n<html lang="id" data-theme="' + esc(snapshot.theme) + '" class="dash-lock">\n<head>\n' +
+            '<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n' +
+            '<title>HiPortal — ' + esc(opts.title) + ' (Snapshot ' + esc(snapshot.exportedAt) + ')</title>\n' +
+            '<link rel="preconnect" href="https://fonts.googleapis.com" />\n' +
+            '<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />\n' +
+            '<style>\n' + DashboardHtmlExporter.collectStyles() + '\n</style>\n' +
+            '<style>' + snapCss + '</style>\n</head>\n<body>\n' +
+            '<header class="hp-snap-bar"><div class="hp-snap-title">' + IconRegistry.svg('layout-dashboard', 'icon-sm') +
+            '<span>HiPortal · ' + esc(opts.title) + '</span></div>' +
+            '<div class="hp-snap-right"><span class="hp-snap-meta">Snapshot data: ' + esc(snapshot.exportedAt) + ' · oleh ' + esc(snapshot.exportedBy) + '</span>' +
+            '<button type="button" id="hpSnapThemeBtn" class="topbar-icon-btn" title="Mode Terang / Gelap">' + IconRegistry.svg('moon', 'icon-sm') + '</button></div></header>\n' +
+            '<main id="dashRoot" class="workspace-canvas dash-fullpage"></main>\n' +
+            '<div id="toastContainer" class="toast-container" aria-live="polite"></div>\n' +
+            '<div id="hpChartTooltip" class="hp-chart-tooltip hidden" role="tooltip"></div>\n' +
+            '<script type="application/json" id="hpSnapshotData">' + DashboardHtmlExporter.safeJson(snapshot) + '<\/script>\n' +
+            '<script>' + runStubJs + '<\/script>\n' +
+            DashboardHtmlExporter.collectScripts().map(function (js) { return '<script>' + js + '<\/script>\n'; }).join('') +
+            '<script id="hpSnapshotBoot">' + bootJs + '<\/script>\n' +
+            '</body>\n</html>\n';
+
+          DashboardVectorExporter.triggerBlob(
+            new Blob([html], { type: 'text/html;charset=utf-8' }),
+            (opts.fileBase || 'HiPortal_Dashboard') + '_' + DashboardHtmlExporter.fileStamp() + '.html'
+          );
+          toast('Dashboard interaktif (.HTML) berhasil diunduh — buka di browser, tanpa perlu login.');
+        } catch (err) {
+          toast('Gagal membuat file HTML: ' + (err && err.message ? err.message : err), true);
+        }
+      }
+    }
+
+    global.DashboardHtmlExporter = DashboardHtmlExporter;
+
+    HiPortal.charts = {
+      DashboardHtmlExporter: DashboardHtmlExporter,
+      AreaLineChartComponent: AreaLineChartComponent,
+      PieChartComponent: PieChartComponent,
+      CompactBarListComponent: CompactBarListComponent,
+      GroupedModuleBarsComponent: GroupedModuleBarsComponent,
+      IdentificationRatioComponent: IdentificationRatioComponent,
+      DashboardVectorExporter: DashboardVectorExporter
+    };
+  })(window);
+</script>

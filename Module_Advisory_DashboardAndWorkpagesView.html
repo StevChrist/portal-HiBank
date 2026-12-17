@@ -1,0 +1,943 @@
+<script>
+  /**
+   * Module_Advisory_DashboardAndWorkpagesView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.3.0 OOP Architecture)
+   *
+   * OOP Role: Advisory Views (Dashboard, Executive Slides 04/04B, Maker Kertas Kerja, Reviewer Bucket)
+   * - AdvisorySvgCharts: Semi-Circular 180° Gauge + Full-Bleed Responsive Area/Line Trend Charts
+   * - AdvisoryVectorExporter: 1600×920 HD .PNG / Landscape .PDF / .SVG + Offline .HTML Export
+   * - AdvisoryDashboardView: 1-Page Zero-Scroll 2-Pillar Dashboard (Rekapitulasi Kajian AML-CFT & Due Diligence)
+   * - AdvisoryExecutiveDetailsView: Slide 04B Tabbed 8-Row Paginated .exec-fill-8 Details Table
+   * - AdvisoryMakerWorkpaperView: Kertas Kerja Maker (Input & List Log Kajian + Log Due Diligence)
+   * - AdvisoryReviewerBucketView: Bucket Review Reviewer (Inprogress Queue & 1-Click Finalize/Approve)
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const {
+      DomHelper, IconRegistry, InteractiveTooltip, AdvisoryHelpers, GasRpcClient, events
+    } = HiPortal.core;
+    const { DashboardVectorExporter, DashboardHtmlExporter } = HiPortal.charts;
+
+    const HIBANK_EXPORT_LOGO =
+      '<rect x="28" y="11" width="90" height="44" rx="8" fill="#FFFFFF"/>' +
+      '<g transform="translate(34, 15) scale(0.152)">' +
+      '<circle cx="30.5" cy="30.5" r="29" fill="#D95829"/><circle cx="109" cy="30.5" r="29" fill="#047F8C"/>' +
+      '<circle cx="30.5" cy="106.5" r="29" fill="#D95829"/><circle cx="109" cy="106.5" r="29" fill="#D95829"/>' +
+      '<circle cx="30.5" cy="183" r="29" fill="#D95829"/><circle cx="109" cy="183" r="29" fill="#D95829"/>' +
+      '<path d="M179 139h16v28.2c3.8-5.6 9.6-8.4 16.5-8.4 10.9 0 17.5 7.4 17.5 20.2V211h-16v-29.2c0-6.2-3.1-9.8-8.7-9.8-5.7 0-9.3 3.9-9.3 10.6V211h-16V139z" fill="#047F8C"/>' +
+      '<circle cx="247.5" cy="147.5" r="9.5" fill="#047F8C"/><rect x="239.5" y="160.5" width="16" height="50.5" fill="#047F8C"/>' +
+      '<rect x="272" y="139" width="9.2" height="72" fill="#047F8C"/><circle cx="298" cy="185.5" r="21.5" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+      '<circle cx="358" cy="185.5" r="21.5" fill="none" stroke="#047F8C" stroke-width="9.2"/><rect x="374.9" y="160" width="9.2" height="51" fill="#047F8C"/>' +
+      '<rect x="398.5" y="160" width="9.2" height="51" fill="#047F8C"/><path d="M403.1 181 A17.65 17.65 0 0 1 438.4 181 V211" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+      '<path d="M458 139h9.2v43.5L491 160h12l-25.5 24L503 211h-12.2l-23.6-25.2V211H458V139z" fill="#047F8C"/>' +
+      '<text x="179" y="242" textLength="324" lengthAdjust="spacing" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="600" fill="#444C4E">A MEMBER OF BNI GROUP</text></g>';
+
+    class AdvisorySvgCharts {
+      static renderSemiGaugeSvg(pct, doneCount, progCount, title) {
+        const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+        const r = 68, cx = 90, cy = 84;
+        const semiLen = Math.PI * r; // ~213.63
+        const doneLen = (clamped / 100) * semiLen;
+        const remLen = Math.max(0, semiLen - doneLen);
+        const arcPath = 'M ' + (cx - r) + ' ' + cy + ' A ' + r + ' ' + r + ' 0 0 1 ' + (cx + r) + ' ' + cy;
+        const ttVal = Math.round(clamped) + '% Selesai (' + doneCount + ' Done / ' + progCount + ' Inprogress)';
+
+        return '<svg class="adv-gauge-svg hp-interactive" viewBox="0 0 180 96" role="img" aria-label="' + DomHelper.escapeHtml(title) + '" data-tt-title="' + DomHelper.escapeHtml(title) + '" data-tt-val="' + DomHelper.escapeHtml(ttVal) + '" data-tt-sub="Rasio penyelesaian status Done terhadap total permintaan">' +
+          '<path d="' + arcPath + '" fill="none" stroke="var(--hibank-chart-track)" stroke-width="15" stroke-linecap="butt"/>' +
+          (progCount > 0 ? '<path d="' + arcPath + '" fill="none" stroke="#D95829" stroke-width="15" stroke-linecap="butt" stroke-dasharray="' + remLen.toFixed(1) + ' ' + semiLen.toFixed(1) + '" stroke-dashoffset="-' + doneLen.toFixed(1) + '"/>' : '') +
+          '<path d="' + arcPath + '" fill="none" stroke="#047F8C" stroke-width="15" stroke-linecap="butt" stroke-dasharray="' + doneLen.toFixed(1) + ' ' + semiLen.toFixed(1) + '"/>' +
+          '<text x="' + cx + '" y="68" text-anchor="middle" font-size="23" font-weight="800" fill="var(--hibank-ink)" font-family="var(--font-mono)">' + Math.round(clamped) + '%</text>' +
+          '<text x="' + cx + '" y="84" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--hibank-ink-subtle)">SELESAI (DONE)</text>' +
+          '</svg>';
+      }
+
+      static renderAreaTrendSvg(labels, values, extraLines, opts, gradId, widthPx, heightPx) {
+        const list = values || [];
+        const maxVal = Math.max.apply(null, list.concat([4]));
+        const yMax = Math.max(maxVal + Math.max(1, Math.ceil(maxVal * 0.16)), 4);
+        const W = Math.max(260, Math.round(widthPx || 520));
+        const H = Math.max(120, Math.round(heightPx || 195));
+        const padL = 32, padR = 16, padT = 22, padB = 22;
+        const cW = W - padL - padR, cH = H - padT - padB;
+        const stepX = labels.length > 1 ? cW / (labels.length - 1) : cW;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridCol = isDark ? 'rgba(132,185,191,0.16)' : 'rgba(132,185,191,0.32)';
+        const axisCol = isDark ? '#9BB6BA' : '#647B80';
+        const valCol = isDark ? '#EDF3F4' : '#12272A';
+        const dotStroke = isDark ? '#112124' : '#FFFFFF';
+        const lineColor = (opts && opts.color) || '#047F8C';
+        const peakVal = Math.max.apply(null, list.concat([0]));
+        const highlightPeak = Boolean(opts && opts.highlightPeak && peakVal > 0);
+        const unit = (opts && opts.unit) || 'Berkas';
+        const prefix = (opts && opts.prefix) || 'Advisory';
+
+        const pts = list.map(function (v, i) {
+          return {
+            x: padL + i * stepX,
+            y: padT + cH - (v / yMax) * cH,
+            v: v,
+            m: labels[i] || '',
+            extra: (extraLines && extraLines[i]) || '',
+            peak: highlightPeak && v === peakVal
+          };
+        });
+
+        let gridSvg = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = padT + cH - (g / 4) * cH;
+          gridSvg += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="' + gridCol + '" stroke-dasharray="' + (g === 0 ? '0' : '3 3') + '"/>';
+          gridSvg += '<text x="' + (padL - 6) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + axisCol + '" font-family="var(--font-mono)">' + Math.round((yMax / 4) * g) + '</text>';
+        }
+
+        const poly = pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+        const area = 'M ' + pts[0].x.toFixed(1) + ' ' + (padT + cH) + ' ' +
+          pts.map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ') +
+          ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (padT + cH) + ' Z';
+
+        const dots = pts.map(function (p, idx) {
+          const fill = p.peak ? '#D95829' : lineColor;
+          const ttSub = (p.extra ? p.extra + ' · ' : '') + 'Klik untuk filter bulan';
+          return '<g class="hp-interactive" data-adv-month="' + idx + '" data-tt-title="' + DomHelper.escapeHtml(prefix + ' · ' + p.m) + '" data-tt-val="' + p.v + ' ' + DomHelper.escapeHtml(unit) + '" data-tt-sub="' + DomHelper.escapeHtml(ttSub) + '">' +
+            (p.peak ? '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="8" fill="rgba(217,88,41,0.22)"/>' : '') +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="12" fill="transparent"/>' +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (p.peak ? 4.5 : 3.4) + '" fill="' + fill + '" stroke="' + dotStroke + '" stroke-width="1.6"/>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 8.5).toFixed(1) + '" text-anchor="middle" font-size="9.5" font-weight="700" fill="' + (p.peak ? '#D95829' : valCol) + '" font-family="var(--font-mono)">' + p.v + '</text>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="9.5" font-weight="' + (p.peak ? '700' : '600') + '" fill="' + (p.peak ? '#D95829' : axisCol) + '">' + DomHelper.escapeHtml(p.m) + '</text></g>';
+        }).join('');
+
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + DomHelper.escapeHtml(prefix) + '">' +
+          '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="' + lineColor + '" stop-opacity="' + (isDark ? '0.32' : '0.24') + '"/>' +
+          '<stop offset="100%" stop-color="' + lineColor + '" stop-opacity="0.02"/>' +
+          '</linearGradient></defs>' +
+          gridSvg + '<path d="' + area + '" fill="url(#' + gradId + ')"/>' +
+          '<polyline fill="none" stroke="' + lineColor + '" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" points="' + poly + '"/>' +
+          dots + '</svg>';
+      }
+
+      static mountTrendResponsive(hostEl, labels, values, extraLines, opts, gradId, onSelectMonth) {
+        if (!hostEl) return function () {};
+        let lastW = 0, lastH = 0, rafId = 0;
+        const draw = function (force) {
+          const w = Math.round(hostEl.clientWidth || 0), h = Math.round(hostEl.clientHeight || 0);
+          if (!w || !h) return;
+          if (!force && Math.abs(w - lastW) <= 2 && Math.abs(h - lastH) <= 2) return;
+          lastW = w; lastH = h;
+          hostEl.innerHTML = AdvisorySvgCharts.renderAreaTrendSvg(labels, values, extraLines, opts, gradId, w, h);
+          if (typeof onSelectMonth === 'function') {
+            hostEl.querySelectorAll('[data-adv-month]').forEach(function (g) {
+              g.addEventListener('click', function () { onSelectMonth(Number(g.getAttribute('data-adv-month'))); });
+            });
+          }
+        };
+        draw(true);
+        let obs = null;
+        if (typeof global.ResizeObserver === 'function') {
+          obs = new global.ResizeObserver(function () {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(function () { draw(false); });
+          });
+          obs.observe(hostEl);
+        }
+        const offTheme = events.on('theme:changed', function () { if (document.body.contains(hostEl)) draw(true); });
+        return function cleanup() {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (obs) obs.disconnect();
+          offTheme();
+        };
+      }
+    }
+
+    class AdvisoryVectorExporter {
+      static buildSvg(data) {
+        const W = 1600, H = 920, xml = DomHelper.xmlEsc;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const bg = isDark ? '#0B1618' : '#F0F1F2', card = isDark ? '#112124' : '#FFFFFF', alt = isDark ? '#162B2F' : '#F6F8F8';
+        const border = isDark ? '#24454B' : '#CBE0E3', ink = isDark ? '#EDF3F4' : '#12272A', muted = isDark ? '#9BB6BA' : '#4A6266', track = isDark ? '#1B3136' : '#E8ECEE';
+        const nowTxt = DomHelper.formatExportTimestamp();
+        const k = data.kajian, d = data.dueDiligence;
+
+        const kpis = [
+          { lbl: 'Total Kajian AML-CFT', val: String(k.total), sub: k.done + ' Done · ' + k.inprogress + ' Prog (' + k.pct + '%)', col: '#047F8C' },
+          { lbl: 'Total Due Diligence', val: String(d.total), sub: d.done + ' Done · ' + d.inprogress + ' Prog (' + d.pct + '%)', col: '#7C3AED' },
+          { lbl: 'Subjek Screening (DD)', val: d.totalSubjek.toLocaleString('id-ID'), sub: 'Avg SLA: ' + DomHelper.formatIdDecimal(d.avgSlaDays) + ' Hr', col: '#BF7154' },
+          { lbl: 'Temuan Watchlist (DD)', val: String(d.hits.total), sub: 'PEP: ' + d.hits.pep + ' · News: ' + d.hits.amlNews, col: d.hits.total > 0 ? '#D95829' : '#047F8C' }
+        ];
+        const row1 = kpis.map(function (c, idx) {
+          const cx = 30 + idx * 389;
+          return '<rect x="' + cx + '" y="86" width="372" height="90" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="' + cx + '" y="86" width="5" height="90" rx="2" fill="' + c.col + '"/>' +
+            '<text x="' + (cx + 20) + '" y="114" font-size="13" font-weight="600" fill="' + muted + '">' + xml(c.lbl) + '</text>' +
+            '<text x="' + (cx + 20) + '" y="156" font-size="30" font-weight="800" fill="' + ink + '">' + xml(c.val) + '</text>' +
+            '<text x="' + (cx + 356) + '" y="154" text-anchor="end" font-size="11.5" font-weight="700" fill="' + c.col + '">' + xml(c.sub) + '</text>';
+        }).join('');
+
+        const renderGauge = function (cx, cy, pct, done, prog, lbl) {
+          const r = 82, semi = Math.PI * r, dLen = (pct / 100) * semi, rLen = Math.max(0, semi - dLen);
+          const p = 'M ' + (cx - r) + ' ' + cy + ' A ' + r + ' ' + r + ' 0 0 1 ' + (cx + r) + ' ' + cy;
+          return '<path d="' + p + '" fill="none" stroke="' + track + '" stroke-width="18"/>' +
+            (prog > 0 ? '<path d="' + p + '" fill="none" stroke="#D95829" stroke-width="18" stroke-dasharray="' + rLen.toFixed(1) + ' ' + semi.toFixed(1) + '" stroke-dashoffset="-' + dLen.toFixed(1) + '"/>' : '') +
+            '<path d="' + p + '" fill="none" stroke="#047F8C" stroke-width="18" stroke-dasharray="' + dLen.toFixed(1) + ' ' + semi.toFixed(1) + '"/>' +
+            '<text x="' + cx + '" y="' + (cy - 18) + '" text-anchor="middle" font-size="30" font-weight="800" fill="' + ink + '">' + pct + '%</text>' +
+            '<text x="' + cx + '" y="' + (cy + 2) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="' + muted + '">' + xml(lbl) + '</text>' +
+            '<text x="' + cx + '" y="' + (cy + 30) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="#047F8C">Done: ' + done + '   <tspan fill="#D95829">Inprogress: ' + prog + '</tspan></text>';
+        };
+
+        const renderCats = function (cats, x, startY, width, rowStep) {
+          return cats.map(function (c, i) {
+            const ry = startY + i * rowStep;
+            const dW = c.total > 0 ? Math.round((c.done / c.total) * width) : 0;
+            const pW = c.total > 0 ? Math.max(c.inprogress > 0 ? 6 : 0, width - dW) : 0;
+            return '<text x="' + x + '" y="' + ry + '" font-size="12.5" font-weight="700" fill="' + ink + '">' + xml(c.short) + '</text>' +
+              '<text x="' + (x + width) + '" y="' + ry + '" text-anchor="end" font-size="12.5" font-weight="800" fill="' + ink + '">' + c.done + '/' + c.total + ' <tspan fill="' + (c.pct >= 80 ? '#047F8C' : '#D95829') + '">(' + c.pct + '%)</tspan></text>' +
+              '<rect x="' + x + '" y="' + (ry + 8) + '" width="' + width + '" height="10" rx="5" fill="' + track + '"/>' +
+              (dW > 0 ? '<rect x="' + x + '" y="' + (ry + 8) + '" width="' + dW + '" height="10" rx="5" fill="#047F8C"/>' : '') +
+              (c.inprogress > 0 ? '<rect x="' + (x + dW) + '" y="' + (ry + 8) + '" width="' + pW + '" height="10" rx="5" fill="#D95829"/>' : '');
+          }).join('');
+        };
+
+        const renderMiniLine = function (vals, labels, x, y, w, h, col) {
+          const yMax = Math.max(Math.max.apply(null, vals.concat([4])) + 2, 4);
+          const pts = vals.map(function (v, i) {
+            return { x: x + (w * i) / 11, y: y + h - (v / yMax) * h, v: v, m: labels[i] };
+          });
+          const poly = pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+          const area = 'M ' + pts[0].x.toFixed(1) + ' ' + (y + h) + ' ' + pts.map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ') + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (y + h) + ' Z';
+          return '<path d="' + area + '" fill="' + col + '" fill-opacity="0.14"/>' +
+            '<polyline fill="none" stroke="' + col + '" stroke-width="2.6" points="' + poly + '"/>' +
+            pts.map(function (p) {
+              return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="4.2" fill="' + col + '" stroke="#FFFFFF" stroke-width="1.5"/>' +
+                '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 9).toFixed(1) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="' + ink + '">' + p.v + '</text>' +
+                '<text x="' + p.x.toFixed(1) + '" y="' + (y + h + 20) + '" text-anchor="middle" font-size="11" fill="' + muted + '">' + p.m + '</text>';
+            }).join('');
+        };
+
+        return '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' +
+          '<rect width="' + W + '" height="' + H + '" fill="' + bg + '"/>' +
+          '<rect x="0" y="0" width="' + W + '" height="66" fill="#02545D"/>' + HIBANK_EXPORT_LOGO +
+          '<text x="132" y="38" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="22" font-weight="800" fill="#D95829">Hi<tspan fill="#FFFFFF">Portal</tspan></text>' +
+          '<text x="230" y="38" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#84B9BF">|  Dashboard Monitoring Advisory (Kajian AML-CFT &amp; Due Diligence)</text>' +
+          '<text x="1570" y="39" text-anchor="end" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="13" fill="#F0F1F2">' + xml(nowTxt) + '</text>' +
+          '<g font-family="Plus Jakarta Sans, Segoe UI, sans-serif">' + row1 +
+          // Left Pillar: Kajian
+          '<rect x="30" y="194" width="760" height="698" rx="10" fill="' + card + '" stroke="' + border + '"/>' +
+          '<text x="52" y="226" font-size="16" font-weight="800" fill="#047F8C">REKAPITULASI KAJIAN AML-CFT</text>' +
+          '<rect x="52" y="246" width="248" height="248" rx="8" fill="' + alt + '" stroke="' + border + '"/>' +
+          renderGauge(176, 392, k.pct, k.done, k.inprogress, 'PROGRESS PENILAIAN') +
+          renderCats(k.categories, 322, 282, 446, 76) +
+          '<line x1="52" y1="516" x2="768" y2="516" stroke="' + border + '"/>' +
+          '<text x="52" y="546" font-size="14" font-weight="700" fill="' + ink + '">Rekap Kumulatif Bulanan Kajian (Jan–Des)</text>' +
+          renderMiniLine(k.monthly.cumulative, k.monthly.labels, 70, 582, 680, 260, '#047F8C') +
+          // Right Pillar: Due Diligence
+          '<rect x="810" y="194" width="760" height="698" rx="10" fill="' + card + '" stroke="' + border + '"/>' +
+          '<text x="832" y="226" font-size="16" font-weight="800" fill="#7C3AED">DUE DILIGENCE (KYV · KYP · KYE)</text>' +
+          '<rect x="832" y="246" width="248" height="248" rx="8" fill="' + alt + '" stroke="' + border + '"/>' +
+          renderGauge(956, 392, d.pct, d.done, d.inprogress, 'TINGKAT PENYELESAIAN') +
+          renderCats(d.categories, 1102, 276, 446, 56) +
+          '<line x1="832" y1="516" x2="1548" y2="516" stroke="' + border + '"/>' +
+          '<text x="832" y="546" font-size="14" font-weight="700" fill="' + ink + '">Tren Permintaan Due Diligence Bulanan (Jan–Des)</text>' +
+          renderMiniLine(d.monthly.counts, d.monthly.labels, 850, 582, 680, 260, '#047F8C') +
+          '</g></svg>';
+      }
+
+      static export(fmt, data, showToast) {
+        const svgStr = AdvisoryVectorExporter.buildSvg(data);
+        const stamp = DomHelper.formatFileTimestamp();
+        const file = 'HiPortal_Dashboard_Advisory_' + stamp;
+        if (fmt === 'svg') {
+          DashboardVectorExporter.triggerBlob(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }), file + '.svg');
+          showToast('Dashboard Advisory berhasil diunduh sebagai SVG.');
+          return;
+        }
+        if (fmt === 'png') {
+          const url = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }));
+          const img = new Image();
+          img.onload = function () {
+            const canvas = document.createElement('canvas');
+            canvas.width = 3200; canvas.height = 1840;
+            const c = canvas.getContext('2d');
+            c.scale(2, 2); c.drawImage(img, 0, 0);
+            URL.revokeObjectURL(url);
+            canvas.toBlob(function (b) {
+              if (b) {
+                DashboardVectorExporter.triggerBlob(b, file + '.png');
+                showToast('Dashboard Advisory berhasil diunduh sebagai PNG HD.');
+              }
+            }, 'image/png');
+          };
+          img.src = url;
+          return;
+        }
+        if (fmt === 'pdf') {
+          const w = global.open('', '_blank', 'width=1200,height=780');
+          if (!w) { showToast('Izinkan popup browser untuk mencetak/simpan PDF.', true); return; }
+          w.document.write(
+            '<!DOCTYPE html><html><head><title>HiPortal — Dashboard Monitoring Advisory</title>' +
+            '<style>@page{size:A4 landscape;margin:8mm;}body{margin:0;background:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;}svg{width:100%;height:auto;max-height:100vh;}</style>' +
+            '</head><body>' + svgStr + '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>'
+          );
+          w.document.close();
+          showToast('Jendela PDF Landscape dibuka — pilih Save as PDF.');
+        }
+      }
+    }
+
+    /* ========================================================================
+       1. ADVISORY 2-PILLAR INTERACTIVE DASHBOARD (assign-ADVISORY-dashboard & Slide 04)
+       ======================================================================== */
+    class AdvisoryDashboardView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const uidK = 'advKajGrad_' + Math.random().toString(36).slice(2, 7);
+        const uidD = 'advDdGrad_' + Math.random().toString(36).slice(2, 7);
+        const filters = { pillar: 'ALL', month: 'ALL', status: 'ALL', pic: 'ALL', kajianCat: 'ALL', ddJenis: 'ALL' };
+        let kajTrendMode = 'cumulative'; // 'cumulative' | 'monthly'
+        let ddTrendMode = 'monthly';     // 'monthly' | 'subjek'
+        let cleanK = null, cleanD = null, docClick = null;
+        InteractiveTooltip.bindContainer(targetEl);
+
+        const dispose = function () {
+          if (cleanK) { cleanK(); cleanK = null; }
+          if (cleanD) { cleanD(); cleanD = null; }
+          if (docClick) { document.removeEventListener('click', docClick); docClick = null; }
+        };
+        if (typeof ctx.registerCleanup === 'function') ctx.registerCleanup(dispose);
+
+        const hasFilter = function () {
+          return filters.pillar !== 'ALL' || filters.month !== 'ALL' || filters.status !== 'ALL' ||
+            filters.pic !== 'ALL' || filters.kajianCat !== 'ALL' || filters.ddJenis !== 'ALL';
+        };
+
+        const renderFromStore = () => {
+          dispose();
+          const data = this.store.getAnalytics(filters);
+          const k = data.kajian, d = data.dueDiligence;
+
+          const monthOpts = AdvisoryHelpers.MONTHS_ID.map(function (mn, idx) {
+            return '<option value="' + idx + '"' + (String(filters.month) === String(idx) ? ' selected' : '') + '>' + mn + '</option>';
+          }).join('');
+          const picOpts = (data.picsList || []).map(function (p) {
+            return '<option value="' + esc(p) + '"' + (filters.pic === p ? ' selected' : '') + '>' + esc(p) + '</option>';
+          }).join('');
+
+          const kajCatsHtml = k.categories.map(function (c) {
+            const doneW = c.total > 0 ? (c.done / c.total) * 100 : 0;
+            const progW = c.total > 0 ? (c.inprogress / c.total) * 100 : 0;
+            const active = filters.kajianCat === c.key;
+            return '<div class="adv-cat-card' + (active ? ' active' : '') + ' hp-interactive" data-adv-kcat="' + esc(c.key) + '" data-tt-title="' + esc(c.key) + '" data-tt-val="' + c.done + ' Done · ' + c.inprogress + ' Inprogress (Total ' + c.total + ')" data-tt-sub="Tingkat penyelesaian ' + c.pct + '% · Klik untuk filter kategori">' +
+              '<div class="adv-cat-top"><span class="adv-cat-name">' + esc(c.short) + '</span><span class="adv-cat-nums"><strong>' + c.total + '</strong> · <span style="color:' + (c.pct >= 85 ? 'var(--hibank-teal)' : 'var(--hibank-orange)') + ';">' + c.pct + '%</span></span></div>' +
+              '<div class="adv-cat-track"><div class="adv-cat-fill-done" style="width:' + doneW.toFixed(1) + '%;"></div><div class="adv-cat-fill-prog" style="width:' + progW.toFixed(1) + '%;"></div></div>' +
+              '<div class="adv-cat-meta"><span>Done: <strong>' + c.done + '</strong></span><span>Inprogress: <strong style="color:' + (c.inprogress > 0 ? 'var(--hibank-orange)' : 'inherit') + ';">' + c.inprogress + '</strong></span></div></div>';
+          }).join('');
+
+          const ddCatsHtml = d.categories.map(function (c) {
+            const doneW = c.total > 0 ? (c.done / c.total) * 100 : 0;
+            const progW = c.total > 0 ? (c.inprogress / c.total) * 100 : 0;
+            const active = filters.ddJenis === c.key;
+            return '<div class="adv-cat-card' + (active ? ' active' : '') + ' hp-interactive" data-adv-ddcat="' + esc(c.key) + '" data-tt-title="' + esc(c.key) + '" data-tt-val="' + c.done + ' Done · ' + c.inprogress + ' Inprogress (' + c.pct + '%)" data-tt-sub="Total subjek di-screening: ' + c.subjek.toLocaleString('id-ID') + ' data · Klik untuk filter">' +
+              '<div class="adv-cat-top"><span class="adv-cat-name">' + esc(c.short) + '</span><span class="adv-cat-nums"><strong>' + c.total + '</strong> · <span style="color:' + (c.pct >= 80 ? 'var(--hibank-teal)' : 'var(--hibank-orange)') + ';">' + c.pct + '%</span></span></div>' +
+              '<div class="adv-cat-track"><div class="adv-cat-fill-done" style="width:' + doneW.toFixed(1) + '%;"></div><div class="adv-cat-fill-prog" style="width:' + progW.toFixed(1) + '%;"></div></div>' +
+              '<div class="adv-cat-meta"><span>Done: <strong>' + c.done + '</strong> · Prog: <strong style="color:' + (c.inprogress > 0 ? 'var(--hibank-orange)' : 'inherit') + ';">' + c.inprogress + '</strong></span><span>' + c.subjek.toLocaleString('id-ID') + ' data</span></div></div>';
+          }).join('');
+
+          const ddPeakSum = DomHelper.summarizeList((d.monthly.peaks || []).map(function (p) { return p.month + ' (' + p.count + ')'; }), 2);
+
+          const showKajian = filters.pillar === 'ALL' || filters.pillar === 'KAJIAN';
+          const showDd = filters.pillar === 'ALL' || filters.pillar === 'DD';
+
+          const kajianPillarHtml = showKajian ? (
+            '<section class="adv-pillar">' +
+            '<div class="adv-pillar-head"><div class="adv-pillar-title">' + iconSvg('file-text', 'icon-sm') + '<span>Rekapitulasi Kajian AML-CFT</span></div>' +
+            '<div class="adv-pillar-stats"><span class="adv-stat-chip done">Done ' + k.done + '</span><span class="adv-stat-chip prog">Prog ' + k.inprogress + '</span></div></div>' +
+            '<div class="adv-pillar-top">' +
+            '<div class="adv-gauge-box"><div class="adv-gauge-title">Progress Penilaian</div>' +
+            AdvisorySvgCharts.renderSemiGaugeSvg(k.pctExact, k.done, k.inprogress, 'Progress Penilaian Kajian AML-CFT') +
+            '<div class="adv-gauge-foot">' +
+            '<div class="adv-mini-pill hp-interactive" data-adv-sts="DONE" data-tt-title="Kajian Done" data-tt-val="' + k.done + ' Kajian" data-tt-sub="Klik untuk filter status Done"><span class="adv-mini-pill-lbl">Done</span><span class="adv-mini-pill-val teal">' + k.done + '</span></div>' +
+            '<div class="adv-mini-pill hp-interactive" data-adv-sts="INPROGRESS" data-tt-title="Kajian Inprogress" data-tt-val="' + k.inprogress + ' Kajian" data-tt-sub="Klik untuk filter Inprogress"><span class="adv-mini-pill-lbl">Inprog</span><span class="adv-mini-pill-val orange">' + k.inprogress + '</span></div>' +
+            '</div></div>' +
+            '<div class="adv-cat-list">' + kajCatsHtml + '</div></div>' +
+            '<div class="adv-pillar-chart"><div class="adv-chart-subhead">' +
+            '<div class="adv-chart-subhead-title">' + iconSvg('trending-up') + '<span>Rekap Bulanan Kajian (Jan–Des)</span></div>' +
+            '<div class="rr-seg-toggle"><button type="button" class="rr-seg-btn' + (kajTrendMode === 'cumulative' ? ' active' : '') + '" data-adv-ktrend="cumulative">Kumulatif</button><button type="button" class="rr-seg-btn' + (kajTrendMode === 'monthly' ? ' active' : '') + '" data-adv-ktrend="monthly">Per Bulan</button></div></div>' +
+            '<div class="adv-chart-canvas" data-adv-kaj-chart="1"></div></div></section>'
+          ) : '';
+
+          const ddPillarHtml = showDd ? (
+            '<section class="adv-pillar dd-pillar">' +
+            '<div class="adv-pillar-head"><div class="adv-pillar-title">' + iconSvg('shield-check', 'icon-sm') + '<span>Due Diligence (KYV · KYP · KYE)</span></div>' +
+            '<div class="adv-pillar-stats"><span class="slot-tag">KYP: ' + d.kypCombined.pct + '%</span><span class="adv-stat-chip done">Done ' + d.done + '</span><span class="adv-stat-chip prog">Prog ' + d.inprogress + '</span></div></div>' +
+            '<div class="adv-pillar-top">' +
+            '<div class="adv-gauge-box"><div class="adv-gauge-title">Tingkat Penyelesaian</div>' +
+            AdvisorySvgCharts.renderSemiGaugeSvg(d.pctExact, d.done, d.inprogress, 'Tingkat Penyelesaian Due Diligence') +
+            '<div class="adv-gauge-foot">' +
+            '<div class="adv-mini-pill hp-interactive" data-adv-sts="DONE" data-tt-title="Due Diligence Done" data-tt-val="' + d.done + ' Permintaan" data-tt-sub="Klik untuk filter status Done"><span class="adv-mini-pill-lbl">Done</span><span class="adv-mini-pill-val teal">' + d.done + '</span></div>' +
+            '<div class="adv-mini-pill hp-interactive" data-adv-sts="INPROGRESS" data-tt-title="Due Diligence Inprogress" data-tt-val="' + d.inprogress + ' Permintaan" data-tt-sub="Klik untuk filter Inprogress"><span class="adv-mini-pill-lbl">Inprog</span><span class="adv-mini-pill-val orange">' + d.inprogress + '</span></div>' +
+            '</div></div>' +
+            '<div class="adv-cat-list">' + ddCatsHtml + '</div></div>' +
+            '<div class="adv-pillar-chart"><div class="adv-chart-subhead">' +
+            '<div class="adv-chart-subhead-title">' + iconSvg('trending-up') + '<span>Tren Due Diligence</span>' + (ddPeakSum.short ? '<span class="kores-peak-badge" style="margin-left:4px;">Peak: ' + esc(ddPeakSum.short) + '</span>' : '') + '</div>' +
+            '<div class="rr-seg-toggle"><button type="button" class="rr-seg-btn' + (ddTrendMode === 'monthly' ? ' active' : '') + '" data-adv-dtrend="monthly">Per Bulan</button><button type="button" class="rr-seg-btn' + (ddTrendMode === 'subjek' ? ' active' : '') + '" data-adv-dtrend="subjek">Subjek Data</button></div></div>' +
+            '<div class="adv-chart-canvas" data-adv-dd-chart="1"></div></div></section>'
+          ) : '';
+
+          targetEl.innerHTML =
+            '<div class="adv-shell">' +
+            '<div class="kd-topstrip">' +
+            '<div class="kd-topstrip-left">' +
+            '<div class="rr-seg-toggle">' +
+            '<button type="button" class="rr-seg-btn' + (filters.pillar === 'ALL' ? ' active' : '') + '" data-adv-pillar="ALL">Split 2 Pilar</button>' +
+            '<button type="button" class="rr-seg-btn' + (filters.pillar === 'KAJIAN' ? ' active' : '') + '" data-adv-pillar="KAJIAN">Kajian</button>' +
+            '<button type="button" class="rr-seg-btn' + (filters.pillar === 'DD' ? ' active' : '') + '" data-adv-pillar="DD">Due Diligence</button></div>' +
+            '<select class="form-select kd-select-compact adv-f-month" aria-label="Filter Bulan"><option value="ALL">Semua Bulan</option>' + monthOpts + '</select>' +
+            '<select class="form-select kd-select-compact adv-f-status" aria-label="Filter Status"><option value="ALL"' + (filters.status === 'ALL' ? ' selected' : '') + '>Semua Status</option><option value="DONE"' + (filters.status === 'DONE' ? ' selected' : '') + '>Done / Selesai</option><option value="INPROGRESS"' + (filters.status === 'INPROGRESS' ? ' selected' : '') + '>Inprogress</option></select>' +
+            '<select class="form-select kd-select-compact adv-f-pic" aria-label="Filter PIC AML"><option value="ALL">Semua PIC AML</option>' + picOpts + '</select>' +
+            (hasFilter() ? '<button type="button" class="kd-filter-chip adv-f-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
+            '<button type="button" class="topbar-icon-btn adv-refresh" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '</div>' +
+            '<div class="kd-topstrip-right">' +
+            '<button type="button" class="btn-secondary adv-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('download', 'icon-sm') + '<span>CSV</span></button>' +
+            '<button type="button" class="kd-export-btn adv-export-trigger" aria-haspopup="true" aria-expanded="false">' + iconSvg('download', 'icon-sm') + '<span>Unduh Dashboard</span>' + iconSvg('chevron-down', 'icon-sm') + '</button>' +
+            '<div class="kd-export-menu hidden adv-export-menu">' +
+            '<button type="button" class="kd-export-item" data-export-fmt="png"><span>Unduh Gambar HD</span><span class="kd-export-ext">.PNG</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="pdf"><span>Unduh Dokumen Cetak</span><span class="kd-export-ext">.PDF</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="svg"><span>Unduh Vektor Grafis</span><span class="kd-export-ext">.SVG</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="html"><span>Unduh Dashboard Interaktif</span><span class="kd-export-ext">.HTML</span></button>' +
+            '</div></div></div>' +
+
+            '<div class="kd-row1">' +
+            '<div class="kd-kpi-card accent-teal hp-interactive" data-adv-pillar-card="KAJIAN" data-tt-title="Total Kajian AML-CFT" data-tt-val="' + k.total + ' Kajian (' + k.pct + '% Done)" data-tt-sub="Done: ' + k.done + ' · Inprogress: ' + k.inprogress + ' · Avg SLA: ' + DomHelper.formatIdDecimal(k.avgSlaDays) + ' Hr · Klik fokus Kajian"><div><div class="kd-kpi-label">Total Kajian AML-CFT</div><div class="kd-kpi-num">' + k.total + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-KANTOR_CABANG">' + k.pct + '% Done</span></div></div>' +
+            '<div class="kd-kpi-card accent-soft hp-interactive" data-adv-pillar-card="DD" data-tt-title="Total Permintaan Due Diligence" data-tt-val="' + d.total + ' Permintaan (' + d.pct + '% Done)" data-tt-sub="Done: ' + d.done + ' · Inprogress: ' + d.inprogress + ' · Avg SLA: ' + DomHelper.formatIdDecimal(d.avgSlaDays) + ' Hr · Klik fokus DD"><div><div class="kd-kpi-label">Total Due Diligence</div><div class="kd-kpi-num">' + d.total + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-REVIEWER">' + d.pct + '% Done</span></div></div>' +
+            '<div class="kd-kpi-card accent-brown hp-interactive" data-tt-title="Total Subjek Screening (DD)" data-tt-val="' + d.totalSubjek.toLocaleString('id-ID') + ' Subjek" data-tt-sub="Total data pengurus / calon pegawai / mitra yang telah di-screening"><div><div class="kd-kpi-label">Subjek Screening (DD)</div><div class="kd-kpi-num">' + d.totalSubjek.toLocaleString('id-ID') + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-VIEW">Avg ' + DomHelper.formatIdDecimal(d.avgSlaDays) + ' Hr</span></div></div>' +
+            '<div class="kd-kpi-card accent-orange hp-interactive" data-tt-title="Temuan Watchlist Screening" data-tt-val="' + d.hits.total + ' Total Hits" data-tt-sub="DTTOT: ' + d.hits.dttot + ' · PSPM: ' + d.hits.pspm + ' · PEP: ' + d.hits.pep + ' · AML News: ' + d.hits.amlNews + '"><div><div class="kd-kpi-label">Watchlist Hits (DD)</div><div class="kd-kpi-num">' + d.hits.total + '</div></div><div class="adv-hit-strip"><span class="role-pill role-pill-MAKER">PEP: ' + d.hits.pep + '</span><span class="role-pill role-pill-EXECUTIVE">News: ' + d.hits.amlNews + '</span></div></div>' +
+            '</div>' +
+
+            '<div class="adv-pillars' + (filters.pillar !== 'ALL' ? ' single' : '') + '">' + kajianPillarHtml + ddPillarHtml + '</div></div>';
+
+          if (showKajian) {
+            const kajVals = kajTrendMode === 'cumulative' ? k.monthly.cumulative : k.monthly.counts;
+            const kajExtra = k.monthly.labels.map(function (_m, i) {
+              return 'Bulanan: ' + k.monthly.counts[i] + ' · Kumulatif: ' + k.monthly.cumulative[i];
+            });
+            cleanK = AdvisorySvgCharts.mountTrendResponsive(
+              targetEl.querySelector('[data-adv-kaj-chart="1"]'),
+              k.monthly.labels, kajVals, kajExtra,
+              { color: '#047F8C', highlightPeak: kajTrendMode === 'monthly', unit: 'Kajian', prefix: 'Kajian AML-CFT' },
+              uidK,
+              function (moIdx) { filters.month = String(filters.month) === String(moIdx) ? 'ALL' : String(moIdx); renderFromStore(); }
+            );
+          }
+
+          if (showDd) {
+            const ddVals = ddTrendMode === 'subjek' ? d.monthly.subjek : d.monthly.counts;
+            const ddExtra = d.monthly.labels.map(function (_m, i) {
+              return 'Permintaan: ' + d.monthly.counts[i] + ' · Subjek: ' + d.monthly.subjek[i] + ' data';
+            });
+            cleanD = AdvisorySvgCharts.mountTrendResponsive(
+              targetEl.querySelector('[data-adv-dd-chart="1"]'),
+              d.monthly.labels, ddVals, ddExtra,
+              { color: '#047F8C', highlightPeak: true, unit: ddTrendMode === 'subjek' ? 'Subjek' : 'Permintaan', prefix: 'Due Diligence' },
+              uidD,
+              function (moIdx) { filters.month = String(filters.month) === String(moIdx) ? 'ALL' : String(moIdx); renderFromStore(); }
+            );
+          }
+
+          targetEl.querySelectorAll('[data-adv-pillar]').forEach(function (b) {
+            b.addEventListener('click', function () { filters.pillar = b.getAttribute('data-adv-pillar'); renderFromStore(); });
+          });
+          targetEl.querySelectorAll('[data-adv-pillar-card]').forEach(function (c) {
+            c.addEventListener('click', function () {
+              const p = c.getAttribute('data-adv-pillar-card');
+              filters.pillar = filters.pillar === p ? 'ALL' : p;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelector('.adv-f-month')?.addEventListener('change', function (e) { filters.month = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.adv-f-status')?.addEventListener('change', function (e) { filters.status = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.adv-f-pic')?.addEventListener('change', function (e) { filters.pic = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.adv-f-reset')?.addEventListener('click', function () {
+            filters.pillar = 'ALL'; filters.month = 'ALL'; filters.status = 'ALL'; filters.pic = 'ALL'; filters.kajianCat = 'ALL'; filters.ddJenis = 'ALL';
+            renderFromStore();
+          });
+          targetEl.querySelectorAll('[data-adv-kcat]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const cat = el.getAttribute('data-adv-kcat');
+              filters.kajianCat = filters.kajianCat === cat ? 'ALL' : cat;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-adv-ddcat]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const cat = el.getAttribute('data-adv-ddcat');
+              filters.ddJenis = filters.ddJenis === cat ? 'ALL' : cat;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-adv-sts]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const s = el.getAttribute('data-adv-sts');
+              filters.status = filters.status === s ? 'ALL' : s;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-adv-ktrend]').forEach(function (b) {
+            b.addEventListener('click', function () { kajTrendMode = b.getAttribute('data-adv-ktrend'); renderFromStore(); });
+          });
+          targetEl.querySelectorAll('[data-adv-dtrend]').forEach(function (b) {
+            b.addEventListener('click', function () { ddTrendMode = b.getAttribute('data-adv-dtrend'); renderFromStore(); });
+          });
+
+          targetEl.querySelector('.adv-refresh')?.addEventListener('click', async () => {
+            const res = await this.store.ensureLoaded(ctx.token, true);
+            if (res && res.ok) { renderFromStore(); ctx.showToast('Data Advisory berhasil disinkronkan.'); }
+            else ctx.showToast((res && res.message) || 'Gagal sinkronisasi.', true);
+          });
+
+          targetEl.querySelector('.adv-csv-btn')?.addEventListener('click', function () {
+            if (filters.pillar === 'DD') {
+              const rows = d.rows.map(function (r) {
+                return [r.id, r.jenis, r.tanggalPermintaan, r.tanggalTindakLanjut, r.jumlahData, r.dttot, r.pspm, r.pep, r.amlNews, r.status, r.detail, r.linkHasil];
+              });
+              AdvisoryHelpers.downloadCsv(['ID', 'Jenis', 'Tgl Permintaan', 'Tgl Tindak Lanjut', 'Jumlah Data', 'DTTOT', 'PSPM', 'PEP', 'AML News', 'Status', 'Detail', 'Link'], rows, 'HiPortal_Advisory_DueDiligence');
+              ctx.showToast('CSV Log Due Diligence berhasil diunduh.');
+            } else {
+              const rows = k.rows.map(function (r) {
+                return [r.no, r.tanggalEmail, r.permintaanBy, r.divisi, r.pic, r.jenisDokumen, r.progress, r.deadline, r.picAml, r.tanggalMemo, r.noMemo, r.judulMemo, r.fileMemo];
+              });
+              AdvisoryHelpers.downloadCsv(['No', 'Tgl Email', 'Permintaan by', 'Divisi', 'PIC', 'Jenis Dokumen', 'Progress', 'Deadline', 'PIC AML', 'Tgl Memo', 'No Memo', 'Judul Memo', 'File Memo'], rows, 'HiPortal_Advisory_LogKajian');
+              ctx.showToast('CSV Log Kajian AML-CFT berhasil diunduh.');
+            }
+          });
+
+          const expTrig = targetEl.querySelector('.adv-export-trigger'), expMenu = targetEl.querySelector('.adv-export-menu');
+          if (expTrig && expMenu) {
+            expTrig.addEventListener('click', function (e) {
+              e.stopPropagation();
+              const isOpen = !expMenu.classList.contains('hidden');
+              expMenu.classList.toggle('hidden', isOpen);
+              expTrig.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+            });
+            expMenu.querySelectorAll('[data-export-fmt]').forEach(function (btn) {
+              btn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                expMenu.classList.add('hidden');
+                const fmt = btn.getAttribute('data-export-fmt');
+                if (fmt === 'html') {
+                  DashboardHtmlExporter.export({ storeKey: 'advisory', routeId: 'assign-ADVISORY-dashboard', title: 'Dashboard Monitoring Advisory', fileBase: 'HiPortal_Dashboard_Advisory', user: ctx.user, showToast: ctx.showToast });
+                  return;
+                }
+                AdvisoryVectorExporter.export(fmt, data, ctx.showToast);
+              });
+            });
+            docClick = function () { if (!expMenu.classList.contains('hidden')) expMenu.classList.add('hidden'); };
+            document.addEventListener('click', docClick);
+          }
+        };
+
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Dashboard Monitoring Advisory…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) {
+          targetEl.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat dashboard Advisory.') + '</div>';
+          return;
+        }
+        renderFromStore();
+      }
+    }
+
+    /* ========================================================================
+       2. EXECUTIVE SLIDE 04B — TABBED 8-ROW PAGINATED DETAILS TABLE (.exec-fill-8)
+       ======================================================================== */
+    class AdvisoryExecutiveDetailsView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { targetEl.innerHTML = '<div class="shell-card">Gagal memuat detail tabel Advisory.</div>'; return; }
+
+        let activeTab = 'KAJIAN', query = '', statusF = 'ALL', page = 1;
+        const pageSize = 8;
+
+        const renderShell = () => {
+          const kList = (this.store.data && this.store.data.kajian) || [];
+          const dList = (this.store.data && this.store.data.dueDiligence) || [];
+
+          targetEl.innerHTML =
+            '<div class="exec-detail-card">' +
+            '<div class="slot-card-header" style="padding:10px 14px;flex-wrap:wrap;gap:8px;">' +
+            '<div class="adv-subtabs">' +
+            '<button type="button" class="adv-subtab-btn' + (activeTab === 'KAJIAN' ? ' active' : '') + '" data-adv-edtab="KAJIAN">' + iconSvg('file-text', 'icon-sm') + '<span>Log Kajian (' + kList.length + ')</span></button>' +
+            '<button type="button" class="adv-subtab-btn' + (activeTab === 'DD' ? ' active' : '') + '" data-adv-edtab="DD">' + iconSvg('shield-check', 'icon-sm') + '<span>Log Due Diligence (' + dList.length + ')</span></button></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input type="text" class="form-input with-left-icon adv-ed-search" value="' + esc(query) + '" placeholder="Cari judul, divisi, PIC, jenis…" /></div>' +
+            '<select class="form-select adv-ed-status"><option value="ALL"' + (statusF === 'ALL' ? ' selected' : '') + '>Semua Status</option><option value="Done"' + (statusF === 'Done' ? ' selected' : '') + '>Done</option><option value="Inprogress"' + (statusF === 'Inprogress' ? ' selected' : '') + '>Inprogress</option></select></div></div>' +
+            '<div class="exec-detail-scroll"><table class="shell-table"><thead class="adv-ed-thead"></thead><tbody class="adv-ed-tbody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span class="adv-ed-info">—</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary adv-ed-prev" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" class="btn-secondary adv-ed-next" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></div>';
+
+          const thead = targetEl.querySelector('.adv-ed-thead'), tbody = targetEl.querySelector('.adv-ed-tbody');
+          const tableEl = targetEl.querySelector('.exec-detail-scroll .shell-table');
+          const infoEl = targetEl.querySelector('.adv-ed-info');
+          const prevBtn = targetEl.querySelector('.adv-ed-prev'), nextBtn = targetEl.querySelector('.adv-ed-next');
+
+          const renderPage = function () {
+            const q = query.trim().toLowerCase();
+            if (activeTab === 'KAJIAN') {
+              thead.innerHTML = '<tr><th>No / ID</th><th>Tgl Memo / Email</th><th>Divisi &amp; PIC</th><th>Jenis Dokumen</th><th>No &amp; Judul Memo</th><th>PIC AML</th><th>Progress</th></tr>';
+              const filtered = kList.filter(function (r) {
+                if (statusF !== 'ALL' && r.progress !== statusF) return false;
+                if (q && (r.id + ' ' + r.divisi + ' ' + r.pic + ' ' + r.jenisDokumen + ' ' + r.noMemo + ' ' + r.judulMemo + ' ' + r.picAml).toLowerCase().indexOf(q) === -1) return false;
+                return true;
+              });
+              const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+              if (page > totalPages) page = totalPages;
+              const start = (page - 1) * pageSize;
+              const slice = filtered.slice(start, start + pageSize);
+              if (tableEl) tableEl.classList.toggle('exec-fill-8', slice.length === pageSize);
+
+              tbody.innerHTML = slice.length ? slice.map(function (r) {
+                const isDone = r.progress === 'Done';
+                return '<tr><td style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">' + esc(r.id) + '</td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;">' + esc(AdvisoryHelpers.formatDateId(r.tanggalMemo || r.tanggalEmail)) + '</td>' +
+                  '<td><strong>' + esc(r.divisi || '—') + '</strong><div style="font-size:10.5px;color:var(--hibank-ink-subtle);">' + esc(r.pic || '—') + '</div></td>' +
+                  '<td><span class="role-pill role-pill-VIEW">' + esc(r.jenisDokumen.replace('Penilaian ', '')) + '</span></td>' +
+                  '<td style="max-width:300px;"><div style="font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(r.judulMemo) + '">' + esc(r.judulMemo) + '</div><div style="font-family:var(--font-mono);font-size:10.5px;color:var(--hibank-ink-subtle);">' + esc(r.noMemo || 'Draft / Menunggu No. Memo') + '</div></td>' +
+                  '<td><strong>' + esc(r.picAml) + '</strong></td>' +
+                  '<td><span class="role-pill ' + (isDone ? 'role-pill-KANTOR_CABANG' : 'role-pill-MAKER') + '">' + esc(r.progress) + '</span></td></tr>';
+              }).join('') : '<tr><td colspan="7" class="shell-table-empty">Tidak ada data kajian yang cocok.</td></tr>';
+              infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' kajian · Halaman ' + page + '/' + totalPages;
+              prevBtn.disabled = page <= 1; nextBtn.disabled = page >= totalPages;
+            } else {
+              thead.innerHTML = '<tr><th>ID</th><th>Jenis DD</th><th>Tgl Permintaan</th><th>Tgl Tindak Lanjut</th><th style="text-align:right;">Jml Data</th><th>Hits (D/P/PEP/N)</th><th>Detail</th><th>Status</th></tr>';
+              const filtered = dList.filter(function (r) {
+                if (statusF !== 'ALL' && r.status !== statusF) return false;
+                if (q && (r.id + ' ' + r.jenis + ' ' + r.detail).toLowerCase().indexOf(q) === -1) return false;
+                return true;
+              });
+              const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+              if (page > totalPages) page = totalPages;
+              const start = (page - 1) * pageSize;
+              const slice = filtered.slice(start, start + pageSize);
+              if (tableEl) tableEl.classList.toggle('exec-fill-8', slice.length === pageSize);
+
+              tbody.innerHTML = slice.length ? slice.map(function (r) {
+                const isDone = r.status === 'Done';
+                const hits = (r.dttot || 0) + (r.pspm || 0) + (r.pep || 0) + (r.amlNews || 0);
+                return '<tr><td style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">' + esc(r.id) + '</td>' +
+                  '<td><span class="role-pill role-pill-REVIEWER">' + esc(r.jenis) + '</span></td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;">' + esc(AdvisoryHelpers.formatDateId(r.tanggalPermintaan)) + '</td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;">' + esc(r.tanggalTindakLanjut ? AdvisoryHelpers.formatDateId(r.tanggalTindakLanjut) : '—') + '</td>' +
+                  '<td class="rr-num"><strong>' + (r.jumlahData || 0) + '</strong></td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11px;color:' + (hits > 0 ? 'var(--hibank-orange)' : 'var(--hibank-ink-subtle)') + ';font-weight:' + (hits > 0 ? '700' : '500') + ';">' + r.dttot + '/' + r.pspm + '/' + r.pep + '/' + r.amlNews + '</td>' +
+                  '<td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(r.detail) + '">' + esc(r.detail) + '</td>' +
+                  '<td><span class="role-pill ' + (isDone ? 'role-pill-KANTOR_CABANG' : 'role-pill-MAKER') + '">' + esc(r.status) + '</span></td></tr>';
+              }).join('') : '<tr><td colspan="8" class="shell-table-empty">Tidak ada data Due Diligence yang cocok.</td></tr>';
+              infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' permintaan · Halaman ' + page + '/' + totalPages;
+              prevBtn.disabled = page <= 1; nextBtn.disabled = page >= totalPages;
+            }
+          };
+
+          renderPage();
+          targetEl.querySelectorAll('[data-adv-edtab]').forEach(function (b) {
+            b.addEventListener('click', function () { activeTab = b.getAttribute('data-adv-edtab'); page = 1; renderShell(); });
+          });
+          targetEl.querySelector('.adv-ed-search').addEventListener('input', function (e) { query = e.target.value; page = 1; renderPage(); });
+          targetEl.querySelector('.adv-ed-status').addEventListener('change', function (e) { statusF = e.target.value; page = 1; renderPage(); });
+          prevBtn.addEventListener('click', function () { if (page > 1) { page--; renderPage(); } });
+          nextBtn.addEventListener('click', function () { page++; renderPage(); });
+        };
+
+        renderShell();
+      }
+    }
+
+    /* ========================================================================
+       3. MAKER WORKPAPER — KERTAS KERJA ADVISORY (Input & Log Kajian + DD)
+       ======================================================================== */
+    class AdvisoryMakerWorkpaperView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;"><div class="spinner"></div><span>Memuat Kertas Kerja Advisory…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { ctx.container.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat data.') + '</div>'; return; }
+
+        let tab = 'KAJIAN', formOpen = false, search = '', page = 1;
+        const pageSize = 8;
+
+        const render = () => {
+          const kList = (this.store.data && this.store.data.kajian) || [];
+          const dList = (this.store.data && this.store.data.dueDiligence) || [];
+          const today = DomHelper.todayIso();
+
+          const formHtml = tab === 'KAJIAN' ? (
+            '<form id="advKajForm" class="adv-form-grid" style="margin-top:12px;">' +
+            '<div class="form-group"><label class="form-label">Tanggal Email</label><input type="date" name="tanggalEmail" class="form-input" value="' + today + '"/></div>' +
+            '<div class="form-group"><label class="form-label">Permintaan By</label><select name="permintaanBy" class="form-select"><option value="Email">Email</option><option value="Memo Internal">Memo Internal</option><option value="Inisiatif AML">Inisiatif AML</option></select></div>' +
+            '<div class="form-group"><label class="form-label">Divisi Permintaaner</label><input type="text" name="divisi" class="form-input" placeholder="DIGITAL / Hibank@work" required/></div>' +
+            '<div class="form-group"><label class="form-label">PIC Pengirim</label><input type="text" name="pic" class="form-input" placeholder="Nama PIC Divisi"/></div>' +
+            '<div class="form-group span-2"><label class="form-label">Jenis Dokumen *</label><select name="jenisDokumen" class="form-select"><option value="Penilaian Kebijakan & Prosedur Internal">Penilaian Kebijakan &amp; Prosedur Internal</option><option value="Penilaian Produk, Layanan & Aktivitas">Penilaian Produk, Layanan &amp; Aktivitas</option><option value="Laporan Advisory Lainnya">Laporan Advisory Lainnya</option></select></div>' +
+            '<div class="form-group"><label class="form-label">Progress Balasan</label><select name="progress" class="form-select"><option value="Inprogress">Inprogress</option><option value="Done">Done</option></select></div>' +
+            '<div class="form-group"><label class="form-label">Deadline Permintaan</label><input type="date" name="deadline" class="form-input"/></div>' +
+            '<div class="form-group"><label class="form-label">PIC AML</label><input type="text" name="picAml" class="form-input" value="' + esc(ctx.user.fullName) + '"/></div>' +
+            '<div class="form-group"><label class="form-label">Tanggal Memo</label><input type="date" name="tanggalMemo" class="form-input"/></div>' +
+            '<div class="form-group span-2"><label class="form-label">No Memo</label><input type="text" name="noMemo" class="form-input" placeholder="07.05/MI-AML/I/2026"/></div>' +
+            '<div class="form-group span-4"><label class="form-label">Judul Memo *</label><input type="text" name="judulMemo" class="form-input" placeholder="Kajian APU PPT dan PPSPM atas..." required/></div>' +
+            '<div class="form-group span-2"><label class="form-label">Link Dokumen Permintaan</label><input type="text" name="linkPermintaan" class="form-input" placeholder="URL Drive / nama file"/></div>' +
+            '<div class="form-group span-2"><label class="form-label">Link Draft / File Memo</label><input type="text" name="linkDraftMemo" class="form-input" placeholder="URL Google Docs / PDF"/></div>' +
+            '<div class="span-4" style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn-secondary adv-cancel-form">Tutup</button><button type="submit" class="btn-primary adv-save-btn">' + iconSvg('file-plus', 'icon-sm') + '<span>Simpan Log Kajian</span></button></div></form>'
+          ) : (
+            '<form id="advDdForm" class="adv-form-grid" style="margin-top:12px;">' +
+            '<div class="form-group span-2"><label class="form-label">Jenis Due Diligence *</label><select name="jenis" class="form-select"><option value="Know Your Vendor">Know Your Vendor (KYV)</option><option value="Know Your Partner (Internal)">Know Your Partner (Internal)</option><option value="Know Your Partner (External)">Know Your Partner (External)</option><option value="Know Your Employee">Know Your Employee (KYE)</option></select></div>' +
+            '<div class="form-group"><label class="form-label">Tanggal Permintaan</label><input type="date" name="tanggalPermintaan" class="form-input" value="' + today + '"/></div>' +
+            '<div class="form-group"><label class="form-label">Tanggal Tindak Lanjut</label><input type="date" name="tanggalTindakLanjut" class="form-input"/></div>' +
+            '<div class="form-group"><label class="form-label">Jumlah Data</label><input type="number" min="0" name="jumlahData" class="form-input" value="1" required/></div>' +
+            '<div class="form-group"><label class="form-label">DTTOT</label><input type="number" min="0" name="dttot" class="form-input" value="0"/></div>' +
+            '<div class="form-group"><label class="form-label">PSPM</label><input type="number" min="0" name="pspm" class="form-input" value="0"/></div>' +
+            '<div class="form-group"><label class="form-label">PEP / AML News</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;"><input type="number" min="0" name="pep" class="form-input" value="0" placeholder="PEP"/><input type="number" min="0" name="amlNews" class="form-input" value="0" placeholder="News"/></div></div>' +
+            '<div class="form-group"><label class="form-label">Status</label><select name="status" class="form-select"><option value="Inprogress">Inprogress</option><option value="Done">Done</option></select></div>' +
+            '<div class="form-group span-3" style="grid-column:span 3;"><label class="form-label">Link Hasil Pengecekan</label><input type="text" name="linkHasil" class="form-input" placeholder="https://drive.google.com/..."/></div>' +
+            '<div class="form-group span-4"><label class="form-label">Detail Pengecekan *</label><input type="text" name="detail" class="form-input" placeholder="Pengecekan pengurus vendor / mitra / calon pegawai" required/></div>' +
+            '<div class="span-4" style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn-secondary adv-cancel-form">Tutup</button><button type="submit" class="btn-primary adv-save-btn">' + iconSvg('file-plus', 'icon-sm') + '<span>Simpan Log Due Diligence</span></button></div></form>'
+          );
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Advisory — Kertas Kerja (Maker)</h1><p>Catat dan kelola Log Kajian AML-CFT serta Log Due Diligence (KYV / KYP / KYE) langsung ke Google Sheets.</p></div>' +
+            '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+            '<div class="adv-subtabs"><button type="button" class="adv-subtab-btn' + (tab === 'KAJIAN' ? ' active' : '') + '" data-mk-tab="KAJIAN">' + iconSvg('file-text', 'icon-sm') + '<span>Log Kajian (' + kList.length + ')</span></button>' +
+            '<button type="button" class="adv-subtab-btn' + (tab === 'DD' ? ' active' : '') + '" data-mk-tab="DD">' + iconSvg('shield-check', 'icon-sm') + '<span>Log Due Diligence (' + dList.length + ')</span></button></div>' +
+            '<button type="button" class="btn-primary adv-toggle-form">' + iconSvg(formOpen ? 'x' : 'file-plus', 'icon-sm') + '<span>' + (formOpen ? 'Tutup Form' : (tab === 'KAJIAN' ? '+ Input Kajian Baru' : '+ Input Due Diligence')) + '</span></button></div></div>' +
+            (formOpen ? '<section class="slot-card" style="margin-bottom:14px;"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('edit-3', 'icon-sm') + '<span>' + (tab === 'KAJIAN' ? 'Input Log Kajian AML-CFT Baru' : 'Input Log Due Diligence Baru') + '</span></div></div><div class="slot-card-body">' + formHtml + '</div></section>' : '') +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('clipboard-list', 'icon-sm') + '<span>' + (tab === 'KAJIAN' ? 'Daftar Log Kajian AML-CFT' : 'Daftar Log Due Diligence') + '</span></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input type="text" class="form-input with-left-icon adv-mk-search" value="' + esc(search) + '" placeholder="Cari data…" /></div></div></div>' +
+            '<div class="slot-card-body" style="padding:0;"><div style="overflow-x:auto;"><table class="shell-table"><thead class="adv-mk-thead"></thead><tbody class="adv-mk-tbody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span class="adv-mk-info">—</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary adv-mk-prev" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" class="btn-secondary adv-mk-next" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></div></section>';
+
+          const thead = ctx.container.querySelector('.adv-mk-thead'), tbody = ctx.container.querySelector('.adv-mk-tbody');
+          const infoEl = ctx.container.querySelector('.adv-mk-info');
+          const prevBtn = ctx.container.querySelector('.adv-mk-prev'), nextBtn = ctx.container.querySelector('.adv-mk-next');
+
+          const renderTable = () => {
+            const q = search.trim().toLowerCase();
+            if (tab === 'KAJIAN') {
+              thead.innerHTML = '<tr><th>ID</th><th>Tgl Email / Memo</th><th>Divisi &amp; PIC</th><th>Jenis Dokumen</th><th>Judul &amp; No Memo</th><th>PIC AML</th><th>Status</th></tr>';
+              const rows = kList.slice().reverse().filter(function (r) {
+                return !q || (r.id + ' ' + r.divisi + ' ' + r.pic + ' ' + r.jenisDokumen + ' ' + r.judulMemo + ' ' + r.noMemo + ' ' + r.picAml).toLowerCase().indexOf(q) !== -1;
+              });
+              const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+              if (page > totalPages) page = totalPages;
+              const start = (page - 1) * pageSize;
+              const slice = rows.slice(start, start + pageSize);
+              tbody.innerHTML = slice.length ? slice.map(function (r) {
+                const isDone = r.progress === 'Done';
+                return '<tr><td style="font-family:var(--font-mono);font-weight:700;">' + esc(r.id) + '</td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;">' + esc(AdvisoryHelpers.formatDateId(r.tanggalEmail)) + '<div style="font-size:10px;color:var(--hibank-ink-subtle);">Memo: ' + esc(r.tanggalMemo ? AdvisoryHelpers.formatDateId(r.tanggalMemo) : '—') + '</div></td>' +
+                  '<td><strong>' + esc(r.divisi || '—') + '</strong><div style="font-size:10.5px;color:var(--hibank-ink-subtle);">' + esc(r.pic || '—') + '</div></td>' +
+                  '<td><span class="role-pill role-pill-VIEW">' + esc(r.jenisDokumen.replace('Penilaian ', '')) + '</span></td>' +
+                  '<td style="max-width:290px;"><div style="font-weight:600;">' + esc(r.judulMemo) + '</div><div style="font-family:var(--font-mono);font-size:10.5px;color:var(--hibank-ink-subtle);">' + esc(r.noMemo || '—') + '</div></td>' +
+                  '<td>' + esc(r.picAml) + '</td>' +
+                  '<td><span class="role-pill ' + (isDone ? 'role-pill-KANTOR_CABANG' : 'role-pill-MAKER') + '">' + esc(r.progress) + '</span></td></tr>';
+              }).join('') : '<tr><td colspan="7" class="shell-table-empty">Tidak ada data.</td></tr>';
+              infoEl.textContent = 'Menampilkan ' + (rows.length ? start + 1 : 0) + '–' + Math.min(rows.length, start + pageSize) + ' dari ' + rows.length + ' kajian · Hal ' + page + '/' + totalPages;
+              prevBtn.disabled = page <= 1; nextBtn.disabled = page >= totalPages;
+            } else {
+              thead.innerHTML = '<tr><th>ID</th><th>Jenis DD</th><th>Permintaan → TL</th><th style="text-align:right;">Data</th><th>Hits</th><th>Detail &amp; Link</th><th>Status</th></tr>';
+              const rows = dList.slice().reverse().filter(function (r) {
+                return !q || (r.id + ' ' + r.jenis + ' ' + r.detail).toLowerCase().indexOf(q) !== -1;
+              });
+              const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+              if (page > totalPages) page = totalPages;
+              const start = (page - 1) * pageSize;
+              const slice = rows.slice(start, start + pageSize);
+              tbody.innerHTML = slice.length ? slice.map(function (r) {
+                const isDone = r.status === 'Done';
+                const hits = (r.dttot || 0) + (r.pspm || 0) + (r.pep || 0) + (r.amlNews || 0);
+                return '<tr><td style="font-family:var(--font-mono);font-weight:700;">' + esc(r.id) + '</td>' +
+                  '<td><span class="role-pill role-pill-REVIEWER">' + esc(r.jenis) + '</span></td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;">' + esc(AdvisoryHelpers.formatDateId(r.tanggalPermintaan)) + ' → ' + esc(r.tanggalTindakLanjut ? AdvisoryHelpers.formatDateId(r.tanggalTindakLanjut) : '—') + '</td>' +
+                  '<td class="rr-num"><strong>' + r.jumlahData + '</strong></td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11px;color:' + (hits > 0 ? 'var(--hibank-orange)' : 'var(--hibank-ink-subtle)') + ';">' + hits + ' hits</td>' +
+                  '<td><div>' + esc(r.detail) + '</div>' + (r.linkHasil ? '<a href="' + esc(r.linkHasil) + '" target="_blank" rel="noopener" style="font-size:11px;color:var(--hibank-teal);">Buka Lampiran ↗</a>' : '') + '</td>' +
+                  '<td><span class="role-pill ' + (isDone ? 'role-pill-KANTOR_CABANG' : 'role-pill-MAKER') + '">' + esc(r.status) + '</span></td></tr>';
+              }).join('') : '<tr><td colspan="7" class="shell-table-empty">Tidak ada data.</td></tr>';
+              infoEl.textContent = 'Menampilkan ' + (rows.length ? start + 1 : 0) + '–' + Math.min(rows.length, start + pageSize) + ' dari ' + rows.length + ' permintaan · Hal ' + page + '/' + totalPages;
+              prevBtn.disabled = page <= 1; nextBtn.disabled = page >= totalPages;
+            }
+          };
+
+          renderTable();
+
+          ctx.container.querySelectorAll('[data-mk-tab]').forEach(function (b) {
+            b.addEventListener('click', function () { tab = b.getAttribute('data-mk-tab'); page = 1; render(); });
+          });
+          ctx.container.querySelector('.adv-toggle-form')?.addEventListener('click', function () { formOpen = !formOpen; render(); });
+          ctx.container.querySelector('.adv-cancel-form')?.addEventListener('click', function () { formOpen = false; render(); });
+          ctx.container.querySelector('.adv-mk-search')?.addEventListener('input', function (e) { search = e.target.value; page = 1; renderTable(); });
+          prevBtn.addEventListener('click', function () { if (page > 1) { page--; renderTable(); } });
+          nextBtn.addEventListener('click', function () { page++; renderTable(); });
+
+          ctx.container.querySelector('#advKajForm')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const payload = {};
+            fd.forEach(function (v, k) { payload[k] = v; });
+            const btn = e.target.querySelector('.adv-save-btn');
+            btn.disabled = true;
+            try {
+              const res = await GasRpcClient.call('apiAdvisorySaveKajian', ctx.token, payload);
+              if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal menyimpan.', true); btn.disabled = false; return; }
+              this.store.patchKajianAdded(res.record);
+              formOpen = false; page = 1;
+              ctx.showToast(res.message);
+              render();
+            } catch (err) { ctx.showToast(err.message, true); btn.disabled = false; }
+          });
+
+          ctx.container.querySelector('#advDdForm')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const payload = {};
+            fd.forEach(function (v, k) { payload[k] = v; });
+            const btn = e.target.querySelector('.adv-save-btn');
+            btn.disabled = true;
+            try {
+              const res = await GasRpcClient.call('apiAdvisorySaveDueDiligence', ctx.token, payload);
+              if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal menyimpan.', true); btn.disabled = false; return; }
+              this.store.patchDdAdded(res.record);
+              formOpen = false; page = 1;
+              ctx.showToast(res.message);
+              render();
+            } catch (err) { ctx.showToast(err.message, true); btn.disabled = false; }
+          });
+        };
+
+        render();
+      }
+    }
+
+    /* ========================================================================
+       4. REVIEWER BUCKET — ANTREAN REVIEW & FINALISASI ADVISORY
+       ======================================================================== */
+    class AdvisoryReviewerBucketView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;"><div class="spinner"></div><span>Memuat Bucket Review Advisory…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { ctx.container.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat data.') + '</div>'; return; }
+
+        let filterStatus = 'Inprogress', filterType = 'ALL', search = '', page = 1;
+        const pageSize = 8;
+
+        const render = () => {
+          const items = []
+            .concat(((this.store.data && this.store.data.kajian) || []).map(function (k) {
+              return { type: 'KAJIAN', id: k.id, category: k.jenisDokumen, date: k.tanggalEmail, title: k.judulMemo, sub: (k.divisi || '—') + ' · PIC AML: ' + k.picAml, status: k.progress, ref: k.noMemo || 'Menunggu No. Memo', raw: k };
+            }))
+            .concat(((this.store.data && this.store.data.dueDiligence) || []).map(function (d) {
+              return { type: 'DD', id: d.id, category: d.jenis, date: d.tanggalPermintaan, title: d.detail, sub: d.jumlahData + ' Subjek · Hits: ' + ((d.dttot || 0) + (d.pspm || 0) + (d.pep || 0) + (d.amlNews || 0)), status: d.status, ref: d.linkHasil ? 'Lampiran tersedia' : 'Belum ada link', raw: d };
+            }));
+
+          const pendingCount = items.filter(function (x) { return x.status !== 'Done'; }).length;
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Advisory — Bucket Review</h1><p>Verifikasi dan selesaikan antrean Kajian AML-CFT &amp; Due Diligence yang berstatus Inprogress (' + pendingCount + ' pending).</p></div></div>' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('check-circle', 'icon-sm') + '<span>Antrean Review Advisory</span></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input type="text" class="form-input with-left-icon adv-rv-search" value="' + esc(search) + '" placeholder="Cari ID, judul, jenis…" /></div>' +
+            '<select class="form-select adv-rv-type"><option value="ALL"' + (filterType === 'ALL' ? ' selected' : '') + '>Semua Pilar</option><option value="KAJIAN"' + (filterType === 'KAJIAN' ? ' selected' : '') + '>Kajian AML-CFT</option><option value="DD"' + (filterType === 'DD' ? ' selected' : '') + '>Due Diligence</option></select>' +
+            '<select class="form-select adv-rv-status"><option value="Inprogress"' + (filterStatus === 'Inprogress' ? ' selected' : '') + '>Inprogress (' + pendingCount + ')</option><option value="ALL"' + (filterStatus === 'ALL' ? ' selected' : '') + '>Semua Status</option><option value="Done"' + (filterStatus === 'Done' ? ' selected' : '') + '>Done</option></select></div></div>' +
+            '<div class="slot-card-body" style="padding:0;"><div style="overflow-x:auto;"><table class="shell-table"><thead><tr><th>ID &amp; Pilar</th><th>Tanggal</th><th>Kategori</th><th>Rincian Pekerjaan</th><th>Status</th><th>Tindakan</th></tr></thead><tbody class="adv-rv-tbody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span class="adv-rv-info">—</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary adv-rv-prev" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" class="btn-secondary adv-rv-next" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></div></section>';
+
+          const tbody = ctx.container.querySelector('.adv-rv-tbody'), infoEl = ctx.container.querySelector('.adv-rv-info');
+          const prevBtn = ctx.container.querySelector('.adv-rv-prev'), nextBtn = ctx.container.querySelector('.adv-rv-next');
+
+          const renderTable = () => {
+            const q = search.trim().toLowerCase();
+            const filtered = items.filter(function (it) {
+              if (filterStatus !== 'ALL' && it.status !== filterStatus) return false;
+              if (filterType !== 'ALL' && it.type !== filterType) return false;
+              if (q && (it.id + ' ' + it.category + ' ' + it.title + ' ' + it.sub).toLowerCase().indexOf(q) === -1) return false;
+              return true;
+            });
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            if (page > totalPages) page = totalPages;
+            const start = (page - 1) * pageSize;
+            const slice = filtered.slice(start, start + pageSize);
+
+            tbody.innerHTML = slice.length ? slice.map(function (it) {
+              const isDone = it.status === 'Done';
+              return '<tr><td><strong style="font-family:var(--font-mono);">' + esc(it.id) + '</strong><div><span class="role-pill ' + (it.type === 'KAJIAN' ? 'role-pill-VIEW' : 'role-pill-REVIEWER') + '" style="margin-top:3px;">' + (it.type === 'KAJIAN' ? 'Kajian' : 'Due Diligence') + '</span></div></td>' +
+                '<td style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;">' + esc(AdvisoryHelpers.formatDateId(it.date)) + '</td>' +
+                '<td style="font-size:12px;font-weight:600;">' + esc(it.category.replace('Penilaian ', '')) + '</td>' +
+                '<td style="max-width:300px;"><div style="font-weight:600;">' + esc(it.title) + '</div><div style="font-size:11px;color:var(--hibank-ink-subtle);">' + esc(it.sub) + '</div></td>' +
+                '<td><span class="role-pill ' + (isDone ? 'role-pill-KANTOR_CABANG' : 'role-pill-MAKER') + '">' + esc(it.status) + '</span></td>' +
+                '<td style="white-space:nowrap;"><button type="button" class="' + (isDone ? 'btn-secondary' : 'btn-primary') + ' adv-rv-action" style="height:30px;padding:0 10px;font-size:11.5px;" data-rv-type="' + it.type + '" data-rv-id="' + esc(it.id) + '" data-rv-next="' + (isDone ? 'Inprogress' : 'Done') + '">' + iconSvg(isDone ? 'rotate-ccw' : 'check-circle', 'icon-sm') + '<span>' + (isDone ? 'Re-Open' : 'Approve / Done') + '</span></button></td></tr>';
+            }).join('') : '<tr><td colspan="6" class="shell-table-empty">Tidak ada berkas pada filter ini.</td></tr>';
+            infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' berkas · Hal ' + page + '/' + totalPages;
+            prevBtn.disabled = page <= 1; nextBtn.disabled = page >= totalPages;
+
+            tbody.querySelectorAll('.adv-rv-action').forEach((btn) => {
+              btn.addEventListener('click', async () => {
+                const type = btn.getAttribute('data-rv-type');
+                const id = btn.getAttribute('data-rv-id');
+                const next = btn.getAttribute('data-rv-next');
+                btn.disabled = true;
+                try {
+                  const res = await GasRpcClient.call('apiAdvisoryUpdateStatus', ctx.token, { type: type, id: id, status: next });
+                  if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal memperbarui status.', true); btn.disabled = false; return; }
+                  this.store.patchStatusUpdated(type, res.record);
+                  ctx.showToast(res.message);
+                  render();
+                } catch (err) { ctx.showToast(err.message, true); btn.disabled = false; }
+              });
+            });
+          };
+
+          renderTable();
+          ctx.container.querySelector('.adv-rv-search').addEventListener('input', function (e) { search = e.target.value; page = 1; renderTable(); });
+          ctx.container.querySelector('.adv-rv-type').addEventListener('change', function (e) { filterType = e.target.value; page = 1; renderTable(); });
+          ctx.container.querySelector('.adv-rv-status').addEventListener('change', function (e) { filterStatus = e.target.value; page = 1; renderTable(); });
+          prevBtn.addEventListener('click', function () { if (page > 1) { page--; renderTable(); } });
+          nextBtn.addEventListener('click', function () { page++; renderTable(); });
+        };
+
+        render();
+      }
+    }
+
+    // Register all Advisory routes + Executive Slide 04 / 04B
+    const store = HiPortal.stores.advisory;
+    const dashView = new AdvisoryDashboardView(store);
+    const execDetail = new AdvisoryExecutiveDetailsView(store);
+    const makerView = new AdvisoryMakerWorkpaperView(store);
+    const revView = new AdvisoryReviewerBucketView(store);
+
+    HiPortal.views.advisoryDashboard = dashView;
+    HiPortal.views.advisoryMaker = makerView;
+    HiPortal.views.advisoryReviewer = revView;
+
+    HiPortal.core.modules.register('assign-ADVISORY-dashboard',       function (ctx) { dashView.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('exec-slot-ADVISORY',              function (ctx) { dashView.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('exec-detail-ADVISORY',            function (ctx) { execDetail.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('assign-ADVISORY-maker-workpaper', function (ctx) { makerView.mount(ctx); });
+    HiPortal.core.modules.register('assign-ADVISORY-reviewer-bucket', function (ctx) { revView.mount(ctx); });
+  })(window);
+</script>

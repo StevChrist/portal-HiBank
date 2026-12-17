@@ -1,0 +1,630 @@
+<script>
+  /**
+   * Module_Pengkinian_WorkpaperAndModalsView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Pengkinian Data Operational Views (Role-Split)
+   * - PengkinianWorkpaperView (`assign-PENGKINIAN_DATA-kertas-kerja`):
+   *     Strictly Read-Only Monitoring table for `Review` role (and Admin) with Top 10 pagination
+   * - PengkinianModals:
+   *     Modal controllers for Catat Pengkinian P1-P3 (5 quick chips + mandatory Keterangan),
+   *     Ubah/Reset Status Panggilan, and + Permintaan Ad-hoc
+   * - PengkinianBranchMakerView (`assign-PENGKINIAN_DATA-cabang-maker`):
+   *     Branch Maker workspace strictly for `Kantor Cabang` role (and Admin) with dual-sheet sync
+   *     to BOTH the specific branch tab AND `Data_Pengkinian_AML` master tab, plus Top 10 pagination
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, GasRpcClient, PengkinianAnalyticsEngine } = HiPortal.core;
+
+    function renderCallStepHtml(lbl, val, note) {
+      const esc = DomHelper.escapeHtml;
+      if (val === 'Contactable') {
+        return '<div class="pd-step-row"><span class="pd-step-badge pd-step-ok">' + lbl + ': OK</span><span class="pd-step-note" title="' + esc(note || 'Contactable') + '">' + esc(note || 'Data Terkinikan') + '</span></div>';
+      }
+      if (val === 'Uncontactable') {
+        return '<div class="pd-step-row"><span class="pd-step-badge pd-step-fail">' + lbl + ': X</span><span class="pd-step-note fail" title="' + esc(note || 'Uncontactable') + '">' + esc(note || 'Tidak Terhubung') + '</span></div>';
+      }
+      return '<div class="pd-step-row"><span class="pd-step-badge pd-step-empty">' + lbl + ': -</span><span class="pd-step-note" style="opacity:0.65;">Belum dilakukan</span></div>';
+    }
+
+    function shortBranchLabel(b) {
+      return String(b || '').replace('KCP Bumi Serpong Damai', 'KCP BSD').replace(' (KC Khusus)', ' (Khusus)');
+    }
+
+    class PengkinianModals {
+      static openCallLogModal(store, ctx, record, onUpdated) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const step = record.nextStep || 1;
+        const rawNotes = (store.getConfig().quickNotes && store.getConfig().quickNotes.length)
+          ? store.getConfig().quickNotes
+          : [
+              'Nomor tidak aktif',
+              'Nomor sibuk / dialihkan',
+              'Salah sambung / bukan nasabah',
+              'Janji temu pengkinian ke kantor',
+              'Data berhasil dikonfirmasi & diperbarui'
+            ];
+        const quickNotes = rawNotes.map(function (item) {
+          if (typeof item === 'string') return { label: item, text: item };
+          return { label: String(item.label || item.text || ''), text: String(item.text || item.label || '') };
+        });
+
+        const chipsHtml = quickNotes.map(function (c, i) {
+          return '<button type="button" class="pd-chip-btn" data-pd-chip="' + i + '">' + esc(c.label) + '</button>';
+        }).join('');
+
+        const bodyHtml =
+          '<div class="field-group">' +
+          '<div style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--hibank-surface-alt);border:1px solid var(--hibank-border);">' +
+          '<div style="font-size:11px;color:var(--hibank-ink-subtle);text-transform:uppercase;font-weight:700;">Target Nasabah · ' + esc(record.cabang) + '</div>' +
+          '<div style="font-size:14.5px;font-weight:800;color:var(--hibank-ink);margin-top:2px;">' + esc(record.nama) + '</div>' +
+          '<div style="font-size:11.5px;color:var(--hibank-ink-muted);font-family:var(--font-mono);margin-top:2px;">' + esc(record.id) + ' · ' + esc(record.identitas) + '</div>' +
+          '</div></div>' +
+          '<div class="field-group">' +
+          '<label class="field-label" for="pdCallKet">Keterangan / Catatan Panggilan ke-' + step + ' <span style="color:var(--hibank-orange);">*</span></label>' +
+          '<textarea id="pdCallKet" class="form-textarea" rows="3" placeholder="Tuliskan detail hasil panggilan / konfirmasi nasabah..."></textarea>' +
+          '<div class="pd-chip-wrap">' + chipsHtml + '</div>' +
+          '</div>' +
+          '<div id="pdCallAlert" class="form-alert error hidden"></div>' +
+          '<div class="pd-call-action-grid">' +
+          '<button type="button" id="pdBtnContactable" class="btn-primary">' + iconSvg('check-circle', 'icon-sm') + '<span>Contactable (Done)</span></button>' +
+          '<button type="button" id="pdBtnUncontactable" class="btn-orange">' + iconSvg('alert-circle', 'icon-sm') + '<span>Uncontactable</span></button>' +
+          '</div>';
+
+        ctx.openModal({
+          icon: 'phone-outgoing',
+          title: 'Catat Pengkinian ke-' + step + ' (Kantor Cabang)',
+          bodyHtml: bodyHtml,
+          footerHtml: '<button type="button" id="pdCallCancel" class="btn-secondary">Tutup</button>',
+          onMount: function (bodyEl, footerEl) {
+            const ketEl = bodyEl.querySelector('#pdCallKet');
+            const alertEl = bodyEl.querySelector('#pdCallAlert');
+            const btnOk = bodyEl.querySelector('#pdBtnContactable');
+            const btnFail = bodyEl.querySelector('#pdBtnUncontactable');
+            footerEl.querySelector('#pdCallCancel')?.addEventListener('click', function () { ctx.closeModal(); });
+
+            bodyEl.querySelectorAll('[data-pd-chip]').forEach(function (chipBtn) {
+              chipBtn.addEventListener('click', function () {
+                const item = quickNotes[Number(chipBtn.getAttribute('data-pd-chip'))];
+                if (item) { ketEl.value = item.text; ketEl.focus(); alertEl.classList.add('hidden'); }
+              });
+            });
+
+            const submitResult = async function (resultType) {
+              const ket = String(ketEl.value || '').trim();
+              if (!ket) {
+                alertEl.textContent = 'Keterangan panggilan wajib diisi sebelum menyimpan!';
+                alertEl.classList.remove('hidden');
+                ketEl.focus();
+                return;
+              }
+              alertEl.classList.add('hidden');
+              btnOk.disabled = true; btnFail.disabled = true;
+              try {
+                const res = await GasRpcClient.call('apiPengkinianLogResult', ctx.token, {
+                  id: record.id, stepNumber: step, resultType: resultType, keterangan: ket
+                });
+                if (!res || !res.ok) {
+                  alertEl.textContent = (res && res.message) || 'Gagal mencatat hasil pengkinian.';
+                  alertEl.classList.remove('hidden');
+                  btnOk.disabled = false; btnFail.disabled = false;
+                  return;
+                }
+                if (res.record) store.upsertLocalRecord(res.record);
+                ctx.closeModal();
+                ctx.showToast(res.message || 'Hasil pengkinian berhasil disimpan.');
+                if (typeof onUpdated === 'function') onUpdated();
+              } catch (err) {
+                alertEl.textContent = 'Terjadi kesalahan saat menyimpan data.';
+                alertEl.classList.remove('hidden');
+                btnOk.disabled = false; btnFail.disabled = false;
+              }
+            };
+
+            btnOk.addEventListener('click', function () { submitResult('Contactable'); });
+            btnFail.addEventListener('click', function () { submitResult('Uncontactable'); });
+          }
+        });
+      }
+
+      static openEditStatusModal(store, ctx, record, onUpdated) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const bodyHtml =
+          '<div style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--hibank-surface-alt);border:1px solid var(--hibank-border);margin-bottom:10px;">' +
+          '<div style="font-size:11px;color:var(--hibank-ink-subtle);text-transform:uppercase;font-weight:700;">Nasabah Terpilih · ' + esc(record.cabang) + '</div>' +
+          '<div style="font-size:14px;font-weight:800;color:var(--hibank-ink);margin-top:2px;">' + esc(record.nama) + '</div>' +
+          '<div style="font-size:11.5px;color:var(--hibank-ink-muted);margin-top:2px;">Status Saat Ini: <strong>' + esc(record.status) + '</strong> · P1:' + esc(record.p1) + ' · P2:' + esc(record.p2) + ' · P3:' + esc(record.p3) + '</div>' +
+          '</div>' +
+          '<div id="pdEditAlert" class="form-alert error hidden"></div>' +
+          '<div class="pd-edit-action-stack">' +
+          '<button type="button" class="pd-edit-option-btn" data-pd-edit="cancel_last">' + iconSvg('rotate-ccw') + '<div><div>Batalkan Panggilan Terakhir</div><div style="font-size:11px;color:var(--hibank-ink-muted);font-weight:500;">Mundur 1 langkah jika terjadi salah input hasil panggilan</div></div></button>' +
+          '<button type="button" class="pd-edit-option-btn danger" data-pd-edit="reset_all">' + iconSvg('trash-2') + '<div><div>Reset Total Riwayat Panggilan</div><div style="font-size:11px;color:var(--hibank-ink-muted);font-weight:500;">Kosongkan P1–P3 dan kembalikan status ke Pending</div></div></button>' +
+          '<button type="button" class="pd-edit-option-btn" data-pd-edit="set_done">' + iconSvg('check-circle') + '<div><div>Tandai Langsung Selesai (Manual Done)</div><div style="font-size:11px;color:var(--hibank-ink-muted);font-weight:500;">Ubah status menjadi Selesai (Done) di Sheet cabang &amp; master</div></div></button>' +
+          '</div>';
+
+        ctx.openModal({
+          icon: 'rotate-ccw',
+          title: 'Ubah / Reset Status Pengkinian',
+          bodyHtml: bodyHtml,
+          footerHtml: '<button type="button" id="pdEditCancel" class="btn-secondary">Tutup</button>',
+          onMount: function (bodyEl, footerEl) {
+            const alertEl = bodyEl.querySelector('#pdEditAlert');
+            const btns = bodyEl.querySelectorAll('[data-pd-edit]');
+            footerEl.querySelector('#pdEditCancel')?.addEventListener('click', function () { ctx.closeModal(); });
+
+            btns.forEach(function (btn) {
+              btn.addEventListener('click', async function () {
+                const action = btn.getAttribute('data-pd-edit');
+                alertEl.classList.add('hidden');
+                btns.forEach(function (b) { b.disabled = true; });
+                try {
+                  const res = await GasRpcClient.call('apiPengkinianEditStatus', ctx.token, { id: record.id, editAction: action });
+                  if (!res || !res.ok) {
+                    alertEl.textContent = (res && res.message) || 'Gagal mengubah status nasabah.';
+                    alertEl.classList.remove('hidden');
+                    btns.forEach(function (b) { b.disabled = false; });
+                    return;
+                  }
+                  if (res.record) store.upsertLocalRecord(res.record);
+                  ctx.closeModal();
+                  ctx.showToast(res.message || 'Status nasabah berhasil diperbarui.');
+                  if (typeof onUpdated === 'function') onUpdated();
+                } catch (err) {
+                  alertEl.textContent = 'Terjadi kesalahan saat memperbarui status.';
+                  alertEl.classList.remove('hidden');
+                  btns.forEach(function (b) { b.disabled = false; });
+                }
+              });
+            });
+          }
+        });
+      }
+
+      static openAdhocModal(store, ctx, defaultBranch, onCreated, lockedBranch) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const branches = store.getConfig().branches || [];
+        const selectedBranch = lockedBranch || ((defaultBranch && defaultBranch !== 'ALL') ? defaultBranch : (branches[0] || ''));
+        const allowedBranches = lockedBranch ? [lockedBranch] : branches;
+
+        const bodyHtml =
+          '<form id="pdAdhocForm">' +
+          '<div class="field-group"><label class="field-label" for="pdAdhCabang">Kantor Cabang Tujuan <span style="color:var(--hibank-orange);">*</span>' + (lockedBranch ? ' <span class="role-pill role-pill-KANTOR_CABANG" style="margin-left:6px;">Terkunci ke Cabang Anda</span>' : '') + '</label>' +
+          '<select id="pdAdhCabang" class="form-select" required' + (lockedBranch ? ' disabled' : '') + '>' +
+          allowedBranches.map(function (b) { return '<option value="' + esc(b) + '"' + (b === selectedBranch ? ' selected' : '') + '>' + esc(b) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-grid-2">' +
+          '<div class="field-group"><label class="field-label" for="pdAdhNama">Nama Nasabah <span style="color:var(--hibank-orange);">*</span></label><input id="pdAdhNama" type="text" class="form-input" placeholder="Nama lengkap / badan usaha" required /></div>' +
+          '<div class="field-group"><label class="field-label" for="pdAdhTipe">Tipe Nasabah</label><select id="pdAdhTipe" class="form-select"><option value="Individu">Individu</option><option value="Korporasi">Korporasi</option></select></div>' +
+          '</div>' +
+          '<div class="form-grid-2">' +
+          '<div class="field-group"><label class="field-label" for="pdAdhNoId">Nomor Identitas <span style="color:var(--hibank-orange);">*</span></label><input id="pdAdhNoId" type="text" class="form-input" placeholder="NIK / NPWP / Paspor" required /></div>' +
+          '<div class="field-group"><label class="field-label" for="pdAdhJenisId">Jenis Identitas</label><select id="pdAdhJenisId" class="form-select"><option value="KTP">KTP</option><option value="NPWP">NPWP</option><option value="Paspor">Paspor</option></select></div>' +
+          '</div>' +
+          '<div class="field-group"><label class="field-label" for="pdAdhAlasan">Alasan Permintaan Ad-hoc <span style="color:var(--hibank-orange);">*</span></label><textarea id="pdAdhAlasan" class="form-textarea" rows="2" placeholder="Contoh: Temuan transaksi tidak wajar / pembaruan BO mendesak..." required></textarea></div>' +
+          '<div id="pdAdhAlert" class="form-alert error hidden"></div>' +
+          '</form>';
+
+        ctx.openModal({
+          icon: 'zap',
+          title: '+ Tambah Permintaan Ad-hoc',
+          bodyHtml: bodyHtml,
+          footerHtml: '<button type="button" id="pdAdhCancel" class="btn-secondary">Batal</button><button type="button" id="pdAdhSubmit" class="btn-orange">' + iconSvg('zap', 'icon-sm') + '<span>Terbitkan Ad-hoc</span></button>',
+          onMount: function (bodyEl, footerEl) {
+            const form = bodyEl.querySelector('#pdAdhocForm');
+            const alertEl = bodyEl.querySelector('#pdAdhAlert');
+            const submitBtn = footerEl.querySelector('#pdAdhSubmit');
+            footerEl.querySelector('#pdAdhCancel')?.addEventListener('click', function () { ctx.closeModal(); });
+
+            const doSubmit = async function () {
+              if (!form.reportValidity()) return;
+              alertEl.classList.add('hidden');
+              submitBtn.disabled = true;
+              try {
+                const res = await GasRpcClient.call('apiPengkinianAddAdhoc', ctx.token, {
+                  cabang: lockedBranch || bodyEl.querySelector('#pdAdhCabang').value,
+                  nama: bodyEl.querySelector('#pdAdhNama').value.trim(),
+                  tipe: bodyEl.querySelector('#pdAdhTipe').value,
+                  identitas: bodyEl.querySelector('#pdAdhNoId').value.trim(),
+                  jenisId: bodyEl.querySelector('#pdAdhJenisId').value,
+                  alasan: bodyEl.querySelector('#pdAdhAlasan').value.trim()
+                });
+                if (!res || !res.ok) {
+                  alertEl.textContent = (res && res.message) || 'Gagal menerbitkan target Ad-hoc.';
+                  alertEl.classList.remove('hidden');
+                  submitBtn.disabled = false;
+                  return;
+                }
+                if (res.record) store.upsertLocalRecord(res.record);
+                ctx.closeModal();
+                ctx.showToast(res.message || 'Permintaan Ad-hoc berhasil diterbitkan.');
+                if (typeof onCreated === 'function') onCreated();
+              } catch (err) {
+                alertEl.textContent = 'Terjadi kesalahan saat menyimpan permintaan Ad-hoc.';
+                alertEl.classList.remove('hidden');
+                submitBtn.disabled = false;
+              }
+            };
+
+            submitBtn.addEventListener('click', doSubmit);
+            form.addEventListener('submit', function (evt) { evt.preventDefault(); doSubmit(); });
+          }
+        });
+      }
+    }
+
+    /**
+     * 1. Read-Only Monitoring Kertas Kerja (Role: Review & Admin) — Top 10 Paginated
+     */
+    class PengkinianWorkpaperView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Kertas Kerja Pengkinian Data…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) {
+          ctx.container.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat Pengkinian Data.') + '</div>';
+          return;
+        }
+
+        const lockedBranch = (this.store.getCapabilities().lockedBranch) || (ctx.user && ctx.user.branchScope) || '';
+        let activeBranch = lockedBranch || 'ALL';
+        let statusFilter = 'ALL';
+        let searchQuery = '';
+        let currentPage = 1;
+        const pageSize = 8;
+
+        const renderAll = () => {
+          const allRecords = this.store.getRecords();
+          const branches = this.store.getConfig().branches || [];
+          const params = this.store.getParams();
+          const an = this.store.getAnalytics('ALL');
+          const branchCounts = an.branchCounts || {};
+          const totalActiveAll = Object.keys(branchCounts).reduce(function (s, k) { return s + (branchCounts[k].activePending || 0); }, 0);
+
+          const branchRecords = activeBranch === 'ALL' ? allRecords : allRecords.filter(function (r) { return r.cabang === activeBranch; });
+          const stTotal = branchRecords.length;
+          const stDone = branchRecords.filter(function (r) { return r.status === 'Done'; }).length;
+          const stPending = stTotal - stDone;
+          const stAdhoc = branchRecords.filter(function (r) { return r.isAdhoc; }).length;
+
+          const railHtml = lockedBranch
+            ? '<span class="role-pill role-pill-KANTOR_CABANG">' + iconSvg('building', 'icon-sm') + '<span>Cabang: ' + esc(lockedBranch) + '</span></span>'
+            : '<button type="button" class="pd-branch-pill' + (activeBranch === 'ALL' ? ' active' : '') + '" data-pd-branch="ALL">' +
+              iconSvg('layers', 'icon-sm') + '<span>Semua Cabang</span><span class="pd-branch-count' + (totalActiveAll === 0 ? ' zero' : '') + '">' + totalActiveAll + '</span></button>' +
+              branches.map(function (b) {
+                const cnt = (branchCounts[b] && branchCounts[b].activePending) || 0;
+                return '<button type="button" class="pd-branch-pill' + (activeBranch === b ? ' active' : '') + '" data-pd-branch="' + esc(b) + '" title="' + esc(b) + '">' +
+                  '<span>' + esc(shortBranchLabel(b)) + '</span><span class="pd-branch-count' + (cnt === 0 ? ' zero' : '') + '">' + cnt + '</span></button>';
+              }).join('');
+
+          const subtitleText = activeBranch === 'ALL'
+            ? 'Monitoring Read-Only 14 Kantor Cabang · Tahun Rencana ' + params.year + ' (Diperbarui langsung oleh Role Kantor Cabang)'
+            : 'Monitoring Read-Only · ' + activeBranch + ' · Tahun Rencana ' + params.year;
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row">' +
+            '<div class="page-title-block"><h1>Pengkinian Data — Kertas Kerja</h1><p>' + esc(subtitleText) + '</p></div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+            '<span class="slot-tag">Review · Read-Only Monitoring</span>' +
+            '<button type="button" id="pdBtnDownloadCsv" class="btn-secondary">' + iconSvg('download', 'icon-sm') + '<span>Unduh CSV</span></button>' +
+            '<button type="button" id="pdBtnRefresh" class="topbar-icon-btn" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '</div></div>' +
+
+            '<div class="pd-branch-rail" id="pdBranchRail">' + railHtml + '</div>' +
+
+            '<div class="kpi-grid">' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Total Nasabah</span>' + iconSvg('users') + '</div><div class="kpi-val">' + stTotal + '</div><div class="kpi-sub">Target pengkinian data</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Pending / In Progress</span>' + iconSvg('clock') + '</div><div class="kpi-val" style="color:var(--hibank-orange);">' + stPending + '</div><div class="kpi-sub">Sedang ditindaklanjuti cabang</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Selesai (Done)</span>' + iconSvg('check-circle') + '</div><div class="kpi-val" style="color:var(--hibank-teal);">' + stDone + '</div><div class="kpi-sub">Contactable / Best effort 3x</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Permintaan Ad-hoc</span>' + iconSvg('zap') + '</div><div class="kpi-val" style="color:var(--hibank-brown);">' + stAdhoc + '</div><div class="kpi-sub">Prioritas antrean teratas</div></div>' +
+            '</div>' +
+
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('clipboard-list') + '<span>Daftar Monitoring Pengkinian Nasabah</span></div>' +
+            '<div class="um-toolbar">' +
+            '<div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="pdSearchInput" type="text" class="form-input with-left-icon" placeholder="Cari nama, ID, NIK/NPWP…" value="' + esc(searchQuery) + '" /></div>' +
+            '<select id="pdStatusFilter" class="form-select">' +
+            '<option value="ALL">Semua Status</option>' +
+            '<option value="ADHOC">Prioritas Ad-hoc</option>' +
+            '<option value="ACTIVE">Pending &amp; In Progress</option>' +
+            '<option value="DONE">Selesai (Done)</option></select>' +
+            '</div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table"><thead><tr>' +
+            '<th style="width:15%;">Cabang</th><th style="width:22%;">Identitas Nasabah</th><th style="width:9%;">Risiko</th><th style="width:18%;">Alasan Pengkinian</th><th style="width:24%;">Riwayat &amp; Keterangan (P1–P3)</th><th style="width:12%;">Status</th>' +
+            '</tr></thead><tbody id="pdQueueBody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="pdWpPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="pdWpPrev" class="btn-secondary" style="height:28px;padding:0 11px;font-size:11.5px;">Previous</button><button type="button" id="pdWpNext" class="btn-secondary" style="height:28px;padding:0 11px;font-size:11.5px;">Next</button></div></div>' +
+            '</section>';
+
+          const stSel = ctx.container.querySelector('#pdStatusFilter');
+          stSel.value = statusFilter;
+
+          const renderRows = () => {
+            const queue = PengkinianAnalyticsEngine.filterAndSortQueue(allRecords, activeBranch, statusFilter, searchQuery);
+            const totalPages = Math.max(1, Math.ceil(queue.length / pageSize));
+            if (currentPage > totalPages) currentPage = totalPages;
+            const start = (currentPage - 1) * pageSize;
+            const slice = queue.slice(start, start + pageSize);
+
+            const tbody = ctx.container.querySelector('#pdQueueBody');
+            tbody.innerHTML = !slice.length
+              ? '<tr><td colspan="6" class="shell-table-empty">Tidak ada data nasabah yang sesuai filter pada cabang ini.</td></tr>'
+              : slice.map(function (r) {
+                  const isPriority = r.isAdhoc && r.status !== 'Done';
+                  const riskCls = r.risiko === 'High' ? 'pd-risk-high' : r.risiko === 'Medium' ? 'pd-risk-med' : 'pd-risk-low';
+                  const riskLbl = r.risiko === 'High' ? 'High Risk' : r.risiko === 'Medium' ? 'Med Risk' : 'Low Risk';
+                  const stepsHtml = '<div class="pd-steps-stack">' + renderCallStepHtml('P1', r.p1, r.p1Note) + renderCallStepHtml('P2', r.p2, r.p2Note) + renderCallStepHtml('P3', r.p3, r.p3Note) + '</div>';
+                  const stPill = r.status === 'Done'
+                    ? '<span class="role-pill role-pill-ADMIN">Selesai (Done)</span>'
+                    : r.status === 'In Progress'
+                    ? '<span class="role-pill role-pill-REVIEWER">In Progress (P' + r.nextStep + ')</span>'
+                    : '<span class="role-pill role-pill-MAKER">Pending</span>';
+
+                  return '<tr class="' + (isPriority ? 'pd-row-adhoc' : '') + '">' +
+                    '<td><div style="font-weight:700;color:var(--hibank-ink);font-size:12.5px;">' + esc(r.cabang) + '</div>' + (isPriority ? '<span class="pd-adhoc-tag">' + iconSvg('zap', 'icon-sm') + '<span>Ad-hoc</span></span>' : '') + '</td>' +
+                    '<td><div style="font-weight:700;color:var(--hibank-ink);">' + esc(r.nama) + '</div><div style="font-size:11.5px;color:var(--hibank-ink-muted);margin-top:2px;font-family:var(--font-mono);">' + esc(r.identitas) + '</div><div style="font-size:11px;color:var(--hibank-ink-subtle);margin-top:1px;">' + esc(r.id) + ' · <strong>' + esc(r.tipe) + '</strong></div></td>' +
+                    '<td><span class="pd-risk-pill ' + riskCls + '">' + esc(riskLbl) + '</span></td>' +
+                    '<td style="font-size:12px;font-weight:600;color:var(--hibank-ink-muted);line-height:1.45;">' + esc(r.alasan) + '</td>' +
+                    '<td>' + stepsHtml + '</td>' +
+                    '<td>' + stPill + (r.timestamp ? '<div style="font-family:var(--font-mono);font-size:10.5px;color:var(--hibank-ink-subtle);margin-top:5px;">' + esc(r.timestamp) + '</div>' : '') + '</td></tr>';
+                }).join('');
+
+            const infoEl = ctx.container.querySelector('#pdWpPagerInfo');
+            const prevBtn = ctx.container.querySelector('#pdWpPrev');
+            const nextBtn = ctx.container.querySelector('#pdWpNext');
+            if (infoEl) infoEl.textContent = 'Menampilkan ' + (queue.length ? start + 1 : 0) + '–' + Math.min(queue.length, start + pageSize) + ' dari ' + queue.length + ' nasabah · Halaman ' + currentPage + '/' + totalPages;
+            if (prevBtn) prevBtn.disabled = currentPage <= 1;
+            if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
+          };
+
+          renderRows();
+
+          ctx.container.querySelectorAll('[data-pd-branch]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+              activeBranch = btn.getAttribute('data-pd-branch');
+              currentPage = 1;
+              renderAll();
+            });
+          });
+          ctx.container.querySelector('#pdSearchInput').addEventListener('input', function (e) { searchQuery = e.target.value; currentPage = 1; renderRows(); });
+          stSel.addEventListener('change', function (e) { statusFilter = e.target.value; currentPage = 1; renderRows(); });
+          ctx.container.querySelector('#pdWpPrev')?.addEventListener('click', function () { if (currentPage > 1) { currentPage--; renderRows(); } });
+          ctx.container.querySelector('#pdWpNext')?.addEventListener('click', function () { currentPage++; renderRows(); });
+          ctx.container.querySelector('#pdBtnDownloadCsv')?.addEventListener('click', () => this.store.downloadCsvReport(activeBranch, ctx.showToast));
+          ctx.container.querySelector('#pdBtnRefresh')?.addEventListener('click', async () => {
+            await this.store.ensureLoaded(ctx.token, true);
+            renderAll();
+            ctx.showToast('Data Pengkinian berhasil disinkronkan dari Google Sheets.');
+          });
+        };
+
+        renderAll();
+      }
+    }
+
+    /**
+     * 2. Kantor Cabang Maker Workspace (`assign-PENGKINIAN_DATA-cabang-maker`)
+     * Strictly accessible ONLY by users with `KANTOR_CABANG` role (or Admin)
+     */
+    class PengkinianBranchMakerView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Workspace Input Pengkinian Kantor Cabang…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) {
+          ctx.container.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat Pengkinian Data.') + '</div>';
+          return;
+        }
+
+        const caps = this.store.getCapabilities();
+        if (!caps.canBranchMaker) {
+          ctx.container.innerHTML = '<div class="shell-card"><h3>Akses Terbatas — Khusus Role Kantor Cabang</h3><p style="color:var(--hibank-ink-muted);margin-top:6px;">Halaman Input Pengkinian Cabang hanya dapat diakses oleh pengguna dengan role <strong>Kantor Cabang</strong>.</p></div>';
+          return;
+        }
+
+        const lockedBranch = caps.lockedBranch || (ctx.user && ctx.user.branchScope) || '';
+        let activeBranch = lockedBranch || 'ALL';
+        let statusFilter = 'ALL';
+        let searchQuery = '';
+        let currentPage = 1;
+        const pageSize = 8;
+
+        const renderAll = () => {
+          const allRecords = this.store.getRecords();
+          const branches = this.store.getConfig().branches || [];
+          const params = this.store.getParams();
+          const an = this.store.getAnalytics('ALL');
+          const branchCounts = an.branchCounts || {};
+          const totalActiveAll = Object.keys(branchCounts).reduce(function (s, k) { return s + (branchCounts[k].activePending || 0); }, 0);
+
+          const branchRecords = activeBranch === 'ALL' ? allRecords : allRecords.filter(function (r) { return r.cabang === activeBranch; });
+          const stTotal = branchRecords.length;
+          const stDone = branchRecords.filter(function (r) { return r.status === 'Done'; }).length;
+          const stPending = stTotal - stDone;
+          const stAdhoc = branchRecords.filter(function (r) { return r.isAdhoc; }).length;
+
+          const railHtml = lockedBranch
+            ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;padding:10px 14px;border-radius:var(--radius-md);background:rgba(5,150,105,0.08);border:1px solid rgba(5,150,105,0.32);">' +
+              '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<span class="role-pill role-pill-KANTOR_CABANG">' + iconSvg('building', 'icon-sm') + '<span>Cabang Terkunci: ' + esc(lockedBranch) + '</span></span>' +
+              '<span style="font-size:12px;color:var(--hibank-ink-muted);">Menampilkan <strong>seluruh data</strong> (Pending, Proses, Selesai &amp; Ad-hoc) khusus kantor cabang Anda.</span>' +
+              '</div>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+              '<button type="button" class="pd-branch-pill' + (statusFilter === 'ALL' ? ' active' : '') + '" data-pdm-sttab="ALL">Semua Data (' + stTotal + ')</button>' +
+              '<button type="button" class="pd-branch-pill' + (statusFilter === 'ACTIVE' ? ' active' : '') + '" data-pdm-sttab="ACTIVE">Pending/Proses (' + stPending + ')</button>' +
+              '<button type="button" class="pd-branch-pill' + (statusFilter === 'DONE' ? ' active' : '') + '" data-pdm-sttab="DONE">Selesai (' + stDone + ')</button>' +
+              '<button type="button" class="pd-branch-pill' + (statusFilter === 'ADHOC' ? ' active' : '') + '" data-pdm-sttab="ADHOC">Ad-hoc (' + stAdhoc + ')</button>' +
+              '</div></div>'
+            : '<button type="button" class="pd-branch-pill' + (activeBranch === 'ALL' ? ' active' : '') + '" data-pdm-branch="ALL">' +
+              iconSvg('layers', 'icon-sm') + '<span>Semua Cabang</span><span class="pd-branch-count' + (totalActiveAll === 0 ? ' zero' : '') + '">' + totalActiveAll + '</span></button>' +
+              branches.map(function (b) {
+                const cnt = (branchCounts[b] && branchCounts[b].activePending) || 0;
+                return '<button type="button" class="pd-branch-pill' + (activeBranch === b ? ' active' : '') + '" data-pdm-branch="' + esc(b) + '" title="' + esc(b) + '">' +
+                  '<span>' + esc(shortBranchLabel(b)) + '</span><span class="pd-branch-count' + (cnt === 0 ? ' zero' : '') + '">' + cnt + '</span></button>';
+              }).join('');
+
+          const subtitleText = lockedBranch
+            ? 'Workspace Eksklusif ' + lockedBranch + ' · Menampilkan Full List Data Cabang · Sinkron otomatis ke Tab ' + lockedBranch + ' & Master'
+            : activeBranch === 'ALL'
+            ? 'Input Operasional Pengkinian Nasabah (14 KC/KCP) · Tahun Rencana ' + params.year + ' · Sinkron otomatis ke Tab Cabang & Master'
+            : 'Input Operasional Cabang · ' + activeBranch + ' · Sinkron otomatis ke Tab ' + activeBranch + ' & Master';
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row">' +
+            '<div class="page-title-block"><h1>Input Pengkinian — ' + esc(lockedBranch || 'Kantor Cabang') + '</h1><p>' + esc(subtitleText) + '</p></div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+            '<span class="role-pill role-pill-KANTOR_CABANG">Role: Kantor Cabang (Maker)</span>' +
+            '<button type="button" id="pdmBtnAdhoc" class="btn-orange">' + iconSvg('zap', 'icon-sm') + '<span>+ Permintaan Ad-hoc</span></button>' +
+            '<button type="button" id="pdmBtnCsv" class="btn-secondary">' + iconSvg('download', 'icon-sm') + '<span>Unduh CSV</span></button>' +
+            '<button type="button" id="pdmBtnRefresh" class="topbar-icon-btn" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '</div></div>' +
+
+            '<div class="pd-branch-rail" id="pdmBranchRail">' + railHtml + '</div>' +
+
+            '<div class="kpi-grid">' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Total Nasabah</span>' + iconSvg('users') + '</div><div class="kpi-val">' + stTotal + '</div><div class="kpi-sub">Target pengkinian cabang</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Pending / In Progress</span>' + iconSvg('clock') + '</div><div class="kpi-val" style="color:var(--hibank-orange);">' + stPending + '</div><div class="kpi-sub">Perlu ditindaklanjuti cabang</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Selesai (Done)</span>' + iconSvg('check-circle') + '</div><div class="kpi-val" style="color:var(--hibank-teal);">' + stDone + '</div><div class="kpi-sub">Contactable / Best effort 3x</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Permintaan Ad-hoc</span>' + iconSvg('zap') + '</div><div class="kpi-val" style="color:var(--hibank-brown);">' + stAdhoc + '</div><div class="kpi-sub">Prioritas antrean teratas</div></div>' +
+            '</div>' +
+
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('edit-3') + '<span>Antrean Tindakan Pengkinian Kantor Cabang</span></div>' +
+            '<div class="um-toolbar">' +
+            '<div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="pdmSearchInput" type="text" class="form-input with-left-icon" placeholder="Cari nama, ID, NIK/NPWP…" value="' + esc(searchQuery) + '" /></div>' +
+            '<select id="pdmStatusFilter" class="form-select">' +
+            '<option value="ALL">Semua Status</option>' +
+            '<option value="ADHOC">Prioritas Ad-hoc</option>' +
+            '<option value="ACTIVE">Pending &amp; In Progress</option>' +
+            '<option value="DONE">Selesai (Done)</option></select>' +
+            '</div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table"><thead><tr>' +
+            '<th style="width:14%;">Cabang</th><th style="width:20%;">Identitas Nasabah</th><th style="width:8%;">Risiko</th><th style="width:16%;">Alasan Pengkinian</th><th style="width:24%;">Riwayat &amp; Keterangan (P1–P3)</th><th style="width:18%;">Tindakan Cabang</th>' +
+            '</tr></thead><tbody id="pdmQueueBody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="pdmPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="pdmPrev" class="btn-secondary" style="height:28px;padding:0 11px;font-size:11.5px;">Previous</button><button type="button" id="pdmNext" class="btn-secondary" style="height:28px;padding:0 11px;font-size:11.5px;">Next</button></div></div>' +
+            '</section>';
+
+          const stSel = ctx.container.querySelector('#pdmStatusFilter');
+          stSel.value = statusFilter;
+
+          const renderRows = () => {
+            const queue = PengkinianAnalyticsEngine.filterAndSortQueue(allRecords, activeBranch, statusFilter, searchQuery);
+            const totalPages = Math.max(1, Math.ceil(queue.length / pageSize));
+            if (currentPage > totalPages) currentPage = totalPages;
+            const start = (currentPage - 1) * pageSize;
+            const slice = queue.slice(start, start + pageSize);
+
+            const tbody = ctx.container.querySelector('#pdmQueueBody');
+            tbody.innerHTML = !slice.length
+              ? '<tr><td colspan="6" class="shell-table-empty">Tidak ada antrean nasabah pada filter ini.</td></tr>'
+              : slice.map(function (r) {
+                  const isPriority = r.isAdhoc && r.status !== 'Done';
+                  const riskCls = r.risiko === 'High' ? 'pd-risk-high' : r.risiko === 'Medium' ? 'pd-risk-med' : 'pd-risk-low';
+                  const riskLbl = r.risiko === 'High' ? 'High Risk' : r.risiko === 'Medium' ? 'Med Risk' : 'Low Risk';
+                  const stepsHtml = '<div class="pd-steps-stack">' + renderCallStepHtml('P1', r.p1, r.p1Note) + renderCallStepHtml('P2', r.p2, r.p2Note) + renderCallStepHtml('P3', r.p3, r.p3Note) + '</div>';
+                  const hasHistory = r.p1 !== '-' || r.p2 !== '-' || r.p3 !== '-' || r.status === 'Done';
+
+                  let actionHtml = '';
+                  if (r.status === 'Done') {
+                    actionHtml =
+                      '<div class="pd-action-cell">' +
+                      '<span class="role-pill role-pill-ADMIN" style="justify-content:center;">Selesai (Done)</span>' +
+                      '<button type="button" class="btn-secondary" style="height:28px;font-size:11px;padding:0 10px;" data-pdm-edit="' + esc(r.id) + '">' + iconSvg('rotate-ccw', 'icon-sm') + '<span>Ubah / Reset</span></button>' +
+                      '</div>';
+                  } else {
+                    const stepNum = r.nextStep || 1;
+                    actionHtml =
+                      '<div class="pd-action-cell">' +
+                      '<button type="button" class="btn-primary" style="height:31px;font-size:11.5px;padding:0 10px;" data-pdm-call="' + esc(r.id) + '">' + iconSvg('phone-outgoing', 'icon-sm') + '<span>Pengkinian ' + stepNum + '</span></button>' +
+                      (hasHistory
+                        ? '<button type="button" class="btn-secondary" style="height:27px;font-size:11px;padding:0 10px;" data-pdm-edit="' + esc(r.id) + '">' + iconSvg('rotate-ccw', 'icon-sm') + '<span>Ubah / Reset</span></button>'
+                        : '') +
+                      '</div>';
+                  }
+
+                  return '<tr class="' + (isPriority ? 'pd-row-adhoc' : '') + '">' +
+                    '<td><div style="font-weight:700;color:var(--hibank-ink);font-size:12.5px;">' + esc(r.cabang) + '</div>' + (isPriority ? '<span class="pd-adhoc-tag">' + iconSvg('zap', 'icon-sm') + '<span>Ad-hoc</span></span>' : '') + '</td>' +
+                    '<td><div style="font-weight:700;color:var(--hibank-ink);">' + esc(r.nama) + '</div><div style="font-size:11.5px;color:var(--hibank-ink-muted);margin-top:2px;font-family:var(--font-mono);">' + esc(r.identitas) + '</div><div style="font-size:11px;color:var(--hibank-ink-subtle);margin-top:1px;">' + esc(r.id) + ' · <strong>' + esc(r.tipe) + '</strong></div></td>' +
+                    '<td><span class="pd-risk-pill ' + riskCls + '">' + esc(riskLbl) + '</span></td>' +
+                    '<td style="font-size:12px;font-weight:600;color:var(--hibank-ink-muted);line-height:1.45;">' + esc(r.alasan) + '</td>' +
+                    '<td>' + stepsHtml + '</td>' +
+                    '<td>' + actionHtml + '</td></tr>';
+                }).join('');
+
+            tbody.querySelectorAll('[data-pdm-call]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const rec = this.store.getRecordById(btn.getAttribute('data-pdm-call'));
+                if (rec) PengkinianModals.openCallLogModal(this.store, ctx, rec, renderAll);
+              });
+            });
+            tbody.querySelectorAll('[data-pdm-edit]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const rec = this.store.getRecordById(btn.getAttribute('data-pdm-edit'));
+                if (rec) PengkinianModals.openEditStatusModal(this.store, ctx, rec, renderAll);
+              });
+            });
+
+            const infoEl = ctx.container.querySelector('#pdmPagerInfo');
+            const prevBtn = ctx.container.querySelector('#pdmPrev');
+            const nextBtn = ctx.container.querySelector('#pdmNext');
+            if (infoEl) infoEl.textContent = 'Menampilkan ' + (queue.length ? start + 1 : 0) + '–' + Math.min(queue.length, start + pageSize) + ' dari ' + queue.length + ' nasabah · Halaman ' + currentPage + '/' + totalPages;
+            if (prevBtn) prevBtn.disabled = currentPage <= 1;
+            if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
+          };
+
+          renderRows();
+
+          ctx.container.querySelectorAll('[data-pdm-branch]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+              activeBranch = btn.getAttribute('data-pdm-branch');
+              currentPage = 1;
+              renderAll();
+            });
+          });
+          ctx.container.querySelectorAll('[data-pdm-sttab]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+              statusFilter = btn.getAttribute('data-pdm-sttab');
+              currentPage = 1;
+              renderAll();
+            });
+          });
+          ctx.container.querySelector('#pdmSearchInput').addEventListener('input', function (e) { searchQuery = e.target.value; currentPage = 1; renderRows(); });
+          stSel.addEventListener('change', function (e) { statusFilter = e.target.value; currentPage = 1; renderRows(); });
+          ctx.container.querySelector('#pdmPrev')?.addEventListener('click', function () { if (currentPage > 1) { currentPage--; renderRows(); } });
+          ctx.container.querySelector('#pdmNext')?.addEventListener('click', function () { currentPage++; renderRows(); });
+          ctx.container.querySelector('#pdmBtnAdhoc')?.addEventListener('click', () => {
+            PengkinianModals.openAdhocModal(this.store, ctx, activeBranch, renderAll, lockedBranch);
+          });
+          ctx.container.querySelector('#pdmBtnCsv')?.addEventListener('click', () => this.store.downloadCsvReport(activeBranch, ctx.showToast));
+          ctx.container.querySelector('#pdmBtnRefresh')?.addEventListener('click', async () => {
+            await this.store.ensureLoaded(ctx.token, true);
+            renderAll();
+            ctx.showToast('Data Pengkinian Cabang berhasil disinkronkan dari Google Sheets.');
+          });
+        };
+
+        renderAll();
+      }
+    }
+
+    const store = HiPortal.stores.pengkinian;
+    const workpaperView = new PengkinianWorkpaperView(store);
+    const branchMakerView = new PengkinianBranchMakerView(store);
+    HiPortal.views.pengkinianWorkpaper = workpaperView;
+    HiPortal.views.pengkinianBranchMaker = branchMakerView;
+
+    global.PortalModules.register('assign-PENGKINIAN_DATA-kertas-kerja', function (ctx) { return workpaperView.mount(ctx); });
+    global.PortalModules.register('assign-PENGKINIAN_DATA-cabang-maker', function (ctx) { return branchMakerView.mount(ctx); });
+  })(window);
+</script>

@@ -1,0 +1,473 @@
+<style>
+  /* ==========================================================================
+     Style_05_KorespondensiOperationalPages.html — Korespondensi Maker Forms, Master Kantor, Feedback & Reviewer Queue
+     ========================================================================== */
+  /* ==========================================================================
+     KORESPONDENSI MODULE STYLES (Strictly PALLETE HIBANK)
+     ========================================================================== */
+  .form-textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--hibank-border-strong);
+    background: var(--hibank-gray);
+    color: var(--hibank-ink);
+    font-family: inherit;
+    font-size: 13.5px;
+    line-height: 1.5;
+    resize: vertical;
+    transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .form-textarea:focus {
+    outline: none;
+    background: var(--hibank-surface);
+    border-color: var(--hibank-teal);
+    box-shadow: 0 0 0 3px rgba(4, 127, 140, 0.14);
+  }
+
+  .mono-input {
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+
+  .kores-sec-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--hibank-teal);
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .kores-mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .kores-mode-card {
+    border: 1.5px solid var(--hibank-border-strong);
+    border-radius: var(--radius-sm);
+    padding: 13px 14px;
+    background: var(--hibank-gray);
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .kores-mode-card:hover {
+    background: var(--hibank-surface);
+    border-color: var(--hibank-teal);
+  }
+
+  .kores-mode-card.selected {
+    background: var(--hibank-teal-soft);
+    border-color: var(--hibank-teal);
+  }
+
+  .kores-mode-card input[type="radio"] {
+    margin-top: 3px;
+    accent-color: var(--hibank-teal);
+    flex-shrink: 0;
+  }
+
+  .kores-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .kores-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .kores-conditional-panel {
+    margin-top: 16px;
+    padding: 16px;
+    border-radius: var(--radius-sm);
+    background: rgba(132, 185, 191, 0.14);
+    border: 1px solid var(--hibank-teal-light);
+  }
+
+  .kores-subpanel-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--hibank-teal-dark);
+    margin-bottom: 12px;
+  }
+
+  .kores-subjects-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .kores-empty-subj-hint {
+    padding: 18px 16px;
+    border-radius: var(--radius-sm);
+    border: 1.5px dashed var(--hibank-teal-light);
+    background: rgba(240, 241, 242, 0.55);
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--hibank-ink-muted);
+  }
+
+  .kores-subject-card {
+    padding: 14px 16px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--hibank-border-strong);
+    background: rgba(240, 241, 242, 0.45);
+  }
+
+  .kores-subject-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--hibank-border);
+  }
+
+  /* Master Kantor 2-Segment Split */
+  .kores-master-split {
+    display: grid;
+    grid-template-columns: 380px minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+
+  /* Tables: Maker Feedback & Reviewer Queue */
+  .kores-log-id {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--hibank-teal-dark);
+  }
+
+  .kores-memo-code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--hibank-ink);
+    background: var(--hibank-gray);
+    padding: 3px 8px;
+    border-radius: 4px;
+    display: inline-block;
+  }
+
+  .kores-subj-cell {
+    margin-bottom: 6px;
+  }
+
+  .kores-subj-cell:last-child {
+    margin-bottom: 0;
+  }
+
+  .kores-subj-name {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--hibank-ink);
+    margin-bottom: 3px;
+  }
+
+  .kores-subj-type {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--hibank-ink-subtle);
+  }
+
+  .kores-found-pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--hibank-teal-soft);
+    color: var(--hibank-teal-dark);
+    font-family: var(--font-mono);
+  }
+
+  .kores-notfound-pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--hibank-gray);
+    color: var(--hibank-ink-muted);
+    border: 1px solid var(--hibank-border);
+  }
+
+  .kores-lampiran-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--hibank-brown-soft);
+    color: var(--hibank-brown);
+    font-size: 11px;
+    font-weight: 700;
+    text-decoration: none;
+    transition: background-color 0.15s ease;
+  }
+
+  .kores-lampiran-pill:hover {
+    background: rgba(191, 113, 84, 0.24);
+  }
+
+  .kores-delivery-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .kores-doc-btn-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .kores-btn-gdocs {
+    height: 31px;
+    padding: 0 10px;
+    border: 1px solid var(--hibank-border-strong);
+    border-radius: var(--radius-sm);
+    background: #FFFFFF;
+    color: var(--hibank-ink);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .kores-btn-gdocs:hover {
+    border-color: var(--hibank-teal);
+    background: var(--hibank-gray);
+  }
+
+  .kores-btn-pdf {
+    height: 31px;
+    padding: 0 10px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: var(--hibank-ink);
+    color: #FFFFFF;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: opacity 0.15s ease;
+  }
+
+  .kores-btn-pdf:hover {
+    opacity: 0.88;
+  }
+
+  .kores-deliver-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .kores-date-compact {
+    height: 32px !important;
+    width: 138px !important;
+    padding: 0 8px !important;
+    font-size: 12px !important;
+  }
+
+  .kores-btn-submit-send {
+    height: 32px !important;
+    padding: 0 11px !important;
+    font-size: 11.5px !important;
+  }
+
+  .kores-btn-inspect {
+    height: 34px !important;
+    padding: 0 12px !important;
+    font-size: 12px !important;
+  }
+
+  /* Review Inspect Modal & Letter Preview */
+  .kores-review-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--hibank-gray);
+    border: 1px solid var(--hibank-border);
+  }
+
+  .kores-review-meta-grid > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .kores-review-meta-grid span {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--hibank-ink-subtle);
+  }
+
+  .kores-review-meta-grid strong {
+    font-size: 12.5px;
+    color: var(--hibank-ink);
+  }
+
+  .kores-review-subj-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .kores-review-subj-row {
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--hibank-border);
+    background: var(--hibank-surface);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .kores-letter-sheet {
+    border: 1px solid var(--hibank-border);
+    border-radius: var(--radius-sm);
+    padding: 18px;
+    background: #FFFFFF;
+  }
+
+  .kores-letter-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 2px solid var(--hibank-teal);
+  }
+
+  .kores-letter-meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 14px;
+    font-size: 12.5px;
+  }
+
+  .kores-letter-meta span {
+    color: var(--hibank-ink-subtle);
+    font-weight: 600;
+  }
+
+  @media (max-width: 1180px) { .kores-master-split { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { .kores-mode-grid, .kores-grid-2, .kores-grid-3, .kores-review-meta-grid, .kores-letter-meta { grid-template-columns: 1fr; } }
+
+  /* ===== Drag & Drop PDF → Autofill (Input & Buat Surat) ===== */
+  .kores-pdf-drop {
+    display: flex; align-items: center; gap: 14px;
+    padding: 14px 18px; margin-bottom: 14px;
+    border: 1.5px dashed var(--hibank-teal-light); border-radius: var(--radius-md, 12px);
+    background: rgba(4, 127, 140, 0.035);
+    cursor: pointer; transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+    outline: none;
+  }
+  .kores-pdf-drop:hover, .kores-pdf-drop:focus-visible { border-color: var(--hibank-teal); background: rgba(4, 127, 140, 0.06); }
+  .kores-pdf-drop.is-dragover { border-style: solid; border-color: var(--hibank-teal); background: rgba(4, 127, 140, 0.10); box-shadow: 0 0 0 4px rgba(4, 127, 140, 0.12); }
+  .kores-pdf-drop.is-busy { cursor: progress; opacity: .85; }
+  .kores-pdf-drop-icon {
+    width: 40px; height: 40px; flex-shrink: 0; border-radius: 10px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--hibank-teal-soft); color: var(--hibank-teal);
+  }
+  .kores-pdf-drop.is-busy .kores-pdf-drop-icon svg { animation: koresPdfPulse 1s ease-in-out infinite; }
+  @keyframes koresPdfPulse { 50% { transform: translateY(-3px); opacity: .6; } }
+  .kores-pdf-drop-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .kores-pdf-drop-text strong { font-size: 13.5px; color: var(--hibank-ink); }
+  .kores-pdf-drop-text span { font-size: 12px; color: var(--hibank-ink-subtle); }
+  .kores-pdf-drop-badge {
+    display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+    font-size: 11px; font-weight: 600; color: var(--hibank-teal-dark, var(--hibank-teal));
+    background: var(--hibank-teal-soft); border-radius: 999px; padding: 4px 10px;
+  }
+
+  .kores-pdf-result { margin: -4px 0 14px; padding: 10px 14px; border-radius: var(--radius-sm); font-size: 12.5px; border: 1px solid; line-height: 1.5; }
+  .kores-pdf-result.ok { background: rgba(4, 127, 140, 0.06); border-color: rgba(4, 127, 140, 0.25); color: var(--hibank-ink); }
+  .kores-pdf-result.partial { background: rgba(217, 88, 41, 0.06); border-color: rgba(217, 88, 41, 0.28); color: var(--hibank-ink); }
+  .kores-pdf-result.error { background: rgba(220, 38, 38, 0.06); border-color: rgba(220, 38, 38, 0.3); color: #B42318; }
+  .kores-pdf-result-head { display: flex; align-items: flex-start; gap: 8px; }
+  .kores-pdf-result-head > svg { flex-shrink: 0; margin-top: 2px; color: var(--hibank-teal); }
+  .kores-pdf-result.partial .kores-pdf-result-head > svg { color: var(--hibank-orange); }
+  .kores-pdf-result-head > div { flex: 1; min-width: 0; }
+  .kores-pdf-result-head .kores-pdf-clear { flex-shrink: 0; margin: -4px -6px 0 0; }
+  .kores-pdf-warn { margin: 6px 0 0 24px; padding: 0; font-size: 12px; color: var(--hibank-ink-muted); }
+  .kores-pdf-warn li { margin: 2px 0; }
+
+  /* Kolom hasil autofill: tint lembut, opacity rendah — hilang saat pengguna mengubah kolom */
+  .form-input.kores-autofilled, .form-select.kores-autofilled {
+    background-color: rgba(4, 127, 140, 0.07) !important;
+    border-color: rgba(4, 127, 140, 0.32) !important;
+  }
+  .kores-subject-card.kores-autofilled-card { background: rgba(4, 127, 140, 0.035); border-color: rgba(4, 127, 140, 0.28); }
+
+  /* Nomor Memo otomatis */
+  .kores-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .kores-label-row .form-label { margin-bottom: 0; }
+  .kores-auto-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--hibank-teal); cursor: pointer; user-select: none; }
+  .kores-auto-toggle input { accent-color: var(--hibank-teal); margin: 0; }
+  .form-input.kores-memo-auto { background: var(--hibank-gray); cursor: default; color: var(--hibank-teal); font-weight: 700; }
+  .kores-auto-toggle .icon-sm { width: 13px; height: 13px; }
+  .kores-memo-hint .mono { font-family: var(--font-mono); }
+  @keyframes koresMemoFlash { 0% { box-shadow: 0 0 0 3px rgba(242, 140, 40, 0.45); } 100% { box-shadow: 0 0 0 0 rgba(242, 140, 40, 0); } }
+  .form-input.kores-memo-flash { animation: koresMemoFlash 1.6s ease-out; }
+  .form-input.kores-memo-auto::placeholder { color: var(--hibank-teal); opacity: .85; font-weight: 600; }
+  .kores-memo-hint.warn { color: var(--hibank-orange); }
+
+  html[data-theme="dark"] .kores-pdf-drop { background: rgba(132, 185, 191, 0.05); }
+  html[data-theme="dark"] .form-input.kores-autofilled, html[data-theme="dark"] .form-select.kores-autofilled { background-color: rgba(132, 185, 191, 0.10) !important; border-color: rgba(132, 185, 191, 0.40) !important; }
+  html[data-theme="dark"] .kores-pdf-result.error { color: #FCA5A5; }
+
+  @media (max-width: 640px) {
+    .kores-pdf-drop { flex-wrap: wrap; padding: 12px 14px; }
+    .kores-pdf-drop-badge { width: 100%; justify-content: center; }
+    .kores-pdf-result-head { flex-wrap: wrap; }
+  }
+
+  /* Reviewer bucket (pengganti input PIC Reviewer) */
+  .kores-reviewer-bucket {
+    display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 7px 12px;
+    border: 1px dashed var(--hibank-teal-light); border-radius: var(--radius-sm);
+    background: rgba(4, 127, 140, 0.04); color: var(--hibank-teal);
+  }
+  .kores-reviewer-bucket > svg { flex-shrink: 0; }
+  .kores-reviewer-bucket > div { display: flex; flex-direction: column; min-width: 0; }
+  .kores-reviewer-bucket strong { font-size: 13px; color: var(--hibank-ink); }
+  .kores-reviewer-bucket strong, .kores-reviewer-bucket span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kores-reviewer-bucket span { font-size: 11.5px; color: var(--hibank-ink-subtle); }
+  .kores-reviewer-bucket { height: 42px; box-sizing: border-box; padding-top: 4px; padding-bottom: 4px; }
+  .kores-reviewer-bucket strong { font-size: 12.5px; line-height: 1.25; }
+  .kores-reviewer-bucket span { font-size: 11px; line-height: 1.25; }
+</style>

@@ -1,0 +1,405 @@
+<script>
+  /**
+   * Module_Korespondensi_DashboardAndExecutiveView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Korespondensi 1-Page Zero-Scroll Dashboard View & BOD Executive Slide Binder
+   * - KorespondensiDashboardView: instant client-side filtering (<2ms, 0 RPC!), full-bleed AreaLineChart,
+   *   dominant PieChart, unified Row-3 cards, and PNG/PDF/SVG vector export
+   * - KorespondensiExecutiveView: mounts Slide 02 (Dashboard) & Slide 02B (Paginated Details Table)
+   *   directly from KorespondensiClientStore (0 duplicate server calls!)
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, InteractiveTooltip, KorespondensiUiHelpers } = HiPortal.core;
+    const {
+      AreaLineChartComponent,
+      PieChartComponent,
+      GroupedModuleBarsComponent,
+      CompactBarListComponent,
+      IdentificationRatioComponent,
+      DashboardVectorExporter,
+      DashboardHtmlExporter
+    } = HiPortal.charts;
+
+    class KorespondensiDashboardView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml;
+        const iconSvg = IconRegistry.svg;
+        const uid = 'koresGrad_' + Math.random().toString(36).slice(2, 8);
+        const filters = { instansi: 'ALL', month: 'ALL', status: 'ALL', maker: 'ALL' };
+        let cleanupLine = null;
+        let docClickHandler = null;
+        InteractiveTooltip.bindContainer(targetEl);
+
+        const disposeObservers = function () {
+          if (cleanupLine) { cleanupLine(); cleanupLine = null; }
+          if (docClickHandler) { document.removeEventListener('click', docClickHandler); docClickHandler = null; }
+        };
+        if (typeof ctx.registerCleanup === 'function') ctx.registerCleanup(disposeObservers);
+
+        const hasActiveFilter = function () {
+          return filters.instansi !== 'ALL' || filters.month !== 'ALL' || filters.status !== 'ALL' || filters.maker !== 'ALL';
+        };
+
+        const renderFromStore = () => {
+          disposeObservers();
+          const data = this.store.getAnalytics(filters);
+          const monthly = data.monthlyTrend;
+          const sla = data.slaStatus;
+          const turn = data.turnaround || { overallAvgDays: 0, hasGap: false, byModule: [] };
+          const peakSum = DomHelper.summarizeList((monthly.peaks || []).map(function (p) { return p.month + ' (' + p.count + ')'; }), 2);
+          const peakText = monthly.peaks && monthly.peaks.length ? 'Tertinggi: ' + peakSum.short : '—';
+          const peakFull = monthly.peaks && monthly.peaks.length ? 'Tertinggi: ' + peakSum.full : '';
+
+          const turnaroundCardsHtml = turn.hasGap
+            ? turn.byModule.map(function (m) {
+                const accent = m.key === 'PPATK' ? 'accent-teal' : m.key === 'DJP_DJBC' ? 'accent-orange' : 'accent-brown';
+                return '<div class="kd-kpi-card ' + accent + ' hp-interactive" data-tt-title="Avg SLA · ' + esc(m.label) + '" data-tt-val="' + DomHelper.formatIdDecimal(m.avgDays) + ' Hari" data-tt-sub="Rata-rata Diterima → Kirim (' + m.sampleCount + ' berkas)"><div><div class="kd-kpi-label">Avg · ' + esc(m.label) + '</div><div class="kd-kpi-num">' + DomHelper.formatIdDecimal(m.avgDays) + ' <span style="font-size:12px;font-weight:600;color:var(--hibank-ink-muted);">Hr</span></div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-NONE">n=' + m.sampleCount + '</span></div></div>';
+              }).join('')
+            : '<div class="kd-kpi-card accent-brown hp-interactive" data-tt-title="Rata-rata Pengerjaan" data-tt-val="' + DomHelper.formatIdDecimal(turn.overallAvgDays) + ' Hari" data-tt-sub="Rata-rata Diterima → Kirim (' + turn.sampleCount + ' berkas)"><div><div class="kd-kpi-label">Rata-rata Pengerjaan</div><div class="kd-kpi-num">' + DomHelper.formatIdDecimal(turn.overallAvgDays) + ' <span style="font-size:13px;font-weight:600;color:var(--hibank-ink-muted);">Hari</span></div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-REVIEWER">Diterima → Kirim</span></div></div>';
+
+          const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+          const monthOpts = monthNames.map(function (mn, idx) {
+            return '<option value="' + idx + '"' + (String(filters.month) === String(idx) ? ' selected' : '') + '>' + mn + '</option>';
+          }).join('');
+          const makerOpts = (data.makersList || []).map(function (mk) {
+            return '<option value="' + esc(mk) + '"' + (filters.maker === mk ? ' selected' : '') + '>' + esc(mk) + '</option>';
+          }).join('');
+
+          targetEl.innerHTML =
+            '<div class="kd-shell">' +
+            '<div class="kd-topstrip">' +
+            '<div class="kd-topstrip-left">' +
+            '<select class="form-select kd-select-compact kores-dash-inst-filter" aria-label="Filter Instansi">' +
+            '<option value="ALL"' + (filters.instansi === 'ALL' ? ' selected' : '') + '>Semua Instansi (' + data.allTotal + ')</option>' +
+            '<option value="PPATK"' + (filters.instansi === 'PPATK' ? ' selected' : '') + '>PPATK</option>' +
+            '<option value="DJP_DJBC"' + (filters.instansi === 'DJP_DJBC' ? ' selected' : '') + '>DJP &amp; DJBC</option>' +
+            '<option value="OJK"' + (filters.instansi === 'OJK' ? ' selected' : '') + '>OJK</option>' +
+            '</select>' +
+            '<select class="form-select kd-select-compact kores-dash-month-filter" aria-label="Filter Bulan">' +
+            '<option value="ALL">Semua Bulan</option>' + monthOpts + '</select>' +
+            '<select class="form-select kd-select-compact kores-dash-status-filter" aria-label="Filter Status">' +
+            '<option value="ALL"' + (filters.status === 'ALL' ? ' selected' : '') + '>Semua Status</option>' +
+            '<option value="CLOSED"' + (filters.status === 'CLOSED' ? ' selected' : '') + '>Closed / Selesai</option>' +
+            '<option value="PROGRESS"' + (filters.status === 'PROGRESS' ? ' selected' : '') + '>In Progress</option>' +
+            '<option value="OVERDUE"' + (filters.status === 'OVERDUE' ? ' selected' : '') + '>Overdue (&gt;14 Hr)</option></select>' +
+            '<select class="form-select kd-select-compact kores-dash-maker-filter" aria-label="Filter PIC Maker">' +
+            '<option value="ALL">Semua Maker</option>' + makerOpts + '</select>' +
+            (hasActiveFilter() ? '<button type="button" class="kd-filter-chip kores-dash-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
+            '<button type="button" class="topbar-icon-btn kores-dash-refresh" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '</div>' +
+            '<div class="kd-topstrip-right">' +
+            '<button type="button" class="kd-export-btn kores-export-trigger" aria-haspopup="true" aria-expanded="false">' +
+            iconSvg('download', 'icon-sm') + '<span>Unduh Dashboard</span>' + iconSvg('chevron-down', 'icon-sm') + '</button>' +
+            '<div class="kd-export-menu hidden kores-export-menu">' +
+            '<button type="button" class="kd-export-item" data-export-fmt="png"><span>Unduh Gambar HD</span><span class="kd-export-ext">.PNG</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="pdf"><span>Unduh Dokumen Cetak</span><span class="kd-export-ext">.PDF</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="svg"><span>Unduh Vektor Grafis</span><span class="kd-export-ext">.SVG</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="html"><span>Unduh Dashboard Interaktif</span><span class="kd-export-ext">.HTML</span></button>' +
+            '</div></div></div>' +
+
+            '<div class="kd-row1' + (turn.hasGap ? ' cols-6' : '') + '">' +
+            '<div class="kd-kpi-card accent-teal hp-interactive" data-kores-kpi-status="ALL" data-tt-title="Total Register Korespondensi" data-tt-val="' + data.total + ' surat" data-tt-sub="Total dari ' + data.allTotal + ' berkas terdaftar · Klik untuk reset status"><div><div class="kd-kpi-label">Total Register</div><div class="kd-kpi-num">' + data.total + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-VIEW">Korespondensi</span></div></div>' +
+            '<div class="kd-kpi-card accent-orange hp-interactive" data-kores-kpi-status="PROGRESS" data-tt-title="In Progress & Overdue" data-tt-val="' + sla.inProcessTotal + ' surat" data-tt-sub="On-Track: ' + sla.inProgressOnTrack + ' · Overdue: ' + sla.overdueCount + ' · Klik untuk filter"><div><div class="kd-kpi-label">In Progress &amp; Overdue</div><div class="kd-kpi-num">' + sla.inProcessTotal + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-NONE">On-Track: ' + sla.inProgressOnTrack + '</span><span class="role-pill role-pill-MAKER">Overdue: ' + sla.overdueCount + '</span></div></div>' +
+            '<div class="kd-kpi-card accent-soft hp-interactive" data-kores-kpi-status="CLOSED" data-tt-title="Closed / Selesai" data-tt-val="' + sla.closedCount + ' surat (' + DomHelper.formatIdDecimal(sla.completedPctExact) + '%)" data-tt-sub="Klik untuk filter hanya berkas Closed"><div><div class="kd-kpi-label">Closed / Selesai</div><div class="kd-kpi-num">' + sla.closedCount + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-KANTOR_CABANG">' + DomHelper.formatIdDecimal(sla.completedPctExact) + '%</span></div></div>' +
+            turnaroundCardsHtml +
+            '</div>' +
+
+            '<div class="kd-row2">' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('trending-up') + '<span>Tren Permintaan Masuk Bulanan</span></div><span class="kores-peak-badge" title="' + esc(peakFull) + '">' + esc(peakText) + '</span></div>' +
+            '<div class="kd-card-body chart-bleed"><div class="kd-line-host" data-line-host="1"></div></div></section>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('pie-chart') + '<span>Distribusi per Instansi (PPATK, DJP &amp; DJBC, OJK)</span></div></div>' +
+            '<div class="kd-card-body"><div class="kd-pie-layout"><div class="kd-pie-visual">' + PieChartComponent.renderSvg(data.instansiDistribution, data.total) + '</div><div class="kd-pie-legend">' + PieChartComponent.renderLegendHtml(data.instansiDistribution) + '</div></div></div></section>' +
+            '</div>' +
+
+            '<div class="kd-row3">' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('layers') + '<span>Distribusi Kategori Modul</span></div><span class="slot-tag">Per Instansi</span></div>' +
+            '<div class="kd-card-body top">' + GroupedModuleBarsComponent.renderHtml(data.modulGroups) + '</div></section>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('users') + '<span>Distribusi Input per Maker</span></div></div>' +
+            '<div class="kd-card-body top">' + CompactBarListComponent.renderHtml(data.makerDistribution, 'brown', '') + '</div></section>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('shield-check') + '<span>Komposisi Hasil Identifikasi</span></div></div>' +
+            '<div class="kd-card-body top">' + IdentificationRatioComponent.renderHtml(data.hasilIdentifikasi) + '</div></section>' +
+            '</div></div>';
+
+          // Interactive Full-bleed responsive Area Line Chart (click month to toggle filter)
+          cleanupLine = AreaLineChartComponent.mountResponsive(targetEl.querySelector('[data-line-host="1"]'), monthly, uid, function (moIdx) {
+            filters.month = String(filters.month) === String(moIdx) ? 'ALL' : String(moIdx);
+            renderFromStore();
+          });
+
+          // INSTANT <2ms Client-Side Filters (ZERO server round-trip!)
+          targetEl.querySelector('.kores-dash-inst-filter')?.addEventListener('change', function (e) { filters.instansi = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.kores-dash-month-filter')?.addEventListener('change', function (e) { filters.month = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.kores-dash-status-filter')?.addEventListener('change', function (e) { filters.status = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.kores-dash-maker-filter')?.addEventListener('change', function (e) { filters.maker = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.kores-dash-reset')?.addEventListener('click', function () {
+            filters.instansi = 'ALL'; filters.month = 'ALL'; filters.status = 'ALL'; filters.maker = 'ALL';
+            renderFromStore();
+          });
+
+          // Click-to-filter on Instansi Pie slices & legend, Maker bars, and KPI cards
+          targetEl.querySelectorAll('[data-pie-key]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const k = el.getAttribute('data-pie-key');
+              filters.instansi = filters.instansi === k ? 'ALL' : k;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-bar-key]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const mk = el.getAttribute('data-bar-key');
+              filters.maker = filters.maker === mk ? 'ALL' : mk;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-kores-kpi-status]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const sk = el.getAttribute('data-kores-kpi-status');
+              filters.status = filters.status === sk ? 'ALL' : sk;
+              renderFromStore();
+            });
+          });
+
+          // Explicit server sync button
+          const refBtn = targetEl.querySelector('.kores-dash-refresh');
+          if (refBtn) refBtn.addEventListener('click', async () => {
+            refBtn.disabled = true;
+            const res = await this.store.ensureLoaded(ctx.token, true);
+            if (res && res.ok) { renderFromStore(); ctx.showToast('Data dashboard berhasil disinkronkan.'); }
+            else { refBtn.disabled = false; ctx.showToast((res && res.message) || 'Gagal sinkronisasi.', true); }
+          });
+
+          // Export dropdown (PNG / PDF / SVG)
+          const expTrigger = targetEl.querySelector('.kores-export-trigger');
+          const expMenu = targetEl.querySelector('.kores-export-menu');
+          if (expTrigger && expMenu) {
+            expTrigger.addEventListener('click', function (evt) {
+              evt.stopPropagation();
+              const isOpen = !expMenu.classList.contains('hidden');
+              expMenu.classList.toggle('hidden', isOpen);
+              expTrigger.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+            });
+            expMenu.querySelectorAll('[data-export-fmt]').forEach(function (btn) {
+              btn.addEventListener('click', function (evt) {
+                evt.stopPropagation();
+                expMenu.classList.add('hidden');
+                expTrigger.setAttribute('aria-expanded', 'false');
+                const fmt = btn.getAttribute('data-export-fmt');
+                if (fmt === 'html') {
+                  DashboardHtmlExporter.export({ storeKey: 'korespondensi', routeId: 'assign-KORESPONDENSI-dashboard', title: 'Dashboard Korespondensi', fileBase: 'HiPortal_Dashboard_Korespondensi', user: ctx.user, showToast: ctx.showToast });
+                  return;
+                }
+                DashboardVectorExporter.exportKorespondensi(fmt, data, ctx.showToast);
+              });
+            });
+            docClickHandler = function () {
+              if (!expMenu.classList.contains('hidden')) {
+                expMenu.classList.add('hidden');
+                expTrigger.setAttribute('aria-expanded', 'false');
+              }
+            };
+            document.addEventListener('click', docClickHandler);
+          }
+        };
+
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Dashboard Korespondensi…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) {
+          targetEl.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat dashboard.') + '</div>';
+          return;
+        }
+        renderFromStore();
+      }
+    }
+
+    class KorespondensiExecutiveDetailsView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat rincian tabel Korespondensi…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { targetEl.innerHTML = '<div class="shell-card">Gagal memuat detail tabel.</div>'; return; }
+
+        const rows = this.store.getExecutiveDetailRows();
+        let query = '', statusF = 'ALL', page = 1;
+        const pageSize = 8;
+
+        targetEl.innerHTML =
+          '<div class="exec-detail-card">' +
+          '<div class="slot-card-header" style="padding:10px 14px;"><div class="slot-card-title" style="font-size:13px;">' + iconSvg('clipboard-list', 'icon-sm') + '<span>Daftar Detail Berkas Korespondensi (' + rows.length + ')</span></div>' +
+          '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input type="text" class="form-input with-left-icon kores-ed-search" placeholder="Cari ID, instansi, subjek…" /></div>' +
+          '<select class="form-select kores-ed-status"><option value="ALL">Semua Status</option><option value="CLOSED">Closed / Selesai</option><option value="PROGRESS">In Progress</option></select></div></div>' +
+          '<div class="exec-detail-scroll"><table class="shell-table"><thead><tr><th>ID_LOG</th><th>Tgl Diterima</th><th>Kategori Modul</th><th>Instansi &amp; KPP</th><th>Subjek &amp; Hasil</th><th>Maker / Reviewer</th><th>No. Memo</th><th>Status</th></tr></thead><tbody class="kores-ed-tbody"></tbody></table></div>' +
+          '<div class="exec-pager-bar"><span class="kores-ed-info">—</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary kores-ed-prev" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" class="btn-secondary kores-ed-next" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></div>';
+
+        const tbody = targetEl.querySelector('.kores-ed-tbody'), infoEl = targetEl.querySelector('.kores-ed-info');
+        const tableEl = targetEl.querySelector('.exec-detail-scroll .shell-table');
+        const prevBtn = targetEl.querySelector('.kores-ed-prev'), nextBtn = targetEl.querySelector('.kores-ed-next');
+
+        const renderPage = function () {
+          const q = query.trim().toLowerCase();
+          const filtered = rows.filter(function (r) {
+            const isClosed = String(r.statusBalasan || '').toLowerCase().indexOf('closed') !== -1;
+            if (statusF === 'CLOSED' && !isClosed) return false;
+            if (statusF === 'PROGRESS' && isClosed) return false;
+            if (q && (r.logId + ' ' + r.kategoriModul + ' ' + r.instansiDeskripsi + ' ' + r.subjek + ' ' + r.picInput + ' ' + r.noSuratBalasan).toLowerCase().indexOf(q) === -1) return false;
+            return true;
+          });
+          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          if (page > totalPages) page = totalPages;
+          const start = (page - 1) * pageSize;
+          const slice = filtered.slice(start, start + pageSize);
+          if (tableEl) tableEl.classList.toggle('exec-fill-8', slice.length === pageSize);
+
+          tbody.innerHTML = slice.length
+            ? slice.map(function (r) {
+                const isClosed = String(r.statusBalasan || '').toLowerCase().indexOf('closed') !== -1;
+                return '<tr><td class="kores-log-id" style="white-space:nowrap;">' + esc(r.logId) + '</td>' +
+                  '<td style="white-space:nowrap;font-family:var(--font-mono);font-size:11.5px;">' + esc(KorespondensiUiHelpers.formatIdDate(r.tanggalDiterima)) + '</td>' +
+                  '<td><span class="role-pill role-pill-EXECUTIVE">' + esc(r.kategoriModul) + '</span></td>' +
+                  '<td><strong>' + esc(r.instansiDeskripsi) + '</strong><div style="font-size:11px;color:var(--hibank-ink-subtle);">' + esc(r.noSurat) + '</div></td>' +
+                  '<td><div style="font-weight:600;font-size:12px;">' + esc(r.subjek) + '</div><span class="' + (r.hasilIdentifikasi === 'Terdapat' ? 'kores-found-pill' : 'kores-notfound-pill') + '">' + esc(r.hasilIdentifikasi) + '</span></td>' +
+                  '<td style="font-size:11.5px;"><strong>' + esc(r.picInput) + '</strong><div style="color:var(--hibank-ink-subtle);">Rev: ' + esc(r.picReviewer) + '</div></td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;">' + esc(r.noSuratBalasan || '—') + '</td>' +
+                  '<td><span class="role-pill ' + (isClosed ? 'role-pill-ADMIN' : 'role-pill-MAKER') + '">' + esc(r.statusBalasan) + '</span></td></tr>';
+              }).join('')
+            : '<tr><td colspan="8" class="shell-table-empty">Tidak ada data yang cocok.</td></tr>';
+
+          infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' berkas · Halaman ' + page + '/' + totalPages;
+          prevBtn.disabled = page <= 1;
+          nextBtn.disabled = page >= totalPages;
+        };
+
+        renderPage();
+        targetEl.querySelector('.kores-ed-search').addEventListener('input', function (e) { query = e.target.value; page = 1; renderPage(); });
+        targetEl.querySelector('.kores-ed-status').addEventListener('change', function (e) { statusF = e.target.value; page = 1; renderPage(); });
+        prevBtn.addEventListener('click', function () { if (page > 1) { page--; renderPage(); } });
+        nextBtn.addEventListener('click', function () { page++; renderPage(); });
+      }
+    }
+
+    class KorespondensiReadOnlyListView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Daftar Logbook Korespondensi…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) {
+          ctx.container.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat data.') + '</div>';
+          return;
+        }
+
+        let query = '', instF = 'ALL', statusF = 'ALL', page = 1;
+        const pageSize = 8;
+
+        const render = () => {
+          const all = this.store.getEntries();
+          const closedCnt = all.filter(function (e) { return String(e.statusBalasan || '').toLowerCase().indexOf('closed') !== -1; }).length;
+          const approvedCnt = all.filter(function (e) { return e.statusReview === 'Approved'; }).length;
+          const waitCnt = all.filter(function (e) { return e.statusReview === 'Menunggu Review'; }).length;
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Daftar Logbook Korespondensi (View Only)</h1><p>Pemantauan status korespondensi regulator secara read-only tanpa hak ubah/hapus.</p></div>' +
+            '<div style="display:flex;align-items:center;gap:8px;"><span class="role-pill role-pill-VIEW">Role: View Only</span>' +
+            '<button type="button" id="kvRefresh" class="topbar-icon-btn" title="Sinkron ulang">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
+            '<div class="kpi-grid">' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Total Register</span>' + iconSvg('clipboard-list') + '</div><div class="kpi-val">' + all.length + '</div><div class="kpi-sub">Total surat tercatat</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Closed / Selesai</span>' + iconSvg('check-circle') + '</div><div class="kpi-val" style="color:var(--hibank-teal);">' + closedCnt + '</div><div class="kpi-sub">Terkirim ke regulator</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Approved</span>' + iconSvg('shield-check') + '</div><div class="kpi-val">' + approvedCnt + '</div><div class="kpi-sub">Disetujui Reviewer</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Menunggu Review</span>' + iconSvg('clock') + '</div><div class="kpi-val" style="color:var(--hibank-orange);">' + waitCnt + '</div><div class="kpi-sub">Dalam antrean review</div></div></div>' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('eye') + '<span>Monitoring Logbook Korespondensi</span></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="kvSearch" type="text" class="form-input with-left-icon" placeholder="Cari ID, instansi, subjek…" value="' + esc(query) + '" /></div>' +
+            '<select id="kvInst" class="form-select"><option value="ALL">Semua Instansi</option><option value="PPATK">PPATK</option><option value="DJP_DJBC">DJP &amp; DJBC</option><option value="OJK">OJK</option></select>' +
+            '<select id="kvStatus" class="form-select"><option value="ALL">Semua Status</option><option value="CLOSED">Closed / Selesai</option><option value="PROGRESS">In Progress</option></select></div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>ID_LOG &amp; Modul</th><th>Instansi &amp; Rujukan</th><th>Subjek &amp; Hasil</th><th>Maker / Reviewer</th><th>Status</th><th>Pratinjau</th></tr></thead><tbody id="kvBody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="kvPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="kvPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="kvNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
+
+          const instSel = ctx.container.querySelector('#kvInst'), stSel = ctx.container.querySelector('#kvStatus');
+          instSel.value = instF; stSel.value = statusF;
+
+          const renderRows = () => {
+            const q = query.trim().toLowerCase();
+            const filtered = all.filter(function (e) {
+              if (instF !== 'ALL' && HiPortal.core.KorespondensiAnalyticsEngine.resolveInstansiGroup(e.instansi, e.kategoriModul) !== instF) return false;
+              const isClosed = String(e.statusBalasan || '').toLowerCase().indexOf('closed') !== -1;
+              if (statusF === 'CLOSED' && !isClosed) return false;
+              if (statusF === 'PROGRESS' && isClosed) return false;
+              if (q && (e.logId + ' ' + e.kategoriModul + ' ' + e.instansiDeskripsi + ' ' + e.noSurat + ' ' + e.picInput + ' ' + e.noSuratBalasan).toLowerCase().indexOf(q) === -1) return false;
+              return true;
+            });
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            if (page > totalPages) page = totalPages;
+            const start = (page - 1) * pageSize;
+            const slice = filtered.slice(start, start + pageSize);
+            const tbody = ctx.container.querySelector('#kvBody');
+            tbody.innerHTML = slice.length
+              ? slice.map(function (e) {
+                  const isClosed = String(e.statusBalasan || '').toLowerCase().indexOf('closed') !== -1;
+                  return '<tr><td><div class="kores-log-id">' + esc(e.logId) + '</div><div style="margin-top:4px;"><span class="role-pill role-pill-VIEW">' + esc(e.kategoriModul) + '</span></div></td>' +
+                    '<td><strong>' + esc(e.instansiDeskripsi || e.instansi) + '</strong><div style="font-size:11px;color:var(--hibank-ink-subtle);">' + esc(e.noSurat || '—') + '</div></td>' +
+                    '<td>' + KorespondensiUiHelpers.renderSubjectsSummaryHtml(e) + '</td>' +
+                    '<td style="font-size:11.5px;"><strong>' + esc(e.picInput) + '</strong><div style="color:var(--hibank-ink-subtle);">Rev: ' + esc(e.picReviewer || '—') + '</div></td>' +
+                    '<td><span class="role-pill ' + (isClosed ? 'role-pill-KANTOR_CABANG' : 'role-pill-MAKER') + '">' + esc(e.statusBalasan) + '</span><div style="font-size:10.5px;color:var(--hibank-ink-subtle);margin-top:3px;">' + esc(e.statusReview) + '</div></td>' +
+                    '<td><button type="button" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11px;" data-kv-preview="' + esc(e.logId) + '">' + iconSvg('eye', 'icon-sm') + '<span>Lihat</span></button></td></tr>';
+                }).join('')
+              : '<tr><td colspan="6" class="shell-table-empty">Tidak ada berkas yang cocok.</td></tr>';
+            tbody.querySelectorAll('[data-kv-preview]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const entry = this.store.getEntryById(btn.getAttribute('data-kv-preview'));
+                if (entry) KorespondensiUiHelpers.openLetterPreviewModal(ctx, entry, false);
+              });
+            });
+            ctx.container.querySelector('#kvPagerInfo').textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' berkas · Halaman ' + page + '/' + totalPages;
+            ctx.container.querySelector('#kvPrev').disabled = page <= 1;
+            ctx.container.querySelector('#kvNext').disabled = page >= totalPages;
+          };
+
+          renderRows();
+          ctx.container.querySelector('#kvSearch').addEventListener('input', function (e) { query = e.target.value; page = 1; renderRows(); });
+          instSel.addEventListener('change', function (e) { instF = e.target.value; page = 1; renderRows(); });
+          stSel.addEventListener('change', function (e) { statusF = e.target.value; page = 1; renderRows(); });
+          ctx.container.querySelector('#kvPrev').addEventListener('click', function () { if (page > 1) { page--; renderRows(); } });
+          ctx.container.querySelector('#kvNext').addEventListener('click', function () { page++; renderRows(); });
+          ctx.container.querySelector('#kvRefresh').addEventListener('click', async () => {
+            await this.store.ensureLoaded(ctx.token, true);
+            render(); ctx.showToast('Data Korespondensi berhasil disinkronkan.');
+          });
+        };
+
+        render();
+      }
+    }
+
+    const store = HiPortal.stores.korespondensi;
+    const dashView = new KorespondensiDashboardView(store);
+    const execDetView = new KorespondensiExecutiveDetailsView(store);
+    const viewList = new KorespondensiReadOnlyListView(store);
+    HiPortal.views.koresDashboard = dashView;
+    HiPortal.views.koresExecDetails = execDetView;
+    HiPortal.views.koresViewList = viewList;
+
+    global.PortalModules.register('assign-KORESPONDENSI-dashboard', function (ctx) { return dashView.mount(ctx.container, ctx); });
+    global.PortalModules.register('assign-KORESPONDENSI-view-list', function (ctx) { return viewList.mount(ctx); });
+    global.PortalModules.register('exec-slot-KORESPONDENSI', function (ctx) { return dashView.mount(ctx.container, ctx); });
+    global.PortalModules.register('exec-detail-KORESPONDENSI', function (ctx) { return execDetView.mount(ctx.container, ctx); });
+  })(window);
+</script>

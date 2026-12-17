@@ -1,0 +1,815 @@
+<script>
+  /**
+   * Client_Core_PortalAppRouterAndShellController.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Main Portal Application Shell & Router Controller
+   * - ThemeController: Light / Dark Mode management + theme:changed events
+   * - SidebarController: Collapsible desktop/mobile navigation + accordion + Ctrl+B shortcut
+   * - ModalController: Reusable modal dialogs + self-service Change Password modal
+   * - ExecutiveSlidesController: 1-Page Full-Screen Dashboard + 1-Page Full-Screen Details + Scroll-Spy
+   * - PortalApplication: Boot, Auth session lifecycle, fast client routing & silent background prefetch
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { STORAGE_KEYS, SafeStorage, GasRpcClient, IconRegistry, HibankLogoSvg, DomHelper, InteractiveTooltip, events, modules } = HiPortal.core;
+
+    class ThemeController {
+      constructor(toggleBtn) {
+        this.btn = toggleBtn;
+      }
+      apply(theme) {
+        const next = theme === 'dark' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', next);
+        SafeStorage.set(STORAGE_KEYS.THEME, next);
+        if (this.btn) {
+          this.btn.innerHTML = IconRegistry.svg(next === 'dark' ? 'sun' : 'moon', 'icon-lg');
+          this.btn.setAttribute('title', next === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode');
+        }
+        events.emit('theme:changed', next);
+      }
+      toggle() {
+        const cur = document.documentElement.getAttribute('data-theme') || 'light';
+        this.apply(cur === 'dark' ? 'light' : 'dark');
+      }
+    }
+
+    class SidebarController {
+      static GROUP_ICONS = {
+        ADMIN: 'settings', EXECUTIVE: 'bar-chart-2', RISK_RATING: 'shield-check', KORESPONDENSI: 'mail',
+        PENGKINIAN_DATA: 'database', ADVISORY: 'file-text', TUNDA: 'pause-circle', LTKT: 'banknote', LTKL: 'globe'
+      };
+
+      constructor(dom) {
+        this.dom = dom;
+        this.closed = false;
+        this.activeNavItemId = null;
+        this.navigation = [];
+        this.onSelect = null;
+        this.flyoutGroupId = null;
+
+        const railLogo = document.getElementById('sidebarRailLogo');
+        if (railLogo) railLogo.innerHTML = HibankLogoSvg.MARK_MARKUP;
+
+        // Floating group menu used while the sidebar is collapsed into the icon rail.
+        this.flyout = document.createElement('div');
+        this.flyout.className = 'sidebar-flyout hidden';
+        this.flyout.setAttribute('role', 'menu');
+        document.body.appendChild(this.flyout);
+
+        document.addEventListener('click', (e) => {
+          if (this.flyout.classList.contains('hidden')) return;
+          if (this.flyout.contains(e.target) || (e.target.closest && e.target.closest('.nav-group-toggle'))) return;
+          this.closeFlyout();
+        });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.closeFlyout(); });
+        global.addEventListener('resize', () => this.closeFlyout());
+        if (this.dom.sidebarNav) this.dom.sidebarNav.addEventListener('scroll', () => this.closeFlyout());
+      }
+
+      isCompactViewport() { return global.innerWidth <= 1024; }
+      isRailMode() { return this.closed && !this.isCompactViewport(); }
+
+      getGroupIcon(group) {
+        const key = group.groupType === 'ADMIN' ? 'ADMIN'
+          : group.groupType === 'EXECUTIVE' ? 'EXECUTIVE'
+          : (group.assignmentId || group.featureId || '');
+        return SidebarController.GROUP_ICONS[key] || (group.items && group.items[0] && group.items[0].icon) || 'layers';
+      }
+
+      closeFlyout() {
+        if (!this.flyout) return;
+        this.flyout.classList.add('hidden');
+        this.flyout.innerHTML = '';
+        this.flyoutGroupId = null;
+        if (this.dom.sidebarNav) {
+          this.dom.sidebarNav.querySelectorAll('.nav-group-toggle.flyout-open').forEach(function (b) { b.classList.remove('flyout-open'); });
+        }
+      }
+
+      openFlyout(group, anchorBtn) {
+        const esc = DomHelper.escapeHtml;
+        if (this.flyoutGroupId === group.id) { this.closeFlyout(); return; }
+        this.closeFlyout();
+        this.flyoutGroupId = group.id;
+        anchorBtn.classList.add('flyout-open');
+        const feat = group.featureId || group.assignmentId || group.groupType || '';
+        this.flyout.setAttribute('data-feature', feat);
+        this.flyout.innerHTML =
+          '<div class="sidebar-flyout-title"><span class="nav-section-dot ' + this.getDotClass(group) + '"></span><span>' + esc(group.title) + '</span></div>' +
+          '<div class="sidebar-flyout-list">' + group.items.map((item) => {
+            const active = item.id === this.activeNavItemId;
+            return '<button type="button" role="menuitem" class="sidebar-flyout-item' + (active ? ' active' : '') + '" data-nav-id="' + esc(item.id) + '" data-route-id="' + esc(item.routeId) + '"' +
+              (item.anchorId ? ' data-anchor-id="' + esc(item.anchorId) + '"' : '') + '>' +
+              IconRegistry.svg(item.icon, 'icon-sm') + '<span>' + esc(item.label) + '</span></button>';
+          }).join('') + '</div>';
+        this.flyout.querySelectorAll('.sidebar-flyout-item').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.closeFlyout();
+            if (this.onSelect) this.onSelect(btn.getAttribute('data-route-id'), btn.getAttribute('data-nav-id'), btn.getAttribute('data-anchor-id') || null);
+          });
+        });
+        this.flyout.classList.remove('hidden');
+        const r = anchorBtn.getBoundingClientRect();
+        const sideEl = document.getElementById('leftSidebar');
+        const sideRect = sideEl ? sideEl.getBoundingClientRect() : r;
+        const fh = this.flyout.offsetHeight;
+        const top = Math.max(8, Math.min(r.top - 6, global.innerHeight - fh - 8));
+        this.flyout.style.left = Math.round(sideRect.right + 8) + 'px';
+        this.flyout.style.top = Math.round(top) + 'px';
+      }
+
+      syncUI() {
+        this.closeFlyout();
+        this.dom.portalShell.classList.toggle('sidebar-closed', this.closed);
+        const isOpen = !this.closed;
+        this.dom.sidebarToggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        this.dom.sidebarToggleBtn.setAttribute('title', isOpen ? 'Close navigation (Ctrl+B)' : 'Open navigation (Ctrl+B)');
+        this.dom.sidebarToggleBtn.innerHTML = IconRegistry.svg(isOpen ? 'panel-left-close' : 'panel-left-open', 'icon-lg');
+      }
+      setClosed(closed, persist) {
+        this.closed = Boolean(closed);
+        this.syncUI();
+        if (persist !== false && !this.isCompactViewport()) {
+          SafeStorage.set(STORAGE_KEYS.SIDEBAR_CLOSED, this.closed ? '1' : '0');
+        }
+      }
+      toggle() { this.setClosed(!this.closed, true); }
+
+      getDotClass(group) {
+        if (group.groupType === 'ADMIN') return 'dot-admin';
+        if (group.groupType === 'EXECUTIVE') return 'dot-executive';
+        const roles = group.roleBadges || [];
+        if (roles.indexOf('MAKER') !== -1 && roles.indexOf('REVIEWER') === -1) return 'dot-maker';
+        if (roles.indexOf('REVIEWER') !== -1 && roles.indexOf('MAKER') === -1) return 'dot-reviewer';
+        return 'dot-dashboard';
+      }
+
+      render(navigation, onSelect) {
+        const esc = DomHelper.escapeHtml;
+        this.navigation = navigation || [];
+        this.onSelect = onSelect;
+        this.closeFlyout();
+        if (!navigation || !navigation.length) {
+          this.dom.sidebarNav.innerHTML = '<div class="sidebar-empty-note">No assignment or role has been assigned to your account yet. Please contact the portal administrator.</div>';
+          return;
+        }
+        this.dom.sidebarNav.innerHTML = navigation.map((group) => {
+          const feat = group.featureId || group.assignmentId || group.groupType || 'KORESPONDENSI';
+          const itemsHtml = group.items.map(function (item) {
+            const itemFeat = item.featureId || item.assignmentId || feat;
+            return '<li><button type="button" class="nav-item-btn" data-feature="' + esc(itemFeat) + '" data-nav-id="' + esc(item.id) + '" data-route-id="' + esc(item.routeId) + '"' +
+              (item.anchorId ? ' data-anchor-id="' + esc(item.anchorId) + '"' : '') + '>' +
+              IconRegistry.svg(item.icon) + '<span class="nav-item-label">' + esc(item.label) + '</span></button></li>';
+          }).join('');
+          return '<div class="nav-section' + (group.defaultCollapsed ? ' collapsed' : '') + '" data-group-id="' + esc(group.id) + '" data-feature="' + esc(feat) + '">' +
+            '<button type="button" class="nav-group-toggle" title="' + esc(group.title) + '" aria-expanded="' + (group.defaultCollapsed ? 'false' : 'true') + '">' +
+            '<span class="nav-group-icon" aria-hidden="true">' + IconRegistry.svg(this.getGroupIcon(group)) + '</span>' +
+            '<span class="nav-group-left"><span class="nav-section-dot ' + this.getDotClass(group) + '" aria-hidden="true"></span>' +
+            '<span class="nav-group-title">' + esc(group.title) + '</span></span>' +
+            '<span class="nav-group-chevron" aria-hidden="true">' + IconRegistry.svg('chevron-down', 'icon-sm') + '</span></button>' +
+            '<ul class="nav-list">' + itemsHtml + '</ul></div>';
+        }).join('');
+
+        this.dom.sidebarNav.querySelectorAll('.nav-group-toggle').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const sec = btn.closest('.nav-section');
+            if (!sec) return;
+            if (this.isRailMode()) {
+              const groupId = sec.getAttribute('data-group-id');
+              const group = this.navigation.find(function (g) { return g.id === groupId; });
+              if (!group || !group.items.length) return;
+              if (group.items.length === 1) {
+                const only = group.items[0];
+                this.closeFlyout();
+                onSelect(only.routeId, only.id, only.anchorId || null);
+                return;
+              }
+              this.openFlyout(group, btn);
+              return;
+            }
+            btn.setAttribute('aria-expanded', sec.classList.toggle('collapsed') ? 'false' : 'true');
+          });
+        });
+
+        this.dom.sidebarNav.querySelectorAll('.nav-item-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            onSelect(btn.getAttribute('data-route-id'), btn.getAttribute('data-nav-id'), btn.getAttribute('data-anchor-id') || null);
+            if (this.isCompactViewport()) this.setClosed(true, false);
+          });
+        });
+      }
+
+      highlight(navId) {
+        this.activeNavItemId = navId;
+        this.dom.sidebarNav.querySelectorAll('.nav-section').forEach(function (sec) {
+          sec.classList.toggle('has-active', Boolean(sec.querySelector('.nav-item-btn[data-nav-id="' + String(navId).replace(/"/g, '') + '"]')));
+        });
+        this.dom.sidebarNav.querySelectorAll('.nav-item-btn').forEach(function (btn) {
+          const active = btn.getAttribute('data-nav-id') === navId;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-current', active ? 'page' : 'false');
+          if (active) {
+            const parent = btn.closest('.nav-section');
+            if (parent && parent.classList.contains('collapsed')) {
+              parent.classList.remove('collapsed');
+              parent.querySelector('.nav-group-toggle')?.setAttribute('aria-expanded', 'true');
+            }
+          }
+        });
+      }
+    }
+
+    class ModalController {
+      constructor(dom, onBeforeOpen) {
+        this.dom = dom;
+        this.isOpen = false;
+        this.onBeforeOpen = onBeforeOpen;
+      }
+      open(opts) {
+        if (this.onBeforeOpen) this.onBeforeOpen();
+        this.isOpen = true;
+        this.dom.modalCard.classList.toggle('wide', Boolean(opts.wide));
+        this.dom.modalBody.classList.toggle('scrollable', Boolean(opts.scrollable));
+        this.dom.modalTitleIcon.innerHTML = IconRegistry.svg(opts.icon || 'settings');
+        this.dom.modalTitleText.textContent = opts.title || 'Settings';
+        this.dom.modalBody.innerHTML = opts.bodyHtml || '';
+        this.dom.modalFooter.innerHTML = opts.footerHtml || '';
+        this.dom.modalOverlay.classList.remove('hidden');
+        if (typeof opts.onMount === 'function') opts.onMount(this.dom.modalBody, this.dom.modalFooter);
+      }
+      close() {
+        this.isOpen = false;
+        this.dom.modalOverlay.classList.add('hidden');
+        this.dom.modalCard.classList.remove('wide');
+        this.dom.modalBody.classList.remove('scrollable');
+        this.dom.modalBody.innerHTML = '';
+        this.dom.modalFooter.innerHTML = '';
+      }
+    }
+
+    class ExecutiveSlidesController {
+      constructor(app) {
+        this.app = app;
+        this.observer = null;
+      }
+      disconnect() {
+        if (this.observer) { this.observer.disconnect(); this.observer = null; }
+      }
+      scrollTo(anchorId) {
+        const target = document.getElementById(anchorId);
+        if (!target) return;
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const name = target.getAttribute('data-exec-name');
+        if (name) {
+          this.app.dom.breadcrumbSection.textContent = 'Executive Dashboards';
+          this.app.dom.breadcrumbTitle.textContent = name;
+        }
+      }
+      render(catalog, initialAnchorId) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const list = catalog || [];
+        this.app.dom.workspaceCanvas.innerHTML = list.map(function (def, idx) {
+          const num = ('0' + (idx + 1)).slice(-2);
+          const kpis = (def.execKpis || []).map(function (k) {
+            return '<div class="kd-kpi-card accent-teal"><div><div class="kd-kpi-label">' + esc(k.label) + '</div><div class="kd-kpi-num">—</div></div>' + iconSvg(k.icon) + '</div>';
+          }).join('');
+          return '<section id="exec-sec-' + esc(def.id) + '" class="exec-slide-page exec-dash-slide" data-exec-id="' + esc(def.id) + '" data-exec-name="' + esc(def.name) + '">' +
+            '<div class="exec-slide-head"><div class="exec-slide-title-group"><span class="exec-section-num">' + num + '</span>' + iconSvg(def.icon) + '<h2 class="exec-slide-title">' + esc(def.name) + ' — Dashboard</h2><span class="exec-slide-sub">' + esc(def.description) + '</span></div>' +
+            '<button type="button" class="btn-secondary exec-jump-btn" style="height:30px;padding:0 10px;font-size:11.5px;" data-jump-target="exec-detail-' + esc(def.id) + '">' + iconSvg('arrow-down', 'icon-sm') + '<span>Lihat Detail Tabel</span></button></div>' +
+            '<div class="exec-slide-body" id="execSlotBody-' + esc(def.id) + '"><div class="kd-shell" style="grid-template-rows:auto minmax(0, 1fr);"><div class="kpi-grid" style="margin-bottom:0;">' + kpis + '</div>' +
+            '<div class="kd-row2"><div class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('trending-up') + '<span>Primary Trend Visualization</span></div><span class="slot-tag">exec-slot-' + esc(def.id) + '</span></div><div class="kd-card-body"><div class="blueprint-zone compact" style="min-height:100%;">' + iconSvg('bar-chart-2') + '<div class="blueprint-title">' + esc(def.name) + ' — 1-Page Executive Dashboard Slot</div></div></div></div>' +
+            '<div class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('pie-chart') + '<span>Distribution &amp; Breakdown</span></div><span class="slot-tag">chart-secondary</span></div><div class="kd-card-body"><div class="blueprint-zone compact" style="min-height:100%;">' + iconSvg('pie-chart') + '<div class="blueprint-title">Executive Category Breakdown</div></div></div></div></div></div></div></section>' +
+            '<section id="exec-detail-' + esc(def.id) + '" class="exec-slide-page exec-detail-slide" data-exec-id="' + esc(def.id) + '" data-exec-name="' + esc(def.name) + ' · Details">' +
+            '<div class="exec-slide-head"><div class="exec-slide-title-group"><span class="exec-section-num">' + num + 'B</span>' + iconSvg('clipboard-list') + '<h2 class="exec-slide-title">' + esc(def.name) + ' — Details Table</h2><span class="exec-slide-sub">Rincian daftar data pendukung dari dashboard ' + esc(def.name) + '</span></div>' +
+            '<button type="button" class="btn-secondary exec-jump-btn" style="height:30px;padding:0 10px;font-size:11.5px;" data-jump-target="exec-sec-' + esc(def.id) + '">' + iconSvg('arrow-up', 'icon-sm') + '<span>Kembali ke Dashboard</span></button></div>' +
+            '<div class="exec-slide-body" id="execDetailBody-' + esc(def.id) + '"><div class="exec-detail-card"><div class="exec-detail-scroll"><table class="shell-table"><thead><tr><th>Record ID</th><th>Tanggal</th><th>Kategori</th><th>Deskripsi / Subjek</th><th>PIC</th><th>Status</th></tr></thead><tbody><tr><td colspan="6" class="shell-table-empty">' + iconSvg('clipboard-list', 'icon-lg') + '<div class="blueprint-title" style="margin-top:4px;">' + esc(def.name) + ' — Executive Details Table Slot</div></td></tr></tbody></table></div></div></div></section>';
+        }).join('');
+
+        this.app.dom.workspaceCanvas.querySelectorAll('.exec-jump-btn').forEach((btn) => {
+          btn.addEventListener('click', () => this.scrollTo(btn.getAttribute('data-jump-target')));
+        });
+
+        list.forEach((def) => {
+          const ctxBase = this.app.buildContext(null);
+          ['exec-slot-', 'exec-detail-'].forEach((prefix) => {
+            const key = prefix + def.id;
+            const targetId = (prefix === 'exec-slot-' ? 'execSlotBody-' : 'execDetailBody-') + def.id;
+            if (modules.has(key)) {
+              const mountEl = document.getElementById(targetId);
+              if (mountEl) {
+                mountEl.innerHTML = '';
+                modules.render(key, Object.assign({}, ctxBase, { container: mountEl, assignment: def }));
+              }
+            }
+          });
+        });
+
+        if (typeof global.IntersectionObserver === 'function') {
+          this.observer = new global.IntersectionObserver((entries) => {
+            let best = null;
+            entries.forEach(function (e) { if (e.isIntersecting && (!best || e.intersectionRatio > best.intersectionRatio)) best = e; });
+            if (best && this.app.activeRouteId === 'exec-all') {
+              const id = best.target.getAttribute('data-exec-id');
+              if (id) {
+                this.app.sidebar.highlight('exec-nav-' + id);
+                this.app.dom.breadcrumbSection.textContent = 'Executive Dashboards';
+                this.app.dom.breadcrumbTitle.textContent = best.target.getAttribute('data-exec-name') || 'Executive Dashboard';
+              }
+            }
+          }, { rootMargin: '-64px 0px -45% 0px', threshold: [0.15, 0.45, 0.7] });
+          this.app.dom.workspaceCanvas.querySelectorAll('.exec-slide-page').forEach((s) => this.observer.observe(s));
+        }
+
+        if (initialAnchorId) setTimeout(() => this.scrollTo(initialAnchorId), 40);
+        else if (list.length) { this.app.sidebar.highlight('exec-nav-' + list[0].id); this.app.dom.breadcrumbTitle.textContent = list[0].name; }
+      }
+    }
+
+    class PortalApplication {
+      constructor() {
+        this.dom = this.queryDom();
+        this.theme = new ThemeController(this.dom.themeToggleBtn);
+        this.sidebar = new SidebarController(this.dom);
+        this.modal = new ModalController(this.dom, () => this.setPopoverOpen(false));
+        this.executive = new ExecutiveSlidesController(this);
+
+        this.bootstrap = null;
+        this.token = null;
+        this.user = null;
+        this.navigation = [];
+        this.assignmentsCatalog = [];
+        this.storageMode = '';
+        this.activeRouteId = null;
+        this.popoverOpen = false;
+        this.passwordVisible = false;
+        this.routeSeq = 0;
+        this._activeViewCleanup = null;
+      }
+
+      queryDom() {
+        const ids = [
+          'bootScreen', 'loginView', 'loginLogoSlot', 'sidebarLogoSlot', 'loginForm', 'loginIdentifier',
+          'loginPassword', 'loginSubmitBtn', 'loginError', 'loginErrorIcon', 'loginErrorText', 'togglePasswordBtn',
+          'ssoLoginBtn', 'ssoBtnIcon', 'ssoBtnLabel', 'ssoDetectedHint',
+          'portalShell', 'portalTopbar', 'sidebarBackdrop', 'sidebarCloseBtn', 'sidebarToggleBtn', 'sidebarNav', 'sidebarVersion',
+          'breadcrumbSection', 'breadcrumbTitle', 'topbarAccessPill', 'themeToggleBtn', 'profileTriggerBtn',
+          'topbarAvatar', 'topbarUserName', 'topbarUserRole', 'profileChevronIcon', 'profilePopover',
+          'popoverAvatar', 'popoverName', 'popoverEmail', 'popoverUsername', 'popoverDivision', 'popoverRoles',
+          'popoverStorage', 'popoverChangePwdBtn', 'popoverKeyIcon', 'popoverLogoutBtn', 'popoverLogoutIcon',
+          'modalOverlay', 'modalCard', 'modalTitleIcon', 'modalTitleText', 'modalCloseBtn', 'modalBody',
+          'modalFooter', 'workspaceCanvas', 'toastContainer'
+        ];
+        const map = {};
+        ids.forEach(function (id) { map[id] = document.getElementById(id); });
+        return map;
+      }
+
+      showToast(message, isError) {
+        const node = document.createElement('div');
+        node.className = 'toast' + (isError ? ' toast-error' : '');
+        node.innerHTML = IconRegistry.svg(isError ? 'alert-circle' : 'check-circle', 'icon-sm') + '<span>' + DomHelper.escapeHtml(message) + '</span>';
+        this.dom.toastContainer.appendChild(node);
+        setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 3600);
+      }
+
+      setPopoverOpen(open) {
+        this.popoverOpen = Boolean(open);
+        this.dom.profilePopover.classList.toggle('hidden', !this.popoverOpen);
+        this.dom.profileTriggerBtn.setAttribute('aria-expanded', this.popoverOpen ? 'true' : 'false');
+      }
+
+      applyRouteAccent(roleContext, featureId) {
+        const root = document.documentElement;
+        const feat = featureId || 'KORESPONDENSI';
+        if (this.dom.portalTopbar) this.dom.portalTopbar.setAttribute('data-feature', feat);
+        if (this.dom.workspaceCanvas) this.dom.workspaceCanvas.setAttribute('data-feature', feat);
+        if (roleContext === 'MAKER') { root.style.setProperty('--role-accent', 'var(--hibank-orange)'); root.style.setProperty('--role-accent-soft', 'var(--hibank-orange-soft)'); }
+        else if (roleContext === 'REVIEWER') { root.style.setProperty('--role-accent', '#7C3AED'); root.style.setProperty('--role-accent-soft', 'rgba(124,58,237,0.12)'); }
+        else if (roleContext === 'KANTOR_CABANG') { root.style.setProperty('--role-accent', '#059669'); root.style.setProperty('--role-accent-soft', 'rgba(5,150,105,0.13)'); }
+        else if (roleContext === 'VIEW') { root.style.setProperty('--role-accent', '#0891B2'); root.style.setProperty('--role-accent-soft', 'rgba(8,145,178,0.13)'); }
+        else if (roleContext === 'ADMIN') { root.style.setProperty('--role-accent', '#4F46E5'); root.style.setProperty('--role-accent-soft', 'rgba(79,70,229,0.13)'); }
+        else if (roleContext === 'EXECUTIVE') { root.style.setProperty('--role-accent', '#D97706'); root.style.setProperty('--role-accent-soft', 'rgba(217,119,6,0.13)'); }
+        else { root.style.setProperty('--role-accent', 'var(--hibank-teal)'); root.style.setProperty('--role-accent-soft', 'var(--hibank-teal-soft)'); }
+      }
+
+      setCanvasMode(mode) {
+        this.dom.workspaceCanvas.classList.remove('dash-fullpage', 'exec-fullslides');
+        document.documentElement.classList.remove('dash-lock');
+        if (mode === 'dash-fullpage') { this.dom.workspaceCanvas.classList.add('dash-fullpage'); document.documentElement.classList.add('dash-lock'); }
+        else if (mode === 'exec-fullslides') { this.dom.workspaceCanvas.classList.add('exec-fullslides'); }
+      }
+
+      buildContext(routeMeta) {
+        return {
+          container: this.dom.workspaceCanvas,
+          token: this.token,
+          user: this.user,
+          assignmentsCatalog: this.assignmentsCatalog,
+          route: routeMeta,
+          serverTimestamp: DomHelper.formatLocalWibStamp(),
+          gasCall: GasRpcClient.call,
+          iconSvg: IconRegistry.svg,
+          escapeHtml: DomHelper.escapeHtml,
+          showToast: (m, e) => this.showToast(m, e),
+          openModal: (o) => this.modal.open(o),
+          closeModal: () => this.modal.close(),
+          navigateToRoute: (r, n, a) => this.navigateToRoute(r, n, a),
+          registerCleanup: (fn) => { this._activeViewCleanup = fn; }
+        };
+      }
+
+      openChangePasswordModal() {
+        const iconSvg = IconRegistry.svg;
+        this.modal.open({
+          icon: 'key', title: 'Settings · Change Password',
+          bodyHtml:
+            '<div id="cpAlert" class="form-alert hidden" role="alert"></div><form id="changePwdForm" novalidate>' +
+            '<div class="form-group"><label for="cpCurrent" class="form-label">Current Password</label><div class="input-wrap"><input id="cpCurrent" type="password" class="form-input with-right-action" placeholder="Enter current password" required /><button type="button" class="input-action-btn cp-eye-btn" data-target="cpCurrent">' + iconSvg('eye', 'icon-sm') + '</button></div></div>' +
+            '<div class="form-group"><label for="cpNew" class="form-label">New Password</label><div class="input-wrap"><input id="cpNew" type="password" class="form-input with-right-action" placeholder="Minimum 6 characters" required /><button type="button" class="input-action-btn cp-eye-btn" data-target="cpNew">' + iconSvg('eye', 'icon-sm') + '</button></div></div>' +
+            '<div class="form-group" style="margin-bottom:0;"><label for="cpConfirm" class="form-label">Confirm New Password</label><div class="input-wrap"><input id="cpConfirm" type="password" class="form-input with-right-action" placeholder="Re-enter new password" required /><button type="button" class="input-action-btn cp-eye-btn" data-target="cpConfirm">' + iconSvg('eye', 'icon-sm') + '</button></div></div></form>',
+          footerHtml: '<button type="button" id="cpCancelBtn" class="btn-secondary">Cancel</button><button type="button" id="cpSaveBtn" class="btn-primary">Update Password</button>',
+          onMount: (body, footer) => {
+            const alertEl = body.querySelector('#cpAlert'), saveBtn = footer.querySelector('#cpSaveBtn');
+            footer.querySelector('#cpCancelBtn').addEventListener('click', () => this.modal.close());
+            body.querySelectorAll('.cp-eye-btn').forEach(function (btn) {
+              btn.addEventListener('click', function () {
+                const inp = body.querySelector('#' + btn.getAttribute('data-target'));
+                const show = inp.type === 'text'; inp.type = show ? 'password' : 'text';
+                btn.innerHTML = iconSvg(show ? 'eye' : 'eye-off', 'icon-sm');
+              });
+            });
+            const submit = async () => {
+              alertEl.classList.add('hidden');
+              const cur = body.querySelector('#cpCurrent').value, next = body.querySelector('#cpNew').value, conf = body.querySelector('#cpConfirm').value;
+              if (!cur || !next || !conf) { alertEl.textContent = 'Please fill in all password fields.'; alertEl.classList.remove('hidden'); return; }
+              if (next.length < 6) { alertEl.textContent = 'New password must be at least 6 characters.'; alertEl.classList.remove('hidden'); return; }
+              if (next !== conf) { alertEl.textContent = 'New password and confirmation do not match.'; alertEl.classList.remove('hidden'); return; }
+              saveBtn.disabled = true; saveBtn.textContent = 'Updating…';
+              try {
+                const res = await GasRpcClient.call('apiChangeOwnPassword', this.token, { currentPassword: cur, newPassword: next });
+                if (!res || !res.ok) { alertEl.textContent = (res && res.message) || 'Failed.'; alertEl.classList.remove('hidden'); saveBtn.disabled = false; saveBtn.textContent = 'Update Password'; return; }
+                this.modal.close(); this.showToast('Password updated successfully.');
+              } catch (err) { alertEl.textContent = err.message; alertEl.classList.remove('hidden'); saveBtn.disabled = false; saveBtn.textContent = 'Update Password'; }
+            };
+            saveBtn.addEventListener('click', submit);
+            body.querySelector('#changePwdForm').addEventListener('submit', function (e) { e.preventDefault(); submit(); });
+          }
+        });
+      }
+
+      showLoginScreen(reason) {
+        this.executive.disconnect();
+        this.setPopoverOpen(false);
+        this.modal.close();
+        this.setCanvasMode('default');
+        this.dom.bootScreen.classList.add('hidden');
+        this.dom.portalShell.classList.add('hidden');
+        this.dom.loginView.classList.remove('hidden');
+        if (reason) { this.dom.loginErrorText.textContent = reason; this.dom.loginError.classList.remove('hidden'); }
+        else { this.dom.loginError.classList.add('hidden'); }
+        this.dom.loginIdentifier.value = ''; this.dom.loginPassword.value = '';
+        setTimeout(() => this.dom.loginIdentifier.focus(), 30);
+      }
+
+      async handleSsoLogin() {
+        this.dom.loginError.classList.add('hidden');
+        const btn = this.dom.ssoLoginBtn;
+        if (!btn) return;
+        btn.disabled = true;
+        if (this.dom.ssoBtnLabel) this.dom.ssoBtnLabel.textContent = 'Authenticating SSO…';
+        try {
+          const res = await GasRpcClient.call('apiLoginSso');
+          if (!res || !res.ok) {
+            this.dom.loginErrorText.textContent = (res && res.message) || 'SSO @hibank.co.id tidak terdeteksi atau belum terdaftar. Silakan login dengan Username & Password.';
+            this.dom.loginError.classList.remove('hidden');
+            return;
+          }
+          SafeStorage.set(STORAGE_KEYS.SESSION_TOKEN, res.token);
+          this.enterSession(res);
+          this.showToast('Signed in via SSO as ' + res.user.fullName);
+        } catch (err) {
+          this.dom.loginErrorText.textContent = err.message || 'Gagal autentikasi SSO.';
+          this.dom.loginError.classList.remove('hidden');
+        } finally {
+          btn.disabled = false;
+          if (this.dom.ssoBtnLabel) this.dom.ssoBtnLabel.textContent = 'Sign in with Hibank SSO';
+        }
+      }
+
+      async handleLogin(evt) {
+        evt.preventDefault();
+        this.dom.loginError.classList.add('hidden');
+        const id = this.dom.loginIdentifier.value.trim(), pwd = this.dom.loginPassword.value;
+        if (!id || !pwd) { this.dom.loginErrorText.textContent = 'Please enter both your username and password.'; this.dom.loginError.classList.remove('hidden'); return; }
+
+        this.dom.loginSubmitBtn.disabled = true;
+        this.dom.loginSubmitBtn.innerHTML = '<span class="spinner spinner-sm"></span><span>Signing in…</span>';
+        try {
+          const res = await GasRpcClient.call('apiLogin', { identifier: id, password: pwd });
+          if (!res || !res.ok) {
+            this.dom.loginErrorText.textContent = (res && res.message) || 'Invalid username or password.';
+            this.dom.loginError.classList.remove('hidden');
+            return;
+          }
+          SafeStorage.set(STORAGE_KEYS.SESSION_TOKEN, res.token);
+          this.enterSession(res);
+          this.showToast('Signed in as ' + res.user.fullName);
+        } catch (err) {
+          this.dom.loginErrorText.textContent = err.message || 'Authentication error.';
+          this.dom.loginError.classList.remove('hidden');
+        } finally {
+          this.dom.loginSubmitBtn.disabled = false;
+          this.dom.loginSubmitBtn.innerHTML = '<span id="loginSubmitLabel">Sign In</span>';
+        }
+      }
+
+      async handleLogout() {
+        const tok = this.token;
+        if (this._activeViewCleanup) { try { this._activeViewCleanup(); } catch (e) {} this._activeViewCleanup = null; }
+        this.executive.disconnect();
+        this.setPopoverOpen(false);
+        this.modal.close();
+        this.token = null; this.user = null; this.navigation = []; this.activeRouteId = null;
+        Object.keys(HiPortal.stores).forEach(function (k) { if (HiPortal.stores[k] && HiPortal.stores[k].clear) HiPortal.stores[k].clear(); });
+        SafeStorage.remove(STORAGE_KEYS.SESSION_TOKEN);
+        try { if (tok) await GasRpcClient.call('apiLogout', tok); } catch (e) {}
+        this.showLoginScreen('');
+        this.showToast('You have been signed out.');
+      }
+
+      /**
+       * Silently warms permitted OOP Client Stores in background after login so clicking
+       * any Korespondensi or Admin menu renders in <15ms with ZERO waiting spinner!
+       */
+      prefetchAllowedStores() {
+        const token = this.token;
+        if (!token || !this.user) return;
+        const user = this.user;
+        const has = function (id) { return user.isAdmin || user.isExecutive || Boolean((user.assignments || {})[id]); };
+        const queue = [];
+        if (has('KORESPONDENSI')) queue.push(HiPortal.stores.korespondensi);
+        if (has('PENGKINIAN_DATA')) queue.push(HiPortal.stores.pengkinian);
+        if (has('TUNDA')) queue.push(HiPortal.stores.tunda);
+        if (has('RISK_RATING') || has('LTKT') || has('LTKL')) queue.push(HiPortal.stores.regReports);
+        if (has('ADVISORY')) queue.push(HiPortal.stores.advisory);
+        if (user.isAdmin) queue.push(HiPortal.stores.admin);
+        // One store at a time (not 4 parallel executions): with many people logging in together the
+        // Apps Script concurrency quota stays free for the page each user is actually looking at.
+        // A store the current page already requested simply joins that in-flight request.
+        const runNext = () => {
+          if (this.token !== token || !queue.length) return;
+          const store = queue.shift();
+          if (!store || store.isFresh()) { runNext(); return; }
+          store.ensureLoaded(token, false).catch(function () {}).then(runNext);
+        };
+        setTimeout(runNext, 600);
+      }
+
+      enterSession(session) {
+        this.token = session.token;
+        this.user = session.user;
+        this.navigation = session.navigation || [];
+        this.assignmentsCatalog = session.assignmentsCatalog || [];
+        this.storageMode = session.storageMode || 'GOOGLE_SHEETS';
+
+        if (this.bootstrap && this.bootstrap.appVersion) this.dom.sidebarVersion.textContent = 'v' + this.bootstrap.appVersion;
+        const avColor = DomHelper.getAvatarColorClass(this.user.username || this.user.fullName);
+        this.dom.topbarAvatar.className = 'avatar-circle ' + avColor;
+        this.dom.topbarAvatar.textContent = this.user.initials;
+        this.dom.topbarUserName.textContent = this.user.fullName;
+        this.dom.topbarUserRole.textContent = DomHelper.formatTopbarRoleSubtitle(this.user);
+        this.dom.popoverAvatar.className = 'avatar-circle lg ' + avColor;
+        this.dom.popoverAvatar.textContent = this.user.initials;
+        this.dom.popoverName.textContent = this.user.fullName;
+        this.dom.popoverEmail.textContent = this.user.email;
+        this.dom.popoverUsername.textContent = this.user.username;
+        this.dom.popoverDivision.textContent = this.user.division;
+        this.dom.popoverRoles.innerHTML = DomHelper.renderUserAccessPills(this.user, this.assignmentsCatalog);
+        this.dom.popoverStorage.textContent = this.storageMode === 'GOOGLE_SHEETS' ? 'Google Sheets' : 'ScriptProperties';
+
+        this.sidebar.render(this.navigation, (routeId, navId, anchorId) => {
+          if (routeId === 'exec-all' && this.activeRouteId === 'exec-all' && anchorId) {
+            this.sidebar.highlight(navId);
+            this.executive.scrollTo(anchorId);
+            return;
+          }
+          this.navigateToRoute(routeId, navId, anchorId);
+        });
+
+        this.sidebar.setClosed(this.sidebar.isCompactViewport() ? true : SafeStorage.get(STORAGE_KEYS.SIDEBAR_CLOSED) === '1', false);
+        this.dom.bootScreen.classList.add('hidden');
+        this.dom.loginView.classList.add('hidden');
+        this.dom.portalShell.classList.remove('hidden');
+
+        if (!this.navigation.length) this.navigateToRoute('unassigned', null, null);
+        else {
+          const first = this.navigation[0].items[0];
+          this.navigateToRoute(first.routeId, first.id, first.anchorId || null);
+        }
+
+        this.prefetchAllowedStores();
+      }
+
+      findNavMeta(routeId, navItemId) {
+        for (let i = 0; i < this.navigation.length; i++) {
+          const g = this.navigation[i];
+          for (let j = 0; j < g.items.length; j++) {
+            const it = g.items[j];
+            if ((navItemId && it.id === navItemId) || (!navItemId && it.routeId === routeId)) return { group: g, item: it };
+          }
+        }
+        return null;
+      }
+
+      /**
+       * Fire-and-forget page-view audit (does not block rendering). The browser skips repeats of
+       * the same page within 30 minutes; the server throttles again in case of several tabs.
+       */
+      trackPageView(routeId) {
+        if (!this.token || !routeId || routeId === 'unassigned') return;
+        const now = Date.now();
+        this._pageViewSentAt = this._pageViewSentAt || {};
+        if (now - (this._pageViewSentAt[routeId] || 0) < 30 * 60 * 1000) return;
+        this._pageViewSentAt[routeId] = now;
+        const token = this.token;
+        setTimeout(function () { GasRpcClient.call('apiLogPageView', token, routeId).catch(function () {}); }, 1500);
+      }
+
+      async navigateToRoute(routeId, navItemId, anchorId) {
+        this.trackPageView(routeId);
+        if (this._activeViewCleanup) { try { this._activeViewCleanup(); } catch (e) {} this._activeViewCleanup = null; }
+        this.executive.disconnect();
+        this.activeRouteId = routeId;
+        if (navItemId) this.sidebar.highlight(navItemId);
+        this.setPopoverOpen(false);
+        this.setCanvasMode('default');
+        const seq = ++this.routeSeq;
+
+        if (routeId === 'unassigned') {
+          this.applyRouteAccent('STAFF', 'ADMIN');
+          this.dom.breadcrumbSection.textContent = 'Access Pending';
+          this.dom.breadcrumbTitle.textContent = 'Assignment Pending';
+          this.dom.topbarAccessPill.textContent = 'Pending Setup';
+          this.renderUnassigned();
+          return;
+        }
+
+        const meta = this.findNavMeta(routeId, navItemId);
+        if (meta) {
+          const item = meta.item, group = meta.group;
+          const featId = item.featureId || item.assignmentId || group.featureId || 'KORESPONDENSI';
+          this.applyRouteAccent(item.roleContext || 'EXECUTIVE', featId);
+          this.dom.breadcrumbSection.textContent = group.title;
+          this.dom.breadcrumbTitle.textContent = item.label;
+          this.dom.topbarAccessPill.textContent = item.accessMode;
+
+          if (routeId === 'admin-users') {
+            await HiPortal.views.adminUsers.mount(this.buildContext({ routeId: routeId, title: item.label }), false);
+            return;
+          }
+          if (routeId === 'exec-all') {
+            this.setCanvasMode('exec-fullslides');
+            this.executive.render(this.assignmentsCatalog, anchorId);
+            return;
+          }
+          if (modules.has(routeId)) {
+            if (
+              routeId === 'assign-KORESPONDENSI-dashboard' ||
+              routeId === 'assign-PENGKINIAN_DATA-dashboard' ||
+              routeId === 'assign-TUNDA-dashboard' ||
+              routeId === 'assign-RISK_RATING-dashboard' ||
+              routeId === 'assign-LTKT-dashboard' ||
+              routeId === 'assign-LTKL-dashboard' ||
+              routeId === 'assign-ADVISORY-dashboard'
+            ) {
+              this.setCanvasMode('dash-fullpage');
+            }
+            InteractiveTooltip.hide();
+            this.dom.workspaceCanvas.innerHTML = '';
+            modules.render(routeId, this.buildContext({ routeId: routeId, title: item.label, sectionTitle: group.title, accessMode: item.accessMode, featureId: featId }));
+            return;
+          }
+
+          const def = this.assignmentsCatalog.find(function (a) { return a.id === item.assignmentId; });
+          if (def) { this.renderBlueprintPlaceholder(routeId, item, def); return; }
+        }
+
+        // Fallback server guard for unknown routes
+        try {
+          const res = await GasRpcClient.call('apiGetRouteShell', this.token, routeId);
+          if (seq !== this.routeSeq) return;
+          if (!res || !res.ok) this.dom.workspaceCanvas.innerHTML = '<div class="shell-card" style="border-left:4px solid var(--hibank-orange);">' + DomHelper.escapeHtml((res && res.message) || 'Access denied.') + '</div>';
+        } catch (err) {
+          this.dom.workspaceCanvas.innerHTML = '<div class="shell-card">' + DomHelper.escapeHtml(err.message) + '</div>';
+        }
+      }
+
+      renderUnassigned() {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        this.dom.workspaceCanvas.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>Welcome, ' + esc(this.user.fullName) + '</h1><p>Your HiPortal account is active. Operational assignments and role menus will appear once configured by the Administrator.</p></div></div>' +
+          '<section class="slot-card"><div class="slot-card-body"><div class="blueprint-zone">' + iconSvg('shield-check') +
+          '<div class="blueprint-title">Awaiting Assignment &amp; Role Setup from Administrator</div>' +
+          '<button type="button" id="unassignedChangePwdBtn" class="btn-primary" style="margin-top:10px;">' + iconSvg('key', 'icon-sm') + '<span>Change Default Password</span></button></div></div></section>';
+        document.getElementById('unassignedChangePwdBtn')?.addEventListener('click', () => this.openChangePasswordModal());
+      }
+
+      renderBlueprintPlaceholder(routeId, item, def) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        this.dom.workspaceCanvas.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>' + esc(def.name + ' — ' + item.label) + '</h1><p>' + esc(def.description) + '</p></div>' +
+          '<div class="page-meta-stamp">' + iconSvg('clock', 'icon-sm') + '<span>' + esc(DomHelper.formatLocalWibStamp()) + '</span></div></div>' +
+          '<div class="scope-banner"><div class="scope-banner-left">' + iconSvg(def.icon) + '<div class="scope-banner-text"><strong>' + esc(def.name) + ' · ' + esc(item.label) + ':</strong> Modular OOP plug-in slot ready for this assignment.</div></div><span class="scope-chip">' + esc(item.accessMode) + '</span></div>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg(item.icon) + '<span>' + esc(def.name + ' — ' + item.label) + '</span></div><span class="slot-tag">' + esc(routeId) + '</span></div>' +
+          '<div class="slot-card-body"><div class="blueprint-zone">' + iconSvg('layers') + '<div class="blueprint-title">Ready for OOP Module Attachment</div><div class="blueprint-desc">Follow the <code>Module_Korespondensi_*</code> pattern and register via <code>PortalModules.register(\'' + esc(routeId) + '\', fn)</code>.</div></div></div></section>';
+      }
+
+      bindGlobalEvents() {
+        document.getElementById('iconUserInput').innerHTML = IconRegistry.svg('user', 'icon-sm');
+        document.getElementById('iconLockInput').innerHTML = IconRegistry.svg('lock', 'icon-sm');
+        if (this.dom.ssoBtnIcon) this.dom.ssoBtnIcon.innerHTML = IconRegistry.svg('shield-check', 'icon-sm');
+        this.dom.loginErrorIcon.innerHTML = IconRegistry.svg('alert-circle', 'icon-sm');
+        this.dom.togglePasswordBtn.innerHTML = IconRegistry.svg('eye', 'icon-sm');
+        this.dom.sidebarCloseBtn.innerHTML = IconRegistry.svg('x', 'icon-lg');
+        this.dom.sidebarToggleBtn.innerHTML = IconRegistry.svg('panel-left-close', 'icon-lg');
+        this.dom.profileChevronIcon.innerHTML = IconRegistry.svg('chevron-down', 'icon-sm');
+        this.dom.popoverKeyIcon.innerHTML = IconRegistry.svg('key', 'icon-sm');
+        this.dom.popoverLogoutIcon.innerHTML = IconRegistry.svg('log-out', 'icon-sm');
+        this.dom.modalCloseBtn.innerHTML = IconRegistry.svg('x');
+        this.theme.apply(SafeStorage.get(STORAGE_KEYS.THEME) || 'light');
+
+        this.dom.loginForm.addEventListener('submit', (e) => this.handleLogin(e));
+        this.dom.ssoLoginBtn?.addEventListener('click', () => this.handleSsoLogin());
+        this.dom.themeToggleBtn?.addEventListener('click', () => this.theme.toggle());
+        this.dom.togglePasswordBtn.addEventListener('click', () => {
+          this.passwordVisible = !this.passwordVisible;
+          this.dom.loginPassword.type = this.passwordVisible ? 'text' : 'password';
+          this.dom.togglePasswordBtn.innerHTML = IconRegistry.svg(this.passwordVisible ? 'eye-off' : 'eye', 'icon-sm');
+        });
+        this.dom.sidebarToggleBtn.addEventListener('click', () => this.sidebar.toggle());
+        this.dom.sidebarCloseBtn.addEventListener('click', () => this.sidebar.setClosed(true, true));
+        this.dom.sidebarBackdrop.addEventListener('click', () => this.sidebar.setClosed(true, false));
+        this.dom.profileTriggerBtn.addEventListener('click', (e) => { e.stopPropagation(); this.setPopoverOpen(!this.popoverOpen); });
+        this.dom.popoverChangePwdBtn.addEventListener('click', () => this.openChangePasswordModal());
+        this.dom.popoverLogoutBtn.addEventListener('click', () => this.handleLogout());
+        this.dom.modalCloseBtn.addEventListener('click', () => this.modal.close());
+        this.dom.modalOverlay.addEventListener('click', (e) => { if (e.target === this.dom.modalOverlay) this.modal.close(); });
+
+        document.addEventListener('click', (e) => {
+          if (this.popoverOpen && !this.dom.profilePopover.contains(e.target) && !this.dom.profileTriggerBtn.contains(e.target)) this.setPopoverOpen(false);
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            if (this.modal.isOpen) this.modal.close();
+            else if (this.popoverOpen) this.setPopoverOpen(false);
+            else if (this.sidebar.isCompactViewport() && !this.sidebar.closed && this.user) this.sidebar.setClosed(true, false);
+          }
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b' && this.user && !this.modal.isOpen) {
+            e.preventDefault(); this.sidebar.toggle();
+          }
+        });
+        global.addEventListener('resize', () => {
+          if (!this.user) return;
+          this.sidebar.setClosed(this.sidebar.isCompactViewport() ? true : SafeStorage.get(STORAGE_KEYS.SIDEBAR_CLOSED) === '1', false);
+        });
+      }
+
+      async boot() {
+        this.bindGlobalEvents();
+        // Start restoring the saved session immediately (in parallel), instead of waiting for bootstrap first.
+        const savedToken = SafeStorage.get(STORAGE_KEYS.SESSION_TOKEN);
+        const sessionPromise = savedToken
+          ? GasRpcClient.call('apiValidateSession', savedToken).catch(function () { return null; })
+          : null;
+        try {
+          const inline = global.__HIPORTAL_BOOTSTRAP__;
+          this.bootstrap = (inline && inline.ok) ? inline : await GasRpcClient.call('apiGetBootstrap');
+          HibankLogoSvg.applyToSlots([this.dom.loginLogoSlot, this.dom.sidebarLogoSlot], this.bootstrap && this.bootstrap.logoUrl);
+          if (this.bootstrap && this.bootstrap.ssoInfo && this.bootstrap.ssoInfo.detectedEmail && this.dom.ssoDetectedHint) {
+            const ssoInfo = this.bootstrap.ssoInfo;
+            this.dom.ssoDetectedHint.textContent = ssoInfo.isCorporateDomain
+              ? ('Google Workspace (@hibank.co.id) terdeteksi: ' + ssoInfo.detectedEmail)
+              : ('Akun Google aktif: ' + ssoInfo.detectedEmail + ' (SSO hanya untuk @hibank.co.id)');
+            this.dom.ssoDetectedHint.classList.remove('hidden');
+          }
+        } catch (err) {
+          HibankLogoSvg.applyToSlots([this.dom.loginLogoSlot, this.dom.sidebarLogoSlot], '');
+        }
+        if (sessionPromise) {
+          const session = await sessionPromise;
+          if (session && session.ok) { this.enterSession(session); return; }
+          SafeStorage.remove(STORAGE_KEYS.SESSION_TOKEN);
+        }
+        this.showLoginScreen('');
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+      HiPortal.app = new PortalApplication();
+      HiPortal.app.boot();
+    });
+  })(window);
+</script>

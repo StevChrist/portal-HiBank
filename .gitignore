@@ -1,0 +1,56 @@
+# ================================================================
+# HiPortal (Google Apps Script) — .gitignore
+# Yang di-commit: source .gs/.html, appsscript.json, .clasp.json,
+# .claspignore, README.md, dan preview/server.mjs (alat uji lokal).
+# ================================================================
+
+# --- Kredensial & rahasia (JANGAN PERNAH di-commit) ---
+.clasprc.json
+.env
+.env.*
+*.pem
+*.key
+*.p12
+credentials*.json
+client_secret*.json
+service-account*.json
+token*.json
+
+# --- Data rahasia / dokumen kerja (surat PPATK, BA, laporan, dll.) ---
+*.pdf
+*.zip
+*.xlsx
+*.xls
+*.csv
+*.docx
+*.doc
+*.xml
+
+# --- Backup & arsip lokal ---
+_backup_*/
+*.bak
+*.orig
+*.tmp
+*~
+
+# --- Node.js (bila nanti memakai npm untuk clasp / tooling) ---
+node_modules/
+npm-debug.log*
+package-lock.json
+
+# --- Log ---
+*.log
+logs/
+
+# --- Editor / IDE ---
+.vscode/
+.idea/
+*.swp
+*.code-workspace
+.claude/
+
+# --- Sistem operasi ---
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db

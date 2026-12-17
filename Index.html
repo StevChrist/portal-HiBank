@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <base target="_top" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HiPortal — PT Bank Hibank Indonesia</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <!-- Modular Stylesheets (Ordered Base -> Shell -> Domain) -->
+    <?!= include('Style_01_ThemeTokensAndBaseComponents'); ?>
+    <?!= include('Style_02_PortalShellSidebarAndLogin'); ?>
+    <?!= include('Style_03_AdminUserManagementPage'); ?>
+    <?!= include('Style_04_ReusableOnePageDashboardLayout'); ?>
+    <?!= include('Style_05_KorespondensiOperationalPages'); ?>
+    <?!= include('Style_06_PengkinianDataPages'); ?>
+    <?!= include('Style_07_TundaOperationalPages'); ?>
+    <?!= include('Style_08_AdvisoryPages'); ?>
+  </head>
+  <body>
+    <!-- Initial Boot Loader -->
+    <div id="bootScreen" class="boot-screen" role="status" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <span>Loading HiPortal…</span>
+    </div>
+
+    <!-- ====================================================================
+         VIEW 1: CLEAN MINIMAL LOGIN SCREEN
+         ==================================================================== -->
+    <div id="loginView" class="login-view hidden" role="region" aria-label="HiPortal Sign In">
+      <section class="login-card">
+        <div class="login-card-header">
+          <div class="login-header-top">
+            <div class="brand-lockup">
+              <div id="loginLogoSlot" class="brand-logo-slot lg" aria-label="PT Bank Hibank Indonesia Logo"></div>
+              <div class="brand-text-stack">
+                <span class="brand-title lg"><span class="brand-hi">Hi</span>Portal</span>
+                <span class="brand-company lg">PT Bank Hibank Indonesia</span>
+              </div>
+            </div>
+            <span class="login-portal-badge">Internal Portal</span>
+          </div>
+        </div>
+
+        <div class="login-card-body">
+          <h1 class="login-heading">Sign in</h1>
+          <div id="loginError" class="form-alert hidden" role="alert">
+            <span id="loginErrorIcon" aria-hidden="true"></span>
+            <span id="loginErrorText"></span>
+          </div>
+
+          <button id="ssoLoginBtn" type="button" class="btn-sso">
+            <span id="ssoBtnIcon" aria-hidden="true"></span>
+            <span id="ssoBtnLabel">Sign in with Hibank SSO</span>
+            <span class="sso-domain-pill">@hibank.co.id</span>
+          </button>
+          <div id="ssoDetectedHint" class="sso-hint-text hidden"></div>
+
+          <div class="login-divider"><span>atau masuk dengan akun</span></div>
+
+          <form id="loginForm" novalidate>
+            <div class="form-group">
+              <label for="loginIdentifier" class="form-label">Username</label>
+              <div class="input-wrap">
+                <span id="iconUserInput" class="input-icon-left" aria-hidden="true"></span>
+                <input
+                  id="loginIdentifier"
+                  name="identifier"
+                  type="text"
+                  class="form-input with-left-icon"
+                  placeholder="Enter your username"
+                  autocomplete="username"
+                  required
+                />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="loginPassword" class="form-label">Password</label>
+              <div class="input-wrap">
+                <span id="iconLockInput" class="input-icon-left" aria-hidden="true"></span>
+                <input
+                  id="loginPassword"
+                  name="password"
+                  type="password"
+                  class="form-input with-left-icon with-right-action"
+                  placeholder="Enter your password"
+                  autocomplete="current-password"
+                  required
+                />
+                <button
+                  id="togglePasswordBtn"
+                  type="button"
+                  class="input-action-btn"
+                  aria-label="Show password"
+                  title="Show / hide password"
+                ></button>
+              </div>
+            </div>
+
+            <button id="loginSubmitBtn" type="submit" class="btn-primary full">
+              <span id="loginSubmitLabel">Sign In</span>
+            </button>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <!-- ====================================================================
+         VIEW 2: AUTHENTICATED PORTAL SHELL
+         ==================================================================== -->
+    <div id="portalShell" class="portal-shell hidden">
+      <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+      <aside id="leftSidebar" class="sidebar" aria-label="Portal Navigation">
+        <div class="sidebar-inner">
+          <div class="sidebar-header">
+            <div id="sidebarRailLogo" class="sidebar-rail-logo" aria-hidden="true"></div>
+            <div class="brand-lockup">
+              <div id="sidebarLogoSlot" class="brand-logo-slot" aria-label="PT Bank Hibank Indonesia Logo"></div>
+              <div class="brand-text-stack">
+                <span class="brand-title"><span class="brand-hi">Hi</span>Portal</span>
+                <span class="brand-company">PT Bank Hibank Indonesia</span>
+              </div>
+            </div>
+            <button
+              id="sidebarCloseBtn"
+              type="button"
+              class="sidebar-close-btn"
+              aria-label="Close navigation sidebar"
+              title="Close navigation (Ctrl+B)"
+            ></button>
+          </div>
+
+          <nav id="sidebarNav" class="sidebar-nav" aria-label="Role Navigation Menu"></nav>
+
+          <div class="sidebar-footer">
+            <span>HiPortal</span>
+            <span id="sidebarVersion" class="sidebar-version">v2.4.0</span>
+          </div>
+        </div>
+      </aside>
+
+      <div class="portal-main">
+        <header id="portalTopbar" class="topbar">
+          <div class="topbar-left">
+            <button
+              id="sidebarToggleBtn"
+              type="button"
+              class="topbar-toggle-btn"
+              aria-controls="leftSidebar"
+              aria-expanded="true"
+              aria-label="Toggle navigation sidebar"
+              title="Open / close navigation (Ctrl+B)"
+            ></button>
+
+            <div class="topbar-breadcrumb">
+              <span id="breadcrumbSection" class="breadcrumb-section">Workspace</span>
+              <span class="breadcrumb-sep" aria-hidden="true">/</span>
+              <span id="breadcrumbTitle" class="breadcrumb-current">Loading…</span>
+              <span id="topbarAccessPill" class="access-pill"></span>
+            </div>
+          </div>
+
+          <div class="topbar-right">
+            <button
+              id="themeToggleBtn"
+              type="button"
+              class="topbar-icon-btn"
+              aria-label="Toggle dark mode"
+              title="Toggle Dark / Light Mode"
+            ></button>
+
+            <button
+              id="profileTriggerBtn"
+              type="button"
+              class="profile-trigger"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="profilePopover"
+            >
+              <span id="topbarAvatar" class="avatar-circle">--</span>
+              <span class="profile-meta">
+                <span id="topbarUserName" class="profile-name">User</span>
+                <span id="topbarUserRole" class="profile-role">Role</span>
+              </span>
+              <span id="profileChevronIcon" class="profile-chevron" aria-hidden="true"></span>
+            </button>
+
+            <div id="profilePopover" class="profile-popover hidden" role="dialog" aria-label="Account Profile">
+              <div class="popover-head">
+                <span id="popoverAvatar" class="avatar-circle lg">--</span>
+                <div class="popover-head-text">
+                  <div id="popoverName" class="popover-name">—</div>
+                  <div id="popoverEmail" class="popover-email">—</div>
+                </div>
+              </div>
+              <div class="popover-details">
+                <div class="popover-row">
+                  <span class="popover-label">Username</span>
+                  <span id="popoverUsername" class="popover-value mono">—</span>
+                </div>
+                <div class="popover-row">
+                  <span class="popover-label">Unit</span>
+                  <span id="popoverDivision" class="popover-value">—</span>
+                </div>
+                <div class="popover-row popover-row-stack">
+                  <span class="popover-label">Assignments &amp; Roles</span>
+                  <div id="popoverRoles" class="role-pills-wrap"></div>
+                </div>
+                <div class="popover-row">
+                  <span class="popover-label">Storage</span>
+                  <span id="popoverStorage" class="popover-value">—</span>
+                </div>
+              </div>
+              <div class="popover-footer">
+                <button id="popoverChangePwdBtn" type="button" class="popover-action-btn">
+                  <span id="popoverKeyIcon" aria-hidden="true"></span>
+                  <span>Settings · Change Password</span>
+                </button>
+                <button id="popoverLogoutBtn" type="button" class="popover-action-btn danger">
+                  <span id="popoverLogoutIcon" aria-hidden="true"></span>
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main id="workspaceCanvas" class="workspace-canvas" tabindex="-1"></main>
+      </div>
+    </div>
+
+    <!-- Reusable Modal Overlay -->
+    <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitleText">
+      <div id="modalCard" class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title">
+            <span id="modalTitleIcon" aria-hidden="true"></span>
+            <span id="modalTitleText">Modal</span>
+          </div>
+          <button id="modalCloseBtn" type="button" class="modal-close-btn" aria-label="Close dialog"></button>
+        </div>
+        <div id="modalBody" class="modal-body"></div>
+        <div id="modalFooter" class="modal-footer"></div>
+      </div>
+    </div>
+
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+    <div id="hpChartTooltip" class="hp-chart-tooltip hidden" role="tooltip"></div>
+
+    <!-- Server-rendered bootstrap (saves one google.script.run round-trip on every page load) -->
+    <script>window.__HIPORTAL_BOOTSTRAP__ = <?!= bootstrapJson ?>;</script>
+
+    <!-- Core OOP Client Framework (Strict Dependency Order) -->
+    <?!= include('Client_Core_BaseFrameworkAndUtilities'); ?>
+    <?!= include('Client_Core_ReusableChartComponents'); ?>
+    <?!= include('Client_Admin_UserManagementStoreAndView'); ?>
+
+    <!-- Assignment Modules (Attach new assignments here!) -->
+    <?!= include('Module_Korespondensi_ClientStoreAndAnalyticsEngine'); ?>
+    <?!= include('Module_Korespondensi_DashboardAndExecutiveView'); ?>
+    <?!= include('Module_Korespondensi_PdfAutofill'); ?>
+    <?!= include('Module_Korespondensi_MakerWorkpagesView'); ?>
+    <?!= include('Module_Korespondensi_ReviewerQueueAndModalView'); ?>
+    <?!= include('Module_Pengkinian_ClientStoreAndAnalyticsEngine'); ?>
+    <?!= include('Module_Pengkinian_DashboardAndExecutiveView'); ?>
+    <?!= include('Module_Pengkinian_WorkpaperAndModalsView'); ?>
+    <?!= include('Module_Tunda_ClientStoreAndAnalyticsEngine'); ?>
+    <?!= include('Module_Tunda_DashboardAndExecutiveView'); ?>
+    <?!= include('Module_Tunda_OperationalToolsView'); ?>
+    <?!= include('Module_RegReports_ClientStoreAndAnalyticsEngine'); ?>
+    <?!= include('Module_RegReports_DashboardsAndExecutiveView'); ?>
+    <?!= include('Module_Advisory_ClientStoreAndAnalyticsEngine'); ?>
+    <?!= include('Module_Advisory_DashboardAndWorkpagesView'); ?>
+
+    <!-- Portal Shell Router & Bootstrapping Controller (Loads last so all stores/views are registered) -->
+    <?!= include('Client_Core_PortalAppRouterAndShellController'); ?>
+  </body>
+</html>

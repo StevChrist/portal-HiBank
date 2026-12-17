@@ -1,0 +1,674 @@
+<script>
+  /**
+   * Module_Pengkinian_DashboardAndExecutiveView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Pengkinian Data 15-Second 1-Page Zero-Scroll Dashboard & Executive Slide Binder
+   * - Follows the 15-Second Executive Comprehension Rule:
+   *     0-3s : 4 KPI cards (Realisasi %, Done, Pending/Proses, Ad-hoc) + Hero Semi-Gauge
+   *     3-8s : Spacious Target vs Realisasi Kuartalan (with instant Bulanan toggle & header legend — 0 overlap!)
+   *            + Dominant 5-Region Pie Chart
+   *     8-15s: Color-coded 14 KC/KCP Ranking + Individu/Korporasi Donut + 4 Unified Q1-Q4 Scorecards
+   * - Includes HD .PNG / Landscape .PDF / .SVG Vector Export & Slide 03 / 03B Executive views
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, InteractiveTooltip, events } = HiPortal.core;
+    const { AreaLineChartComponent, PieChartComponent, DashboardVectorExporter, DashboardHtmlExporter } = HiPortal.charts;
+
+    class PengkinianSvgCharts {
+      static renderSemiGauge(pctExact, done, total) {
+        const pct = Math.min(100, Math.max(0, Number(pctExact || 0)));
+        const r = 78, semiLen = Math.PI * r;
+        const filled = (pct / 100) * semiLen;
+        const pctLabel = pct.toFixed(1).replace('.', ',') + '%';
+        return (
+          '<svg class="pd-gauge-svg hp-interactive" viewBox="0 0 212 120" role="img" aria-label="Realisasi ' + pctLabel + '" data-tt-title="Realisasi Kumulatif Pengkinian" data-tt-val="' + pctLabel + ' (' + done + ' / ' + total + ')" data-tt-sub="Sisa belum selesai: ' + Math.max(0, total - done) + ' nasabah">' +
+          '<path d="M 28 98 A 78 78 0 0 1 184 98" fill="none" stroke="rgba(255,255,255,0.20)" stroke-width="16" stroke-linecap="round"/>' +
+          '<path d="M 28 98 A 78 78 0 0 1 184 98" fill="none" stroke="#D95829" stroke-width="16" stroke-linecap="round" stroke-dasharray="' + filled.toFixed(2) + ' ' + semiLen.toFixed(2) + '"/>' +
+          '<text x="106" y="72" text-anchor="middle" font-size="10.5" font-weight="600" fill="rgba(240,241,242,0.88)">Realisasi Kumulatif</text>' +
+          '<text x="106" y="99" text-anchor="middle" font-size="27" font-weight="800" fill="#FFFFFF" font-family="var(--font-mono)">' + pctLabel + '</text>' +
+          '<text x="106" y="114" text-anchor="middle" font-size="10" font-weight="600" fill="rgba(240,241,242,0.82)">' + done + ' dari ' + total + ' nasabah selesai</text>' +
+          '</svg>'
+        );
+      }
+
+      static renderComboQuarterSvg(triwulan, widthPx, heightPx) {
+        const W = Math.max(260, Math.round(widthPx || 440));
+        const H = Math.max(135, Math.round(heightPx || 200));
+        const padL = 32, padR = 18, padT = 26, padB = 24;
+        const cW = W - padL - padR, cH = H - padT - padB;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridCol = isDark ? 'rgba(132,185,191,0.16)' : 'rgba(132,185,191,0.30)';
+        const axisCol = isDark ? '#9BB6BA' : '#647B80';
+        const valCol = isDark ? '#EDF3F4' : '#12272A';
+        const haloCol = isDark ? '#112124' : '#FFFFFF';
+        const greenBar = isDark ? '#22C55E' : '#16A34A';
+        const redBar = isDark ? '#EF4444' : '#DC2626';
+        const lineCol = isDark ? '#84B9BF' : '#02545D';
+        const lineLblCol = isDark ? '#CBE6EA' : '#02545D';
+
+        const qKeys = ['q1', 'q2', 'q3', 'q4'];
+        const qLabels = ['Q1', 'Q2', 'Q3', 'Q4'];
+        const maxVal = Math.max.apply(null, qKeys.map(function (k) { return Math.max(triwulan[k].target, triwulan[k].real); }).concat([4]));
+        const yMax = Math.ceil(maxVal * 1.20);
+
+        let grid = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = padT + cH - (g / 4) * cH;
+          grid += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="' + gridCol + '" stroke-dasharray="' + (g === 0 ? '0' : '3 3') + '"/>';
+          grid += '<text x="' + (padL - 6) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="' + axisCol + '" font-family="var(--font-mono)">' + Math.round((yMax / 4) * g) + '</text>';
+        }
+
+        const slotW = cW / 4;
+        const barW = Math.min(48, Math.max(24, slotW * 0.44));
+        const targetPts = [];
+        let barsSvg = '';
+
+        qKeys.forEach(function (k, idx) {
+          const q = triwulan[k];
+          const cx = padL + slotW * idx + slotW / 2;
+          const rH = yMax > 0 ? (q.real / yMax) * cH : 0;
+          const rY = padT + cH - rH;
+          const tY = padT + cH - (yMax > 0 ? (q.target / yMax) * cH : 0);
+          const achieved = q.target > 0 ? q.real >= q.target : q.real > 0;
+          const barFill = achieved ? greenBar : redBar;
+          const rX = cx - barW / 2;
+          const statusTxt = achieved ? 'Tercapai (Melewati Target)' : 'Belum Mencapai Target';
+
+          // Center real value cleanly inside bar when tall enough; otherwise above bar
+          const insideBar = rH >= 22;
+          const realLblY = insideBar
+            ? Math.min(padT + cH - 7, Math.max(rY + 15, (rY + padT + cH) / 2 + 4))
+            : Math.max(14, rY - 5);
+
+          const ttBarVal = 'Realisasi: ' + q.real + ' / Target: ' + q.target + ' (' + q.pct.toFixed(1) + '%)';
+          const ttBarSub = statusTxt + ' · Selisih ' + (q.selisih >= 0 ? '+' : '') + q.selisih;
+          barsSvg +=
+            '<g class="hp-interactive" data-tt-title="Kuartal ' + qLabels[idx] + '" data-tt-val="' + ttBarVal + '" data-tt-sub="' + ttBarSub + '">' +
+            '<rect x="' + rX.toFixed(1) + '" y="' + rY.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(2, rH).toFixed(1) + '" rx="5" fill="' + barFill + '"/>' +
+            '<text x="' + cx.toFixed(1) + '" y="' + realLblY.toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="800" fill="' + (insideBar ? '#FFFFFF' : valCol) + '" font-family="var(--font-mono)">' + q.real + '</text>' +
+            '<text x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="11" font-weight="700" fill="' + axisCol + '">' + qLabels[idx] + '</text>' +
+            '</g>';
+
+          targetPts.push({ x: cx, y: tY, rY: rY, insideBar: insideBar, target: q.target, real: q.real, achieved: achieved });
+        });
+
+        const poly = targetPts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+        const dots = targetPts.map(function (p) {
+          // Always float the Target label cleanly above BOTH the target dot and the bar top (collision-free!)
+          let lblY = Math.min(p.y, p.rY) - 9;
+          if (!p.insideBar && Math.abs(lblY - (p.rY - 5)) < 13) lblY = p.rY - 19;
+          lblY = Math.max(13, lblY);
+          return '<g class="hp-interactive" data-tt-title="Target Progres Kuartal" data-tt-val="Target: ' + p.target + ' · Realisasi: ' + p.real + '" data-tt-sub="' + (p.achieved ? 'Tercapai (Melewati Garis Target)' : 'Di Bawah Garis Target') + '">' +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="9" fill="transparent"/>' +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="4.8" fill="' + haloCol + '" stroke="' + lineCol + '" stroke-width="2.6"/>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + lblY.toFixed(1) + '" text-anchor="middle" font-size="10" font-weight="800" fill="' + lineLblCol + '" stroke="' + haloCol + '" stroke-width="3.6" paint-order="stroke" font-family="var(--font-mono)">Tgt ' + p.target + '</text></g>';
+        }).join('');
+
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Target vs Realisasi Kuartalan">' +
+          grid + barsSvg +
+          '<polyline fill="none" stroke="' + lineCol + '" stroke-width="2.5" stroke-dasharray="6 3" stroke-linejoin="round" stroke-linecap="round" points="' + poly + '"/>' +
+          dots + '</svg>';
+      }
+
+      static mountComboResponsive(hostEl, triwulan) {
+        if (!hostEl) return function () {};
+        let lastW = 0, lastH = 0, rafId = 0;
+        const draw = function (force) {
+          const w = Math.round(hostEl.clientWidth || 0), h = Math.round(hostEl.clientHeight || 0);
+          if (!w || !h) return;
+          if (!force && Math.abs(w - lastW) <= 2 && Math.abs(h - lastH) <= 2) return;
+          lastW = w; lastH = h;
+          hostEl.innerHTML = PengkinianSvgCharts.renderComboQuarterSvg(triwulan, w, h);
+        };
+        draw(true);
+        let obs = null;
+        if (typeof global.ResizeObserver === 'function') {
+          obs = new global.ResizeObserver(function () {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(function () { draw(false); });
+          });
+          obs.observe(hostEl);
+        }
+        const offTheme = events.on('theme:changed', function () { if (document.body.contains(hostEl)) draw(true); });
+        return function cleanup() {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (obs) obs.disconnect();
+          offTheme();
+        };
+      }
+
+      static renderSegmentDonut(seg) {
+        const total = (seg.individu || 0) + (seg.corporate || 0);
+        const r = 42, circ = 2 * Math.PI * r;
+        const indLen = total > 0 ? (seg.individu / total) * circ : 0;
+        const corpLen = total > 0 ? (seg.corporate / total) * circ : 0;
+        return (
+          '<svg class="pd-seg-donut-svg" viewBox="0 0 120 120" role="img" aria-label="Individu vs Korporasi">' +
+          '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="var(--hibank-chart-track)" stroke-width="15"/>' +
+          (indLen > 0 ? '<circle class="hp-interactive" data-pd-tipe="Individu" data-tt-title="Nasabah Individu" data-tt-val="' + seg.individu + ' nasabah (' + seg.individuPct + '%)" data-tt-sub="Klik untuk filter tipe Individu" cx="60" cy="60" r="' + r + '" fill="none" stroke="#047F8C" stroke-width="15" stroke-dasharray="' + indLen.toFixed(2) + ' ' + circ.toFixed(2) + '" transform="rotate(-90 60 60)"/>' : '') +
+          (corpLen > 0 ? '<circle class="hp-interactive" data-pd-tipe="Korporasi" data-tt-title="Nasabah Korporasi" data-tt-val="' + seg.corporate + ' nasabah (' + seg.corporatePct + '%)" data-tt-sub="Klik untuk filter tipe Korporasi" cx="60" cy="60" r="' + r + '" fill="none" stroke="#D95829" stroke-width="15" stroke-dasharray="' + corpLen.toFixed(2) + ' ' + circ.toFixed(2) + '" stroke-dashoffset="-' + indLen.toFixed(2) + '" transform="rotate(-90 60 60)"/>' : '') +
+          '<text x="60" y="57" text-anchor="middle" font-size="21" font-weight="800" fill="var(--hibank-ink)" font-family="var(--font-mono)">' + total + '</text>' +
+          '<text x="60" y="72" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--hibank-ink-muted)">Nasabah</text>' +
+          '</svg>'
+        );
+      }
+
+      static buildExportSvg(an) {
+        const W = 1600, H = 920;
+        const xmlEsc = DomHelper.xmlEsc;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const bg = isDark ? '#0B1618' : '#F0F1F2', card = isDark ? '#112124' : '#FFFFFF', alt = isDark ? '#162B2F' : '#F6F8F8';
+        const border = isDark ? '#24454B' : '#CBE0E3', ink = isDark ? '#EDF3F4' : '#12272A', muted = isDark ? '#9BB6BA' : '#4A6266', track = isDark ? '#1B3136' : '#E8ECEE';
+        const nowTxt = DomHelper.formatExportTimestamp();
+        const st = an.stats, t = an.triwulan, seg = an.segmentation;
+
+        const gr = 88, gSemi = Math.PI * gr, gFill = (Math.min(100, st.pctExact) / 100) * gSemi;
+        const sortedBranches = an.branchesTable.slice().sort(function (a, b) { return b.persen - a.persen; });
+
+        const branchSvg = sortedBranches.slice(0, 14).map(function (b, idx) {
+          const y = 618 + idx * 18.8;
+          const bw = Math.round((b.persen / 100) * 74);
+          const col = b.tier === 'high' ? '#047F8C' : b.tier === 'mid' ? '#BF7154' : '#D95829';
+          return '<text x="48" y="' + y.toFixed(1) + '" font-size="11.5" font-weight="600" fill="' + ink + '">' + (idx + 1) + '. ' + xmlEsc(b.nama.slice(0, 26)) + '</text>' +
+            '<text x="415" y="' + y.toFixed(1) + '" text-anchor="end" font-size="11.5" fill="' + muted + '">' + b.target + '</text>' +
+            '<text x="472" y="' + y.toFixed(1) + '" text-anchor="end" font-size="11.5" font-weight="700" fill="#047F8C">' + b.realisasi + '</text>' +
+            '<text x="526" y="' + y.toFixed(1) + '" text-anchor="end" font-size="11.5" fill="' + muted + '">' + b.belum + '</text>' +
+            '<rect x="542" y="' + (y - 8).toFixed(1) + '" width="74" height="7" rx="3.5" fill="' + track + '"/>' +
+            '<rect x="542" y="' + (y - 8).toFixed(1) + '" width="' + bw + '" height="7" rx="3.5" fill="' + col + '"/>' +
+            '<text x="676" y="' + y.toFixed(1) + '" text-anchor="end" font-size="11.5" font-weight="700" fill="' + col + '">' + b.persen.toFixed(1) + '%</text>';
+        }).join('');
+
+        const regSvg = an.regions.map(function (r, idx) {
+          const ry = 286 + idx * 44;
+          return '<rect x="1378" y="' + (ry - 17) + '" width="176" height="34" rx="6" fill="' + alt + '"/>' +
+            '<circle cx="1394" cy="' + ry + '" r="5" fill="' + r.color + '"/>' +
+            '<text x="1406" y="' + (ry + 4) + '" font-size="11.5" font-weight="700" fill="' + ink + '">' + xmlEsc(r.label) + '</text>' +
+            '<text x="1544" y="' + (ry + 4) + '" text-anchor="end" font-size="11.5" font-weight="700" fill="' + ink + '">' + r.count + ' (' + r.pct + '%)</text>';
+        }).join('');
+
+        const qSvg = ['q1', 'q2', 'q3', 'q4'].map(function (k, idx) {
+          const colIdx = idx % 2, rowIdx = Math.floor(idx / 2);
+          const x = 1098 + colIdx * 232;
+          const y = 594 + rowIdx * 144;
+          const q = t[k];
+          const col = q.achieved ? '#16A34A' : '#DC2626';
+          const bgTint = q.achieved ? 'rgba(22,163,74,0.14)' : 'rgba(220,38,38,0.14)';
+          const bw = Math.round((Math.min(100, q.pct) / 100) * 194);
+          return '<rect x="' + x + '" y="' + y + '" width="222" height="132" rx="8" fill="' + alt + '" stroke="' + border + '"/>' +
+            '<rect x="' + x + '" y="' + y + '" width="4.5" height="132" rx="2" fill="' + col + '"/>' +
+            '<text x="' + (x + 16) + '" y="' + (y + 30) + '" font-size="14" font-weight="800" fill="' + ink + '">' + k.toUpperCase() + '</text>' +
+            '<text x="' + (x + 208) + '" y="' + (y + 32) + '" text-anchor="end" font-size="20" font-weight="800" fill="' + col + '">' + q.pct.toFixed(1) + '%</text>' +
+            '<rect x="' + (x + 16) + '" y="' + (y + 48) + '" width="194" height="7" rx="3.5" fill="' + track + '"/>' +
+            '<rect x="' + (x + 16) + '" y="' + (y + 48) + '" width="' + bw + '" height="7" rx="3.5" fill="' + col + '"/>' +
+            '<text x="' + (x + 16) + '" y="' + (y + 82) + '" font-size="12" fill="' + muted + '">Target: <tspan font-weight="700" fill="' + ink + '">' + q.target + '</tspan>  ·  Real: <tspan font-weight="700" fill="' + ink + '">' + q.real + '</tspan></text>' +
+            '<rect x="' + (x + 16) + '" y="' + (y + 96) + '" width="194" height="24" rx="5" fill="' + bgTint + '"/>' +
+            '<text x="' + (x + 113) + '" y="' + (y + 112) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="' + col + '">Selisih: ' + (q.selisih >= 0 ? '+' : '') + q.selisih + ' (' + (q.variancePct >= 0 ? '+' : '') + q.variancePct + '%)</text>';
+        }).join('');
+
+        return '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' +
+          '<rect width="' + W + '" height="' + H + '" fill="' + bg + '"/>' +
+          '<rect x="0" y="0" width="' + W + '" height="66" fill="#02545D"/>' +
+          '<text x="32" y="40" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="22" font-weight="800" fill="#D95829">Hi<tspan fill="#FFFFFF">Portal</tspan></text>' +
+          '<text x="132" y="40" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#84B9BF">|  Dashboard Pengkinian Data Nasabah ' + xmlEsc(an.year) + ' — PT Bank Hibank Indonesia</text>' +
+          '<text x="1570" y="40" text-anchor="end" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="13" fill="#F0F1F2">Wilayah: ' + xmlEsc(an.regionFilter) + ' · ' + xmlEsc(nowTxt) + '</text>' +
+          '<g font-family="Plus Jakarta Sans, Segoe UI, sans-serif">' +
+          '<rect x="30" y="84" width="370" height="86" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="30" y="84" width="5" height="86" fill="#047F8C"/><text x="50" y="112" font-size="13" font-weight="600" fill="' + muted + '">Realisasi Pengkinian</text><text x="50" y="152" font-size="34" font-weight="800" fill="' + ink + '">' + st.pctExact.toFixed(1) + '%</text><text x="380" y="148" text-anchor="end" font-size="13" font-weight="700" fill="#047F8C">' + st.done + ' / ' + st.total + '</text>' +
+          '<rect x="418" y="84" width="370" height="86" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="418" y="84" width="5" height="86" fill="#84B9BF"/><text x="438" y="112" font-size="13" font-weight="600" fill="' + muted + '">Selesai (Done)</text><text x="438" y="152" font-size="34" font-weight="800" fill="' + ink + '">' + st.done + '</text>' +
+          '<rect x="806" y="84" width="370" height="86" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="806" y="84" width="5" height="86" fill="#D95829"/><text x="826" y="112" font-size="13" font-weight="600" fill="' + muted + '">Dalam Proses &amp; Pending</text><text x="826" y="152" font-size="34" font-weight="800" fill="' + ink + '">' + st.activePending + '</text>' +
+          '<rect x="1194" y="84" width="376" height="86" rx="10" fill="' + card + '" stroke="' + border + '"/><rect x="1194" y="84" width="5" height="86" fill="#BF7154"/><text x="1214" y="112" font-size="13" font-weight="600" fill="' + muted + '">Prioritas Ad-hoc</text><text x="1214" y="152" font-size="34" font-weight="800" fill="' + ink + '">' + st.adhocCount + '</text>' +
+          '<rect x="30" y="188" width="376" height="330" rx="10" fill="#047F8C"/><text x="52" y="218" font-size="15" font-weight="700" fill="#FFFFFF">CAPAIAN TARGET ' + xmlEsc(an.year) + '</text>' +
+          '<path d="M 130 384 A 88 88 0 0 1 306 384" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="18" stroke-linecap="round"/>' +
+          '<path d="M 130 384 A 88 88 0 0 1 306 384" fill="none" stroke="#D95829" stroke-width="18" stroke-linecap="round" stroke-dasharray="' + gFill.toFixed(1) + ' ' + gSemi.toFixed(1) + '"/>' +
+          '<text x="218" y="384" text-anchor="middle" font-size="34" font-weight="800" fill="#FFFFFF">' + st.pctExact.toFixed(1) + '%</text>' +
+          '<text x="94" y="478" text-anchor="middle" font-size="12.5" fill="#F0F1F2">Target: ' + st.total + '</text><text x="218" y="478" text-anchor="middle" font-size="12.5" font-weight="700" fill="#FFFFFF">Selesai: ' + st.done + '</text><text x="342" y="478" text-anchor="middle" font-size="12.5" fill="#F0F1F2">Sisa: ' + st.belum + '</text>' +
+          '<rect x="424" y="188" width="706" height="330" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="446" y="218" font-size="15" font-weight="700" fill="' + ink + '">Target vs Realisasi Kuartalan (' + xmlEsc(an.year) + ')</text>' +
+          '<rect x="860" y="208" width="10" height="10" rx="2" fill="#16A34A"/><text x="875" y="217" font-size="11" font-weight="600" fill="' + muted + '">&ge; Target</text>' +
+          '<rect x="936" y="208" width="10" height="10" rx="2" fill="#DC2626"/><text x="951" y="217" font-size="11" font-weight="600" fill="' + muted + '">&lt; Target</text>' +
+          '<circle cx="1024" cy="213" r="4" fill="#047F8C"/><text x="1033" y="217" font-size="11" font-weight="600" fill="' + muted + '">Garis Target</text>' +
+          '<g transform="translate(438, 232)">' + PengkinianSvgCharts.renderComboQuarterSvg(t, 678, 274) + '</g>' +
+          '<rect x="1148" y="188" width="422" height="330" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="1170" y="218" font-size="15" font-weight="700" fill="' + ink + '">Distribusi per Wilayah</text>' +
+          '<g transform="translate(1162, 260) scale(0.92)">' + PieChartComponent.renderSvg(an.regions, an.regionsTotal) + '</g>' + regSvg +
+          '<rect x="30" y="536" width="664" height="356" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="48" y="566" font-size="15" font-weight="700" fill="' + ink + '">Performa 14 KC / KCP (Ranking Realisasi)</text>' +
+          '<text x="48" y="594" font-size="11" font-weight="700" fill="' + muted + '">KC / KCP</text><text x="415" y="594" text-anchor="end" font-size="11" font-weight="700" fill="' + muted + '">Target</text><text x="472" y="594" text-anchor="end" font-size="11" font-weight="700" fill="' + muted + '">Done</text><text x="526" y="594" text-anchor="end" font-size="11" font-weight="700" fill="' + muted + '">Sisa</text><text x="676" y="594" text-anchor="end" font-size="11" font-weight="700" fill="' + muted + '">%</text>' + branchSvg +
+          '<rect x="712" y="536" width="350" height="356" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="734" y="566" font-size="15" font-weight="700" fill="' + ink + '">Segmentasi Nasabah</text>' +
+          '<text x="887" y="695" text-anchor="middle" font-size="40" font-weight="800" fill="#047F8C">' + seg.individuPct + '%</text><text x="887" y="722" text-anchor="middle" font-size="14" font-weight="700" fill="' + ink + '">Individu (' + seg.individu + ')</text>' +
+          '<text x="887" y="795" text-anchor="middle" font-size="40" font-weight="800" fill="#D95829">' + seg.corporatePct + '%</text><text x="887" y="822" text-anchor="middle" font-size="14" font-weight="700" fill="' + ink + '">Korporasi (' + seg.corporate + ')</text>' +
+          '<rect x="1080" y="536" width="490" height="356" rx="10" fill="' + card + '" stroke="' + border + '"/><text x="1098" y="566" font-size="15" font-weight="700" fill="' + ink + '">Capaian &amp; Selisih Target Triwulan (Q1–Q4)</text>' + qSvg +
+          '</g></svg>';
+      }
+
+      static exportDashboard(format, an, showToast) {
+        const svgStr = PengkinianSvgCharts.buildExportSvg(an);
+        const tsFile = DomHelper.formatFileTimestamp();
+        const tsLabel = DomHelper.formatExportTimestamp();
+        const baseName = 'HiPortal_Dashboard_Pengkinian_Data_' + an.year + '_' + tsFile;
+        if (format === 'svg') {
+          DashboardVectorExporter.triggerBlob(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }), baseName + '.svg');
+          showToast('Dashboard Pengkinian Data berhasil diunduh (.SVG) · ' + tsLabel);
+          return;
+        }
+        if (format === 'png') {
+          const url = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }));
+          const img = new Image();
+          img.onload = function () {
+            const canvas = document.createElement('canvas');
+            canvas.width = 3200; canvas.height = 1840;
+            const c = canvas.getContext('2d');
+            c.scale(2, 2); c.drawImage(img, 0, 0);
+            URL.revokeObjectURL(url);
+            canvas.toBlob(function (blob) {
+              if (blob) {
+                DashboardVectorExporter.triggerBlob(blob, baseName + '.png');
+                showToast('Dashboard Pengkinian Data berhasil diunduh (.PNG HD) · ' + tsLabel);
+              }
+            }, 'image/png');
+          };
+          img.src = url;
+          return;
+        }
+        if (format === 'pdf') {
+          const w = global.open('', '_blank', 'width=1200,height=780');
+          if (!w) { showToast('Izinkan popup browser untuk menyimpan PDF.', true); return; }
+          w.document.write(
+            '<!DOCTYPE html><html><head><title>HiPortal — Dashboard Pengkinian Data (' + DomHelper.escapeHtml(tsLabel) + ')</title>' +
+            '<style>@page{size:A4 landscape;margin:8mm;}body{margin:0;background:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;}svg{width:100%;height:auto;max-height:100vh;}</style>' +
+            '</head><body>' + svgStr + '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>'
+          );
+          w.document.close();
+          showToast('Jendela cetak PDF Landscape dibuka — pilih Save as PDF (' + tsLabel + ').');
+        }
+      }
+    }
+
+    class PengkinianDashboardView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const uid = 'pdGrad_' + Math.random().toString(36).slice(2, 8);
+        const lockedBranch = (this.store.getCapabilities().lockedBranch) || (ctx.user && ctx.user.branchScope) || '';
+        const filters = {
+          region: 'ALL',
+          branch: lockedBranch || 'ALL',
+          tipe: 'ALL',
+          risiko: 'ALL',
+          status: 'ALL'
+        };
+        let chartMode = 'QUARTER'; // 'QUARTER' | 'MONTHLY'
+        let branchSort = 'DESC';   // 'DESC' (Tertinggi) | 'ASC' (Perlu Perhatian)
+        let cleanups = [];
+        let docClickHandler = null;
+
+        InteractiveTooltip.bindContainer(targetEl);
+
+        const disposeAll = function () {
+          cleanups.forEach(function (fn) { try { fn(); } catch (e) {} });
+          cleanups = [];
+          if (docClickHandler) { document.removeEventListener('click', docClickHandler); docClickHandler = null; }
+        };
+        if (typeof ctx.registerCleanup === 'function') ctx.registerCleanup(disposeAll);
+
+        const hasActiveFilters = function () {
+          return filters.region !== 'ALL' || (!lockedBranch && filters.branch !== 'ALL') || filters.tipe !== 'ALL' || filters.risiko !== 'ALL' || filters.status !== 'ALL';
+        };
+
+        const renderFromStore = () => {
+          disposeAll();
+          const an = this.store.getAnalytics(filters);
+          const branchesCfg = this.store.getConfig().branches || [];
+          const st = an.stats, t = an.triwulan, seg = an.segmentation;
+          const isHealthy = st.pctExact >= 60;
+
+          const sortedBranches = an.branchesTable.slice().sort(function (a, b) {
+            return branchSort === 'DESC'
+              ? (b.persen - a.persen) || (b.realisasi - a.realisasi)
+              : (a.persen - b.persen) || (b.belum - a.belum);
+          });
+
+          const branchRowsHtml = sortedBranches.map(function (b, idx) {
+            const activeCls = filters.branch === b.nama ? ' style="background:var(--hibank-teal-soft);"' : '';
+            return '<tr class="hp-interactive"' + activeCls + ' data-pd-row-branch="' + esc(b.nama) + '" data-tt-title="' + esc(b.nama) + '" data-tt-val="' + b.realisasi + ' / ' + b.target + ' (' + b.persen.toFixed(1) + '%)" data-tt-sub="Wilayah ' + esc(b.region) + ' · Sisa ' + b.belum + ' nasabah' + (lockedBranch ? '' : ' · Klik untuk filter cabang') + '">' +
+              '<td class="pd-num-col" style="color:var(--hibank-ink-subtle);">' + (idx + 1) + '</td>' +
+              '<td style="font-weight:700;white-space:nowrap;">' + esc(b.nama) + '</td>' +
+              '<td class="pd-num-col">' + b.target + '</td>' +
+              '<td class="pd-num-col" style="color:var(--hibank-teal);font-weight:700;">' + b.realisasi + '</td>' +
+              '<td class="pd-num-col" style="color:var(--hibank-ink-muted);">' + b.belum + '</td>' +
+              '<td class="pd-num-col"><div class="pd-pct-cell"><span class="pd-pct-txt tier-' + b.tier + '" style="font-weight:700;">' + b.persen.toFixed(1) + '%</span>' +
+              '<div class="pd-inline-track"><div class="pd-inline-fill tier-' + b.tier + '" style="width:' + Math.min(100, b.persen) + '%;"></div></div></div></td></tr>';
+          }).join('') || '<tr><td colspan="6" style="text-align:center;padding:18px;color:var(--hibank-ink-subtle);">Belum ada data cabang.</td></tr>';
+
+          const regionLegendHtml = an.regions.map(function (r) {
+            const isSel = filters.region === r.key;
+            return '<div class="pd-region-row hp-interactive' + (isSel ? ' active-filter' : '') + '" data-pie-key="' + esc(r.key) + '" data-tt-title="Wilayah ' + esc(r.label) + '" data-tt-val="' + r.count + ' selesai (' + r.pct + '%)" data-tt-sub="Klik untuk filter wilayah">' +
+              '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--hibank-ink);white-space:nowrap;">' +
+              '<span class="kores-legend-dot" style="width:8px;height:8px;background:' + r.color + ';"></span><span>' + esc(r.label) + '</span></span>' +
+              '<span style="font-family:var(--font-mono);font-weight:700;color:var(--hibank-ink);white-space:nowrap;">' + r.count + ' <span class="kd-pct">(' + r.pct + '%)</span></span></div>';
+          }).join('');
+
+          const unifiedQCardsHtml = ['q1', 'q2', 'q3', 'q4'].map(function (k) {
+            const q = t[k];
+            const gapCls = q.achieved ? '' : ' gap';
+            const sign = q.selisih >= 0 ? '+' : '';
+            const vSign = q.variancePct >= 0 ? '+' : '';
+            return '<div class="pd-qu-card hp-interactive' + gapCls + '" data-tt-title="Capaian ' + k.toUpperCase() + '" data-tt-val="' + q.real + ' / ' + q.target + ' (' + q.pct.toFixed(1) + '%)" data-tt-sub="Selisih: ' + sign + q.selisih + ' nasabah (' + vSign + q.variancePct + '%)">' +
+              '<div class="pd-qu-head"><span class="pd-qu-title-wrap"><span class="pd-qu-dot" title="' + (q.achieved ? 'Target Tercapai' : 'Belum Mencapai Target') + '"></span><span class="pd-qu-name">' + k.toUpperCase() + '</span></span>' +
+              '<span class="pd-qu-pct-big">' + q.pct.toFixed(1) + '%</span></div>' +
+              '<div class="pd-qu-bar"><div class="pd-qu-bar-fill" style="width:' + Math.min(100, q.pct) + '%;"></div></div>' +
+              '<div class="pd-qu-foot">' +
+              '<div class="pd-qu-metrics"><span>Tgt <strong>' + q.target + '</strong></span><span>Real <strong>' + q.real + '</strong></span></div>' +
+              '<span class="pd-qu-delta">' + sign + q.selisih + ' (' + vSign + q.variancePct + '%)</span>' +
+              '</div></div>';
+          }).join('');
+
+          const chartLegendHtml = chartMode === 'QUARTER'
+            ? '<div class="pd-inline-legend">' +
+              '<span class="pd-leg-item" title="Realisasi melewati atau mencapai Target"><span class="pd-leg-swatch" style="background:#16A34A;"></span>&ge; Tgt</span>' +
+              '<span class="pd-leg-item" title="Realisasi masih di bawah Target"><span class="pd-leg-swatch" style="background:#DC2626;"></span>&lt; Tgt</span>' +
+              '<span class="pd-leg-item" title="Garis Progres Target per Kuartal"><span class="pd-leg-swatch circle" style="background:#047F8C;"></span>Target</span></div>'
+            : '<div class="pd-inline-legend"><span class="pd-leg-item"><span class="pd-leg-swatch circle" style="background:#047F8C;"></span>Kumulatif (Jan–Des)</span></div>';
+
+          const branchFilterHtml = lockedBranch
+            ? '<span class="role-pill role-pill-KANTOR_CABANG">' + esc(lockedBranch) + '</span>'
+            : '<select class="form-select kd-select-compact pd-branch-filter" aria-label="Filter Cabang">' +
+              '<option value="ALL">Semua Cabang (14)</option>' +
+              branchesCfg.map(function (b) { return '<option value="' + esc(b) + '"' + (filters.branch === b ? ' selected' : '') + '>' + esc(b) + '</option>'; }).join('') +
+              '</select>';
+
+          targetEl.innerHTML =
+            '<div class="pd-shell">' +
+            '<div class="kd-topstrip">' +
+            '<div class="kd-topstrip-left">' +
+            (lockedBranch ? '' : '<select class="form-select kd-select-compact pd-reg-filter" aria-label="Filter Wilayah">' +
+              '<option value="ALL"' + (filters.region === 'ALL' ? ' selected' : '') + '>Semua Wilayah (' + an.allTotal + ')</option>' +
+              '<option value="JAKARTA"' + (filters.region === 'JAKARTA' ? ' selected' : '') + '>JAKARTA</option>' +
+              '<option value="LUAR KOTA"' + (filters.region === 'LUAR KOTA' ? ' selected' : '') + '>LUAR KOTA</option>' +
+              '<option value="TANGERANG"' + (filters.region === 'TANGERANG' ? ' selected' : '') + '>TANGERANG</option>' +
+              '<option value="BEKASI"' + (filters.region === 'BEKASI' ? ' selected' : '') + '>BEKASI</option>' +
+              '<option value="BOGOR"' + (filters.region === 'BOGOR' ? ' selected' : '') + '>BOGOR</option></select>') +
+            branchFilterHtml +
+            '<select class="form-select kd-select-compact pd-tipe-filter" aria-label="Filter Tipe Nasabah">' +
+            '<option value="ALL"' + (filters.tipe === 'ALL' ? ' selected' : '') + '>Semua Tipe</option>' +
+            '<option value="Individu"' + (filters.tipe === 'Individu' ? ' selected' : '') + '>Individu</option>' +
+            '<option value="Korporasi"' + (filters.tipe === 'Korporasi' ? ' selected' : '') + '>Korporasi</option></select>' +
+            '<select class="form-select kd-select-compact pd-risk-filter" aria-label="Filter Risiko">' +
+            '<option value="ALL"' + (filters.risiko === 'ALL' ? ' selected' : '') + '>Semua Risiko</option>' +
+            '<option value="High"' + (filters.risiko === 'High' ? ' selected' : '') + '>High Risk</option>' +
+            '<option value="Medium"' + (filters.risiko === 'Medium' ? ' selected' : '') + '>Medium Risk</option>' +
+            '<option value="Low"' + (filters.risiko === 'Low' ? ' selected' : '') + '>Low Risk</option></select>' +
+            '<select class="form-select kd-select-compact pd-status-filter" aria-label="Filter Status">' +
+            '<option value="ALL"' + (filters.status === 'ALL' ? ' selected' : '') + '>Semua Status</option>' +
+            '<option value="DONE"' + (filters.status === 'DONE' ? ' selected' : '') + '>Selesai (Done)</option>' +
+            '<option value="ACTIVE"' + (filters.status === 'ACTIVE' ? ' selected' : '') + '>Pending &amp; Proses</option>' +
+            '<option value="ADHOC"' + (filters.status === 'ADHOC' ? ' selected' : '') + '>Prioritas Ad-hoc</option></select>' +
+            (hasActiveFilters() ? '<button type="button" class="kd-filter-chip pd-reset-filters">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
+            '<button type="button" class="topbar-icon-btn pd-dash-refresh" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '</div>' +
+            '<div class="kd-topstrip-right">' +
+            '<button type="button" class="btn-secondary pd-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('file-text', 'icon-sm') + '<span>CSV</span></button>' +
+            '<button type="button" class="kd-export-btn pd-export-trigger" aria-haspopup="true" aria-expanded="false">' +
+            iconSvg('download', 'icon-sm') + '<span>Unduh Dashboard</span>' + iconSvg('chevron-down', 'icon-sm') + '</button>' +
+            '<div class="kd-export-menu hidden pd-export-menu">' +
+            '<button type="button" class="kd-export-item" data-pd-exp="png"><span>Unduh Gambar HD</span><span class="kd-export-ext">.PNG</span></button>' +
+            '<button type="button" class="kd-export-item" data-pd-exp="pdf"><span>Unduh Dokumen Cetak</span><span class="kd-export-ext">.PDF</span></button>' +
+            '<button type="button" class="kd-export-item" data-pd-exp="svg"><span>Unduh Vektor Grafis</span><span class="kd-export-ext">.SVG</span></button>' +
+            '<button type="button" class="kd-export-item" data-pd-exp="html"><span>Unduh Dashboard Interaktif</span><span class="kd-export-ext">.HTML</span></button>' +
+            '</div></div></div>' +
+
+            '<div class="pd-row1">' +
+            '<div class="kd-kpi-card accent-teal hp-interactive" data-tt-title="Realisasi Pengkinian" data-tt-val="' + DomHelper.formatIdDecimal(st.pctExact) + '% (' + st.done + ' / ' + st.total + ')" data-tt-sub="Persentase penyelesaian target pengkinian"><div style="flex:1;min-width:0;"><div class="kd-kpi-label">Realisasi Pengkinian</div><div class="kd-kpi-num">' + DomHelper.formatIdDecimal(st.pctExact) + '%</div><div class="pd-kpi-bar"><div class="pd-kpi-bar-fill" style="width:' + Math.min(100, st.pctExact) + '%;"></div></div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-ADMIN">' + st.done + ' / ' + st.total + '</span></div></div>' +
+            '<div class="kd-kpi-card accent-soft hp-interactive" data-pd-kpi-status="DONE" data-tt-title="Selesai (Done)" data-tt-val="' + st.done + ' nasabah" data-tt-sub="Klik untuk filter hanya status Selesai"><div><div class="kd-kpi-label">Selesai (Done)</div><div class="kd-kpi-num">' + st.done + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-KANTOR_CABANG">Target ' + st.total + '</span></div></div>' +
+            '<div class="kd-kpi-card accent-orange hp-interactive" data-pd-kpi-status="ACTIVE" data-tt-title="Pending & In Progress" data-tt-val="' + st.activePending + ' nasabah" data-tt-sub="Pending: ' + st.pending + ' · Proses: ' + st.inProgress + ' · Klik untuk filter"><div><div class="kd-kpi-label">Dalam Proses &amp; Pending</div><div class="kd-kpi-num">' + st.activePending + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-NONE">Pending: ' + st.pending + '</span><span class="role-pill role-pill-MAKER">Proses: ' + st.inProgress + '</span></div></div>' +
+            '<div class="kd-kpi-card accent-brown hp-interactive" data-pd-kpi-status="ADHOC" data-tt-title="Prioritas Ad-hoc" data-tt-val="' + st.adhocCount + ' nasabah" data-tt-sub="Klik untuk filter hanya nasabah Ad-hoc"><div><div class="kd-kpi-label">Prioritas Ad-hoc</div><div class="kd-kpi-num">' + st.adhocCount + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-REVIEWER">High Risk</span></div></div>' +
+            '</div>' +
+
+            '<div class="pd-row2">' +
+            '<section class="pd-hero-gauge-card">' +
+            '<div class="pd-hero-head"><span>Capaian Target ' + esc(an.year) + '</span><span class="pd-hero-status-pill' + (isHealthy ? '' : ' alert') + '">' + (isHealthy ? 'On-Track' : 'Akselerasi') + '</span></div>' +
+            '<div class="pd-gauge-host">' + PengkinianSvgCharts.renderSemiGauge(st.pctExact, st.done, st.total) + '</div>' +
+            '<div class="pd-hero-pills">' +
+            '<div class="pd-hero-pill"><div class="pd-hero-pill-lbl">Target</div><div class="pd-hero-pill-val">' + st.total + '</div></div>' +
+            '<div class="pd-hero-pill"><div class="pd-hero-pill-lbl">Selesai</div><div class="pd-hero-pill-val">' + st.done + '</div></div>' +
+            '<div class="pd-hero-pill"><div class="pd-hero-pill-lbl">Sisa</div><div class="pd-hero-pill-val">' + st.belum + '</div></div>' +
+            '</div></section>' +
+
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg(chartMode === 'QUARTER' ? 'bar-chart-2' : 'trending-up') + '<span>' + (chartMode === 'QUARTER' ? 'Target vs Realisasi' : 'Tren Kumulatif') + '</span></div>' +
+            '<div class="pd-head-controls">' + chartLegendHtml +
+            '<div class="pd-seg-switch">' +
+            '<button type="button" class="pd-seg-btn' + (chartMode === 'QUARTER' ? ' active' : '') + '" data-pd-cmode="QUARTER">Kuartal</button>' +
+            '<button type="button" class="pd-seg-btn' + (chartMode === 'MONTHLY' ? ' active' : '') + '" data-pd-cmode="MONTHLY">Bulanan</button>' +
+            '</div></div></div>' +
+            '<div class="kd-card-body chart-bleed"><div class="' + (chartMode === 'QUARTER' ? 'pd-svg-host' : 'kd-line-host') + '" data-pd-mainchart="1"></div></div></section>' +
+
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('pie-chart') + '<span>Distribusi per Wilayah</span></div><span class="slot-tag">Realisasi</span></div>' +
+            '<div class="kd-card-body"><div class="pd-region-layout"><div class="pd-region-visual">' + PieChartComponent.renderSvg(an.regions, an.regionsTotal) + '</div><div class="pd-region-legend">' + regionLegendHtml + '</div></div></div></section>' +
+            '</div>' +
+
+            '<div class="pd-row3">' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('building') + '<span>Performa 14 Cabang</span></div>' +
+            '<div class="pd-head-controls">' +
+            '<div class="pd-inline-legend"><span class="pd-leg-item"><span class="pd-leg-swatch circle" style="background:#047F8C;"></span>≥75%</span><span class="pd-leg-item"><span class="pd-leg-swatch circle" style="background:#D95829;"></span>&lt;50%</span></div>' +
+            '<div class="pd-seg-switch">' +
+            '<button type="button" class="pd-seg-btn' + (branchSort === 'DESC' ? ' active' : '') + '" data-pd-bsort="DESC">Tertinggi</button>' +
+            '<button type="button" class="pd-seg-btn' + (branchSort === 'ASC' ? ' active' : '') + '" data-pd-bsort="ASC">Perhatian</button>' +
+            '</div></div></div>' +
+            '<div class="pd-branch-table-scroll"><table class="pd-mini-table"><thead><tr><th>#</th><th>KC / KCP</th><th class="pd-num-col">Tgt</th><th class="pd-num-col">Done</th><th class="pd-num-col">Sisa</th><th class="pd-num-col">Capaian</th></tr></thead><tbody>' + branchRowsHtml + '</tbody></table></div></section>' +
+
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('users') + '<span>Segmentasi Nasabah</span></div></div>' +
+            '<div class="kd-card-body"><div class="pd-seg-wrap"><div class="pd-seg-donut-host">' + PengkinianSvgCharts.renderSegmentDonut(seg) + '</div>' +
+            '<div class="pd-seg-tiles">' +
+            '<div class="pd-seg-tile hp-interactive" data-pd-tipe="Individu" data-tt-title="Nasabah Individu" data-tt-val="' + seg.individu + ' (' + seg.individuPct + '%)" data-tt-sub="Klik untuk filter tipe Individu"><div class="pd-seg-lbl">Individu</div><div class="pd-seg-val"><strong>' + seg.individu + '</strong><span>' + seg.individuPct + '%</span></div></div>' +
+            '<div class="pd-seg-tile corp hp-interactive" data-pd-tipe="Korporasi" data-tt-title="Nasabah Korporasi" data-tt-val="' + seg.corporate + ' (' + seg.corporatePct + '%)" data-tt-sub="Klik untuk filter tipe Korporasi"><div class="pd-seg-lbl">Korporasi</div><div class="pd-seg-val"><strong>' + seg.corporate + '</strong><span>' + seg.corporatePct + '%</span></div></div>' +
+            '</div>' +
+            '<div class="kd-hi-ratio-track" data-tt-title="Rasio Segmentasi" data-tt-val="Individu ' + seg.individuPct + '% vs Korporasi ' + seg.corporatePct + '%"><div class="kd-hi-ratio-seg-a" style="width:' + seg.individuPct + '%;"></div><div style="height:100%;background:var(--hibank-orange);border-radius:0 999px 999px 0;width:' + seg.corporatePct + '%;"></div></div>' +
+            '</div></div></section>' +
+
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('check-circle') + '<span>Capaian &amp; Selisih Triwulan</span></div><span class="slot-tag">Kumulatif Q1–Q4</span></div>' +
+            '<div class="kd-card-body"><div class="pd-q-unified-grid">' + unifiedQCardsHtml + '</div></div></section>' +
+            '</div></div>';
+
+          const mainHost = targetEl.querySelector('[data-pd-mainchart="1"]');
+          if (chartMode === 'QUARTER') {
+            cleanups.push(PengkinianSvgCharts.mountComboResponsive(mainHost, t));
+          } else {
+            cleanups.push(AreaLineChartComponent.mountResponsive(mainHost, an.timeline, uid));
+          }
+
+          const regSel = targetEl.querySelector('.pd-reg-filter');
+          if (regSel) regSel.addEventListener('change', function () { filters.region = regSel.value; renderFromStore(); });
+          const brSel = targetEl.querySelector('.pd-branch-filter');
+          if (brSel) brSel.addEventListener('change', function () { filters.branch = brSel.value; renderFromStore(); });
+          const tpSel = targetEl.querySelector('.pd-tipe-filter');
+          if (tpSel) tpSel.addEventListener('change', function () { filters.tipe = tpSel.value; renderFromStore(); });
+          const rkSel = targetEl.querySelector('.pd-risk-filter');
+          if (rkSel) rkSel.addEventListener('change', function () { filters.risiko = rkSel.value; renderFromStore(); });
+          const stSel = targetEl.querySelector('.pd-status-filter');
+          if (stSel) stSel.addEventListener('change', function () { filters.status = stSel.value; renderFromStore(); });
+          const resetBtn = targetEl.querySelector('.pd-reset-filters');
+          if (resetBtn) resetBtn.addEventListener('click', function () {
+            filters.region = 'ALL'; filters.branch = lockedBranch || 'ALL'; filters.tipe = 'ALL'; filters.risiko = 'ALL'; filters.status = 'ALL';
+            renderFromStore();
+          });
+
+          // Interactive click-to-filter bindings on Pie, Segment Donut/Tiles, KPIs, and Branch Rows
+          if (!lockedBranch) {
+            targetEl.querySelectorAll('[data-pie-key]').forEach(function (el) {
+              el.addEventListener('click', function () {
+                const k = el.getAttribute('data-pie-key');
+                filters.region = filters.region === k ? 'ALL' : k;
+                renderFromStore();
+              });
+            });
+            targetEl.querySelectorAll('[data-pd-row-branch]').forEach(function (tr) {
+              tr.addEventListener('click', function () {
+                const b = tr.getAttribute('data-pd-row-branch');
+                filters.branch = filters.branch === b ? 'ALL' : b;
+                renderFromStore();
+              });
+            });
+          }
+          targetEl.querySelectorAll('[data-pd-tipe]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const tp = el.getAttribute('data-pd-tipe');
+              filters.tipe = filters.tipe === tp ? 'ALL' : tp;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-pd-kpi-status]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const sk = el.getAttribute('data-pd-kpi-status');
+              filters.status = filters.status === sk ? 'ALL' : sk;
+              renderFromStore();
+            });
+          });
+
+          targetEl.querySelectorAll('[data-pd-cmode]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+              chartMode = btn.getAttribute('data-pd-cmode');
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-pd-bsort]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+              branchSort = btn.getAttribute('data-pd-bsort');
+              renderFromStore();
+            });
+          });
+
+          const refBtn = targetEl.querySelector('.pd-dash-refresh');
+          if (refBtn) refBtn.addEventListener('click', async () => {
+            refBtn.disabled = true;
+            const res = await this.store.ensureLoaded(ctx.token, true);
+            if (res && res.ok) { renderFromStore(); ctx.showToast('Dashboard Pengkinian Data berhasil disinkronkan.'); }
+            else { refBtn.disabled = false; ctx.showToast((res && res.message) || 'Gagal sinkronisasi.', true); }
+          });
+
+          const csvBtn = targetEl.querySelector('.pd-csv-btn');
+          if (csvBtn) csvBtn.addEventListener('click', () => this.store.downloadCsvReport('ALL', ctx.showToast));
+
+          const expTrig = targetEl.querySelector('.pd-export-trigger'), expMenu = targetEl.querySelector('.pd-export-menu');
+          if (expTrig && expMenu) {
+            expTrig.addEventListener('click', function (evt) {
+              evt.stopPropagation();
+              const isOpen = !expMenu.classList.contains('hidden');
+              expMenu.classList.toggle('hidden', isOpen);
+              expTrig.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+            });
+            expMenu.querySelectorAll('[data-pd-exp]').forEach(function (btn) {
+              btn.addEventListener('click', function (evt) {
+                evt.stopPropagation();
+                expMenu.classList.add('hidden');
+                expTrig.setAttribute('aria-expanded', 'false');
+                const fmt = btn.getAttribute('data-pd-exp');
+                if (fmt === 'html') {
+                  DashboardHtmlExporter.export({ storeKey: 'pengkinian', routeId: 'assign-PENGKINIAN_DATA-dashboard', title: 'Dashboard Pengkinian Data', fileBase: 'HiPortal_Dashboard_Pengkinian', user: ctx.user, showToast: ctx.showToast });
+                  return;
+                }
+                PengkinianSvgCharts.exportDashboard(fmt, an, ctx.showToast);
+              });
+            });
+            docClickHandler = function () {
+              if (!expMenu.classList.contains('hidden')) {
+                expMenu.classList.add('hidden');
+                expTrig.setAttribute('aria-expanded', 'false');
+              }
+            };
+            document.addEventListener('click', docClickHandler);
+          }
+        };
+
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Dashboard Pengkinian Data…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) {
+          targetEl.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat Dashboard Pengkinian Data.') + '</div>';
+          return;
+        }
+        renderFromStore();
+      }
+    }
+
+    class PengkinianExecutiveDetailsView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat rincian Pengkinian Data…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { targetEl.innerHTML = '<div class="shell-card">Gagal memuat detail Pengkinian Data.</div>'; return; }
+
+        const all = this.store.getRecords();
+        const branches = this.store.getConfig().branches || [];
+        let query = '', branchF = 'ALL', statusF = 'ALL', page = 1;
+        const pageSize = 8;
+
+        targetEl.innerHTML =
+          '<div class="exec-detail-card">' +
+          '<div class="slot-card-header" style="padding:10px 14px;"><div class="slot-card-title" style="font-size:13px;">' + iconSvg('database', 'icon-sm') + '<span>Daftar Detail Nasabah Pengkinian Data (' + all.length + ')</span></div>' +
+          '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:170px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input type="text" class="form-input with-left-icon pd-ed-search" placeholder="Cari ID, nama, cabang…" /></div>' +
+          '<select class="form-select pd-ed-branch"><option value="ALL">Semua Cabang</option>' + branches.map(function (b) { return '<option value="' + esc(b) + '">' + esc(b) + '</option>'; }).join('') + '</select>' +
+          '<select class="form-select pd-ed-status"><option value="ALL">Semua Status</option><option value="ACTIVE">Pending / Proses</option><option value="DONE">Selesai (Done)</option><option value="ADHOC">Ad-hoc</option></select></div></div>' +
+          '<div class="exec-detail-scroll"><table class="shell-table"><thead><tr><th>ID Nasabah</th><th>Cabang</th><th>Nasabah &amp; Tipe</th><th>Risiko</th><th>Alasan Pengkinian</th><th>P1 / P2 / P3</th><th>Status</th></tr></thead><tbody class="pd-ed-tbody"></tbody></table></div>' +
+          '<div class="exec-pager-bar"><span class="pd-ed-info">—</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary pd-ed-prev" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" class="btn-secondary pd-ed-next" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></div>';
+
+        const tbody = targetEl.querySelector('.pd-ed-tbody'), infoEl = targetEl.querySelector('.pd-ed-info');
+        const tableEl = targetEl.querySelector('.exec-detail-scroll .shell-table');
+        const prevBtn = targetEl.querySelector('.pd-ed-prev'), nextBtn = targetEl.querySelector('.pd-ed-next');
+
+        const renderPage = () => {
+          const filtered = HiPortal.core.PengkinianAnalyticsEngine.filterAndSortQueue(all, branchF, statusF, query);
+          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          if (page > totalPages) page = totalPages;
+          const start = (page - 1) * pageSize;
+          const slice = filtered.slice(start, start + pageSize);
+          if (tableEl) tableEl.classList.toggle('exec-fill-8', slice.length === pageSize);
+
+          tbody.innerHTML = slice.length
+            ? slice.map(function (r) {
+                const riskCls = r.risiko === 'High' ? 'pd-risk-high' : r.risiko === 'Medium' ? 'pd-risk-med' : 'pd-risk-low';
+                const stCls = r.status === 'Done' ? 'role-pill-ADMIN' : r.status === 'In Progress' ? 'role-pill-REVIEWER' : 'role-pill-MAKER';
+                return '<tr><td class="kores-log-id" style="white-space:nowrap;">' + esc(r.id) + (r.isAdhoc ? '<div><span class="pd-adhoc-tag">Ad-hoc</span></div>' : '') + '</td>' +
+                  '<td style="font-weight:600;font-size:12px;">' + esc(r.cabang) + '</td>' +
+                  '<td><strong>' + esc(r.nama) + '</strong><div style="font-size:11px;color:var(--hibank-ink-subtle);">' + esc(r.identitas) + ' · ' + esc(r.tipe) + '</div></td>' +
+                  '<td><span class="pd-risk-pill ' + riskCls + '">' + esc(r.risiko) + '</span></td>' +
+                  '<td style="font-size:12px;color:var(--hibank-ink-muted);max-width:210px;">' + esc(r.alasan) + '</td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11px;white-space:nowrap;">P1:' + esc(r.p1 === 'Contactable' ? 'OK' : r.p1 === 'Uncontactable' ? 'X' : '-') + ' · P2:' + esc(r.p2 === 'Contactable' ? 'OK' : r.p2 === 'Uncontactable' ? 'X' : '-') + ' · P3:' + esc(r.p3 === 'Contactable' ? 'OK' : r.p3 === 'Uncontactable' ? 'X' : '-') + '</td>' +
+                  '<td><span class="role-pill ' + stCls + '">' + esc(r.status) + '</span></td></tr>';
+              }).join('')
+            : '<tr><td colspan="7" class="shell-table-empty">Tidak ada data nasabah yang sesuai filter.</td></tr>';
+
+          infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' nasabah · Halaman ' + page + '/' + totalPages;
+          prevBtn.disabled = page <= 1;
+          nextBtn.disabled = page >= totalPages;
+        };
+
+        renderPage();
+        targetEl.querySelector('.pd-ed-search').addEventListener('input', function (e) { query = e.target.value; page = 1; renderPage(); });
+        targetEl.querySelector('.pd-ed-branch').addEventListener('change', function (e) { branchF = e.target.value; page = 1; renderPage(); });
+        targetEl.querySelector('.pd-ed-status').addEventListener('change', function (e) { statusF = e.target.value; page = 1; renderPage(); });
+        prevBtn.addEventListener('click', function () { if (page > 1) { page--; renderPage(); } });
+        nextBtn.addEventListener('click', function () { page++; renderPage(); });
+      }
+    }
+
+    const store = HiPortal.stores.pengkinian;
+    const dashView = new PengkinianDashboardView(store);
+    const execDetView = new PengkinianExecutiveDetailsView(store);
+    HiPortal.views.pengkinianDashboard = dashView;
+    HiPortal.views.pengkinianExecDetails = execDetView;
+
+    global.PortalModules.register('assign-PENGKINIAN_DATA-dashboard', function (ctx) { return dashView.mount(ctx.container, ctx); });
+    global.PortalModules.register('exec-slot-PENGKINIAN_DATA', function (ctx) { return dashView.mount(ctx.container, ctx); });
+    global.PortalModules.register('exec-detail-PENGKINIAN_DATA', function (ctx) { return execDetView.mount(ctx.container, ctx); });
+  })(window);
+</script>

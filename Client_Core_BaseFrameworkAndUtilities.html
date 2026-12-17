@@ -1,0 +1,499 @@
+<script>
+  /**
+   * Client_Core_BaseFrameworkAndUtilities.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Core Client-Side Framework Primitives
+   * - SafeStorage: localStorage wrapper with in-memory fallback
+   * - GasRpcClient: Promise-based google.script.run transport
+   * - PortalEventBus: Pub/Sub event bus across stores and views
+   * - BaseClientStore: Reusable OOP Store base class (in-memory cache, request deduplication, write-through)
+   * - IconRegistry: Naked Inline SVG icons
+   * - HibankLogoSvg: Full official hibank — A MEMBER OF BNI GROUP vector logo
+   * - DomHelper: Escaping, Indonesian number formatting, access pill helpers
+   * - ModuleRegistry: Route & Executive slot plug-in registry
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = (global.HiPortal = global.HiPortal || {
+      core: {},
+      charts: {},
+      stores: {},
+      views: {},
+      app: null
+    });
+
+    const STORAGE_KEYS = Object.freeze({
+      SESSION_TOKEN: 'hiportal_session_token_v3',
+      SIDEBAR_CLOSED: 'hiportal_sidebar_closed_v3',
+      THEME: 'hiportal_theme_v1'
+    });
+
+    class SafeStorage {
+      static _mem = {};
+      static get(key) {
+        try { return global.localStorage.getItem(key); }
+        catch (e) { return Object.prototype.hasOwnProperty.call(SafeStorage._mem, key) ? SafeStorage._mem[key] : null; }
+      }
+      static set(key, value) {
+        try { global.localStorage.setItem(key, String(value)); }
+        catch (e) { SafeStorage._mem[key] = String(value); }
+      }
+      static remove(key) {
+        try { global.localStorage.removeItem(key); }
+        catch (e) { delete SafeStorage._mem[key]; }
+      }
+    }
+
+    class GasRpcClient {
+      static call(methodName) {
+        const args = Array.prototype.slice.call(arguments, 1);
+        return new Promise(function (resolve, reject) {
+          if (typeof global.google === 'undefined' || !global.google.script || !global.google.script.run) {
+            reject(new Error('Google Apps Script runtime (google.script.run) is not available.'));
+            return;
+          }
+          const runner = global.google.script.run
+            .withSuccessHandler(resolve)
+            .withFailureHandler(function (err) {
+              reject(new Error((err && err.message) || 'Server request failed.'));
+            });
+          if (typeof runner[methodName] !== 'function') {
+            reject(new Error('Unknown server method: ' + methodName));
+            return;
+          }
+          runner[methodName].apply(runner, args);
+        });
+      }
+    }
+
+    class PortalEventBus {
+      constructor() {
+        this._listeners = Object.create(null);
+      }
+      on(event, fn) {
+        if (!this._listeners[event]) this._listeners[event] = [];
+        this._listeners[event].push(fn);
+        return () => this.off(event, fn);
+      }
+      off(event, fn) {
+        if (!this._listeners[event]) return;
+        this._listeners[event] = this._listeners[event].filter(function (cb) { return cb !== fn; });
+      }
+      emit(event, payload) {
+        (this._listeners[event] || []).forEach(function (cb) {
+          try { cb(payload); } catch (err) { console.error('[EventBus:' + event + ']', err); }
+        });
+      }
+    }
+
+    /**
+     * Reusable OOP Store Base Class:
+     * - Keeps fetched module bundles in browser RAM (eliminates repeated GAS RPC latency!)
+     * - Deduplicates concurrent fetches via `_inflight` promise
+     * - Supports instant write-through local patching + explicit `forceRefresh`
+     */
+    class BaseClientStore {
+      constructor(name, ttlMs) {
+        this.name = name;
+        this.ttlMs = ttlMs || 10 * 60 * 1000; // 10 minutes default session cache
+        this.data = null;
+        this.loadedAt = 0;
+        this._inflight = null;
+        this._subscribers = new Set();
+      }
+
+      isFresh() {
+        return Boolean(this.data) && (Date.now() - this.loadedAt) < this.ttlMs;
+      }
+
+      subscribe(fn) {
+        this._subscribers.add(fn);
+        return () => this._subscribers.delete(fn);
+      }
+
+      notify() {
+        this._subscribers.forEach((fn) => {
+          try { fn(this.data); } catch (err) { console.error('[Store:' + this.name + ']', err); }
+        });
+      }
+
+      setData(nextData) {
+        this.data = nextData;
+        this.loadedAt = Date.now();
+        this.notify();
+      }
+
+      clear() {
+        this.data = null;
+        this.loadedAt = 0;
+        this._inflight = null;
+        this.notify();
+      }
+
+      async fetchFromServer(_token) {
+        throw new Error('Subclass must implement fetchFromServer(token)');
+      }
+
+      async ensureLoaded(token, forceRefresh) {
+        if (!forceRefresh && this.isFresh()) return this.data;
+        if (!forceRefresh && this._inflight) return this._inflight;
+
+        const self = this;
+        this._inflight = (async function () {
+          try {
+            const res = await self.fetchFromServer(token);
+            if (res && res.ok) {
+              self.setData(res);
+            }
+            return res;
+          } finally {
+            self._inflight = null;
+          }
+        })();
+
+        return this._inflight;
+      }
+    }
+
+    class IconRegistry {
+      static PATHS = {
+        'panel-left-close': '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><polyline points="16 15 13 12 16 9"/>',
+        'panel-left-open': '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><polyline points="14 9 17 12 14 15"/>',
+        'chevron-down': '<polyline points="6 9 12 15 18 9"/>',
+        'log-out': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+        'settings': '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+        'key': '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
+        'user': '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+        'users': '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+        'user-plus': '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>',
+        'lock': '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+        'eye': '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+        'eye-off': '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/>',
+        'alert-circle': '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+        'x': '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+        'search': '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+        'refresh-cw': '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
+        'trash-2': '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>',
+        'power': '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+        'sliders': '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+        'layout-dashboard': '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+        'trending-up': '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>',
+        'shield-check': '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>',
+        'pie-chart': '<path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>',
+        'clipboard-list': '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/>',
+        'check-circle': '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+        'file-search': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><circle cx="11.5" cy="14.5" r="2.5"/><line x1="13.3" y1="16.3" x2="15.5" y2="18.5"/>',
+        'file-text': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/>',
+        'mail': '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>',
+        'pause-circle': '<circle cx="12" cy="12" r="10"/><line x1="10" y1="15" x2="10" y2="9"/><line x1="14" y1="15" x2="14" y2="9"/>',
+        'banknote': '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>',
+        'globe': '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+        'rotate-ccw': '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+        'history': '<path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><polyline points="12 7 12 12 16 14"/>',
+        'briefcase': '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
+        'file-plus': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/>',
+        'database': '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+        'send': '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+        'edit-3': '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+        'bar-chart-2': '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+        'clock': '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+        'layers': '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+        'sun': '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
+        'moon': '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+        'download': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+        'arrow-down': '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
+        'arrow-up': '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
+        'inbox': '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+        'phone-outgoing': '<polyline points="23 7 23 1 17 1"/><line x1="16" y1="8" x2="23" y2="1"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+        'zap': '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+        'building': '<rect x="4" y="2" width="16" height="20" rx="2"/><line x1="9" y1="22" x2="9" y2="22.01"/><line x1="15" y1="22" x2="15" y2="22.01"/><line x1="9" y1="6" x2="9" y2="6.01"/><line x1="15" y1="6" x2="15" y2="6.01"/><line x1="9" y1="10" x2="9" y2="10.01"/><line x1="15" y1="10" x2="15" y2="10.01"/><line x1="9" y1="14" x2="9" y2="14.01"/><line x1="15" y1="14" x2="15" y2="14.01"/><path d="M10 22v-4h4v4"/>',
+        'external-link': '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+        'copy': '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+        'upload': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+        'scissors': '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/>',
+        'code': '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+        'filter': '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+        'shield': '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+        'folder': '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>'
+      };
+
+      static svg(name, extraClass) {
+        const paths = IconRegistry.PATHS[name] || IconRegistry.PATHS['layers'];
+        const cls = extraClass ? 'icon ' + extraClass : 'icon';
+        return '<svg class="' + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + paths + '</svg>';
+      }
+    }
+
+    class HibankLogoSvg {
+      static FULL_MARKUP =
+        '<svg class="brand-logo-svg" viewBox="0 0 508 248" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="hibank — A Member of BNI Group">' +
+        '<circle cx="30.5" cy="30.5" r="29" fill="#D95829"/>' +
+        '<circle cx="109" cy="30.5" r="29" fill="#047F8C"/>' +
+        '<circle cx="30.5" cy="106.5" r="29" fill="#D95829"/>' +
+        '<circle cx="109" cy="106.5" r="29" fill="#D95829"/>' +
+        '<circle cx="30.5" cy="183" r="29" fill="#D95829"/>' +
+        '<circle cx="109" cy="183" r="29" fill="#D95829"/>' +
+        '<path d="M179 139h16v28.2c3.8-5.6 9.6-8.4 16.5-8.4 10.9 0 17.5 7.4 17.5 20.2V211h-16v-29.2c0-6.2-3.1-9.8-8.7-9.8-5.7 0-9.3 3.9-9.3 10.6V211h-16V139z" fill="#047F8C"/>' +
+        '<circle cx="247.5" cy="147.5" r="9.5" fill="#047F8C"/>' +
+        '<rect x="239.5" y="160.5" width="16" height="50.5" fill="#047F8C"/>' +
+        '<rect x="272" y="139" width="9.2" height="72" fill="#047F8C"/>' +
+        '<circle cx="298" cy="185.5" r="21.5" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+        '<circle cx="358" cy="185.5" r="21.5" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+        '<rect x="374.9" y="160" width="9.2" height="51" fill="#047F8C"/>' +
+        '<rect x="398.5" y="160" width="9.2" height="51" fill="#047F8C"/>' +
+        '<path d="M403.1 181 A17.65 17.65 0 0 1 438.4 181 V211" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+        '<path d="M458 139h9.2v43.5L491 160h12l-25.5 24L503 211h-12.2l-23.6-25.2V211H458V139z" fill="#047F8C"/>' +
+        '<text x="179" y="242" textLength="324" lengthAdjust="spacing" font-family="\'Plus Jakarta Sans\',\'Segoe UI\',Arial,sans-serif" font-size="21" font-weight="600" fill="#444C4E">A MEMBER OF BNI GROUP</text>' +
+        '</svg>';
+
+      /** Compact brand mark (the 6 official dots only) for the collapsed icon rail. */
+      static MARK_MARKUP =
+        '<svg class="brand-mark-svg" viewBox="0 0 140 214" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="hibank">' +
+        '<circle cx="30.5" cy="30.5" r="29" fill="#D95829"/>' +
+        '<circle cx="109" cy="30.5" r="29" fill="#047F8C"/>' +
+        '<circle cx="30.5" cy="106.5" r="29" fill="#D95829"/>' +
+        '<circle cx="109" cy="106.5" r="29" fill="#D95829"/>' +
+        '<circle cx="30.5" cy="183" r="29" fill="#D95829"/>' +
+        '<circle cx="109" cy="183" r="29" fill="#D95829"/>' +
+        '</svg>';
+
+      static applyToSlots(slots, customLogoUrl) {
+        (slots || []).forEach(function (slot) {
+          if (!slot) return;
+          slot.innerHTML = customLogoUrl
+            ? '<img src="' + DomHelper.escapeHtml(customLogoUrl) + '" alt="PT Bank Hibank Indonesia logo" class="brand-logo-img" />'
+            : HibankLogoSvg.FULL_MARKUP;
+        });
+      }
+    }
+
+    class DomHelper {
+      /**
+       * Shortens a list label so a badge never grows across the whole card.
+       * e.g. (['05/11 (1)', '10/11 (1)', ...12 items], 2) -> { short: '05/11 (1) · 10/11 (1) · +10 lainnya', full: '...' }
+       */
+      static summarizeList(items, maxVisible) {
+        const list = Array.isArray(items) ? items : [];
+        const limit = Math.max(1, Number(maxVisible) || 2);
+        const full = list.join(' · ');
+        if (list.length <= limit) return { short: full, full: full, hidden: 0 };
+        const hidden = list.length - limit;
+        return { short: list.slice(0, limit).join(' · ') + ' · +' + hidden + ' lainnya', full: full, hidden: hidden };
+      }
+
+      static escapeHtml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      static xmlEsc(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+      }
+
+      static formatIdDecimal(num) {
+        return Number(num || 0).toFixed(1).replace('.', ',');
+      }
+
+      static todayIso() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      }
+
+      static formatLocalWibStamp() {
+        const d = new Date();
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const p = function (n) { return String(n).padStart(2, '0'); };
+        return p(d.getDate()) + ' ' + months[d.getMonth()] + ' ' + d.getFullYear() + ', ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ' WIB';
+      }
+
+      static formatExportTimestamp() {
+        const d = new Date();
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const p = function (n) { return String(n).padStart(2, '0'); };
+        return p(d.getDate()) + ' ' + months[d.getMonth()] + ' ' + d.getFullYear() + ', ' +
+          p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + ' WIB';
+      }
+
+      static formatFileTimestamp() {
+        const d = new Date();
+        const p = function (n) { return String(n).padStart(2, '0'); };
+        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '_' +
+          p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+      }
+
+      static getAvatarColorClass(seed) {
+        const s = String(seed || 'hiportal').toLowerCase();
+        let hash = 0;
+        for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+        return 'av-c' + (Math.abs(hash) % 8);
+      }
+
+      static formatRoleShort(role) {
+        const map = { ADMIN: 'Admin', EXECUTIVE: 'Executive', MAKER: 'Maker', REVIEWER: 'Reviewer', DASHBOARD: 'View Only', VIEW: 'View Only', KANTOR_CABANG: 'Kantor Cabang' };
+        return map[role] || role;
+      }
+
+      static getRolePillClass(role) {
+        const map = {
+          ADMIN: 'role-pill-ADMIN',
+          EXECUTIVE: 'role-pill-EXECUTIVE',
+          MAKER: 'role-pill-MAKER',
+          REVIEWER: 'role-pill-REVIEWER',
+          KANTOR_CABANG: 'role-pill-KANTOR_CABANG',
+          VIEW: 'role-pill-VIEW',
+          DASHBOARD: 'role-pill-VIEW'
+        };
+        return map[role] || 'role-pill-NONE';
+      }
+
+      static userHasRoleAnywhere(user, roleKey) {
+        if (user.accessType === 'ADMIN') return true;
+        if (user.accessType !== 'STAFF') return false;
+        const map = user.assignments || {};
+        return Object.keys(map).some(function (k) { return (map[k] || []).indexOf(roleKey) !== -1; });
+      }
+
+      static renderUserAccessPills(user, catalog) {
+        if (user.accessType === 'ADMIN') return '<span class="role-pill role-pill-ADMIN">Admin · Full Access</span>';
+        if (user.accessType === 'EXECUTIVE') return '<span class="role-pill role-pill-EXECUTIVE">Executive · Dashboard Only (All 7)</span>';
+        const map = user.assignments || {};
+        if (!Object.keys(map).length) return '<span class="role-pill role-pill-NONE">Unassigned</span>';
+        const pills = [];
+        (catalog || []).forEach(function (def) {
+          const roles = map[def.id];
+          if (!roles || !roles.length) return;
+          roles.forEach(function (r) {
+            const cls = DomHelper.getRolePillClass(r);
+            const rLbl = def.branchMakerMode && r === 'REVIEWER' ? 'Review' : DomHelper.formatRoleShort(r);
+            pills.push('<span class="role-pill ' + cls + '">' + DomHelper.escapeHtml(def.shortName) + ' · ' + DomHelper.escapeHtml(rLbl) + '</span>');
+          });
+        });
+        if (user.branchScope) {
+          pills.push('<span class="role-pill role-pill-KANTOR_CABANG">' + DomHelper.escapeHtml(user.branchScope) + '</span>');
+        }
+        return pills.join('') || '<span class="role-pill role-pill-NONE">Unassigned</span>';
+      }
+
+      static formatTopbarRoleSubtitle(user) {
+        if (user.accessType === 'ADMIN') return 'Admin · Full Access';
+        if (user.accessType === 'EXECUTIVE') return 'Executive · Dashboard Only';
+        if (user.branchScope) return 'Cabang · ' + user.branchScope;
+        const count = Object.keys(user.assignments || {}).length;
+        if (!count) return 'Pending Assignment';
+        return count + (count === 1 ? ' Assignment' : ' Assignments');
+      }
+    }
+
+    /**
+     * Global Floating Interactive Chart Tooltip (Desktop hover + Mobile/Tablet tap)
+     * Attach via InteractiveTooltip.bindContainer(rootEl) on any dashboard container.
+     * Any element with data-tt-title / data-tt-val / data-tt-sub triggers a crisp clamped tooltip.
+     */
+    class InteractiveTooltip {
+      static _el() { return document.getElementById('hpChartTooltip'); }
+
+      static show(clientX, clientY, title, val, sub) {
+        const tip = InteractiveTooltip._el();
+        if (!tip) return;
+        const esc = DomHelper.escapeHtml;
+        tip.innerHTML =
+          (title ? '<div class="hp-tt-title">' + esc(title) + '</div>' : '') +
+          (val ? '<div class="hp-tt-val">' + esc(val) + '</div>' : '') +
+          (sub ? '<div class="hp-tt-sub">' + esc(sub) + '</div>' : '');
+        tip.classList.remove('hidden');
+        const tw = tip.offsetWidth || 200;
+        const th = tip.offsetHeight || 64;
+        const vw = global.innerWidth || 1200;
+        const vh = global.innerHeight || 800;
+        let x = clientX + 14;
+        let y = clientY - th - 12;
+        if (x + tw + 12 > vw) x = Math.max(10, clientX - tw - 14);
+        if (y < 10) y = Math.min(vh - th - 10, clientY + 18);
+        tip.style.left = Math.round(x) + 'px';
+        tip.style.top = Math.round(y) + 'px';
+      }
+
+      static hide() {
+        const tip = InteractiveTooltip._el();
+        if (tip) tip.classList.add('hidden');
+      }
+
+      static bindContainer(rootEl) {
+        if (!rootEl || rootEl.dataset.ttBound === '1') return;
+        rootEl.dataset.ttBound = '1';
+        const findTarget = function (ev) {
+          return ev.target && ev.target.closest ? ev.target.closest('[data-tt-title]') : null;
+        };
+        rootEl.addEventListener('mousemove', function (ev) {
+          const hit = findTarget(ev);
+          if (!hit) { InteractiveTooltip.hide(); return; }
+          InteractiveTooltip.show(
+            ev.clientX,
+            ev.clientY,
+            hit.getAttribute('data-tt-title') || '',
+            hit.getAttribute('data-tt-val') || '',
+            hit.getAttribute('data-tt-sub') || ''
+          );
+        });
+        rootEl.addEventListener('mouseleave', function () {
+          InteractiveTooltip.hide();
+        });
+        rootEl.addEventListener('touchstart', function (ev) {
+          const hit = findTarget(ev);
+          if (!hit) { InteractiveTooltip.hide(); return; }
+          const t = ev.touches && ev.touches[0];
+          if (!t) return;
+          InteractiveTooltip.show(
+            t.clientX,
+            t.clientY,
+            hit.getAttribute('data-tt-title') || '',
+            hit.getAttribute('data-tt-val') || '',
+            hit.getAttribute('data-tt-sub') || ''
+          );
+          setTimeout(InteractiveTooltip.hide, 2800);
+        }, { passive: true });
+      }
+    }
+
+    class ModuleRegistry {
+      constructor() {
+        this._map = Object.create(null);
+      }
+      register(slotId, renderFn) {
+        if (typeof slotId === 'string' && typeof renderFn === 'function') this._map[slotId] = renderFn;
+      }
+      has(slotId) {
+        return typeof this._map[slotId] === 'function';
+      }
+      render(slotId, context) {
+        return this._map[slotId](context);
+      }
+    }
+
+    const registry = new ModuleRegistry();
+    const events = new PortalEventBus();
+
+    HiPortal.core = {
+      STORAGE_KEYS: STORAGE_KEYS,
+      SafeStorage: SafeStorage,
+      GasRpcClient: GasRpcClient,
+      PortalEventBus: PortalEventBus,
+      BaseClientStore: BaseClientStore,
+      IconRegistry: IconRegistry,
+      HibankLogoSvg: HibankLogoSvg,
+      DomHelper: DomHelper,
+      InteractiveTooltip: InteractiveTooltip,
+      ModuleRegistry: ModuleRegistry,
+      events: events,
+      modules: registry
+    };
+
+    // Compatibility alias for plug-in modules
+    global.PortalModules = registry;
+  })(window);
+</script>

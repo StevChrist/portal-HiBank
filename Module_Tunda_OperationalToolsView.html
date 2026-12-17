@@ -1,0 +1,1079 @@
+<script>
+  /**
+   * Module_Tunda_OperationalToolsView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.1.0 OOP Architecture)
+   *
+   * OOP Role: Complete 9 Operational Menus for Assignment "Tunda" (hiTunda / IASC):
+   * 1. assign-TUNDA-aging        — Monitoring Aging (6-bucket Aging, Cohort & 8-row Table)
+   * 2. assign-TUNDA-cari-ba      — Cari & Split BA (Maker: Gmail IASC Manual + Auto-Download/Watchdog)
+   * 3. assign-TUNDA-log-dwh      — Log & Lookup DWH (Maker: source_data.csv Auto-Lookup & Kertas Kerja)
+   * 4. assign-TUNDA-laporan-csv  — Buat Laporan & CSV (Maker: Register BMKPT/MIUKK + Docs & Laporan_Tunda.csv)
+   * 5. assign-TUNDA-rename-ba    — Rename Berkas BA (Maker: Fuzzy Match & Batch Rename Drive)
+   * 6. assign-TUNDA-pdf-tools    — Alat Manajemen PDF (Maker: Merge, Split & Compress PDF via lazy pdf-lib + Drive)
+   * 7. assign-TUNDA-reviewer     — Workspace Reviewer (Reviewer: Split-Screen Docs/BA & Log_Review_Revisi)
+   * 8. assign-TUNDA-xml-goaml    — XML goAML & Editor (Maker & Reviewer: goAML v5.0.2 Generator + Line Editor)
+   * 9. assign-TUNDA-library      — Library (All Roles: Database, Drive Folders, Templates & SOP Step 1–7)
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, GasRpcClient, TundaAnalyticsEngine } = HiPortal.core;
+
+    function triggerDownloadText(filename, content, mime) {
+      const blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 350);
+    }
+
+    async function ensurePdfLibLoaded() {
+      if (global.PDFLib) return global.PDFLib;
+      return new Promise(function (resolve, reject) {
+        const s = document.createElement('script');
+        s.src = 'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+        s.onload = function () { resolve(global.PDFLib); };
+        s.onerror = function () { reject(new Error('Gagal memuat pustaka pdf-lib dari CDN.')); };
+        document.head.appendChild(s);
+      });
+    }
+
+    async function ensureStoreLoaded(store, ctx, loadingText) {
+      if (!store.isFresh()) {
+        ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>' + DomHelper.escapeHtml(loadingText || 'Memuat data Tunda…') + '</span></div>';
+      }
+      const res = await store.ensureLoaded(ctx.token, false);
+      if (!res || !res.ok) {
+        ctx.container.innerHTML = '<div class="shell-card">' + DomHelper.escapeHtml((res && res.message) || 'Gagal memuat modul Tunda.') + '</div>';
+        return false;
+      }
+      return true;
+    }
+
+    /* ==================== 1. MONITORING AGING ==================== */
+    class TundaMonitoringAgingView {
+      constructor(store) { this.store = store; }
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat Monitoring Aging Tunda…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        let agingF = 'ALL', modusF = 'ALL', saldoF = 'ALL', query = '', page = 1;
+        const pageSize = 8;
+
+        const render = () => {
+          const an = this.store.getAnalytics({ period: 'ALL', aging: agingF, modus: modusF, saldoTier: saldoF });
+          const allAn = this.store.getAnalytics({ period: 'ALL' });
+          const k = an.kpis;
+          const agingCards = allAn.agingSummary.map(function (b) {
+            const active = agingF === b.key;
+            return '<div class="shell-card kpi-card hp-interactive" data-ag-card="' + esc(b.key) + '" style="padding:12px 14px;border-left:4px solid ' + b.color + ';' + (active ? 'background:var(--hibank-orange-soft);' : '') + '">' +
+              '<div class="kpi-card-top"><span class="kpi-label">' + esc(b.label) + '</span><span class="slot-tag">' + b.pct + '%</span></div>' +
+              '<div class="kpi-val" style="font-size:20px;">' + b.rekening + ' <span style="font-size:11px;font-weight:600;color:var(--hibank-ink-muted);">Rek</span></div>' +
+              '<div class="kpi-sub">' + b.cif + ' CIF Unik</div></div>';
+          }).join('');
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Monitoring Aging &amp; Cohort Penundaan</h1><p>Pemantauan usia rekening sejak tanggal pembukaan hingga penundaan transaksi IASC serta profil rekening High-Value (&gt; Rp 10 Juta).</p></div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" id="agCsvBtn" class="btn-secondary">' + iconSvg('download', 'icon-sm') + '<span>Unduh CSV</span></button>' +
+            '<button type="button" id="agRefBtn" class="topbar-icon-btn" title="Sinkron ulang">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
+            '<div class="kpi-grid cols-6" style="gap:10px;">' + agingCards + '</div>' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('clock') + '<span>Daftar Nasabah &amp; Umur Rekening (' + k.totalNorek + ' Rekening · ' + esc(TundaAnalyticsEngine.formatRpShort(k.totalSaldo)) + ')</span></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:180px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="agSearch" type="text" class="form-input with-left-icon" placeholder="Cari nama, CIF, norek…" value="' + esc(query) + '" /></div>' +
+            '<select id="agAgingSel" class="form-select"><option value="ALL">Semua Aging</option>' + TundaAnalyticsEngine.AGING_ORDER.map(function (a) { return '<option value="' + esc(a) + '"' + (agingF === a ? ' selected' : '') + '>' + esc(TundaAnalyticsEngine.AGING_SHORT[a]) + '</option>'; }).join('') + '</select>' +
+            '<select id="agSaldoSel" class="form-select"><option value="ALL"' + (saldoF === 'ALL' ? ' selected' : '') + '>Semua Saldo</option><option value="GT10M"' + (saldoF === 'GT10M' ? ' selected' : '') + '>&gt; Rp 10 Juta</option></select></div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>Nasabah &amp; CIF</th><th>No. Rekening</th><th>Cabang</th><th>Tgl Buka → Tunda</th><th>Bucket Aging</th><th>Modus</th><th style="text-align:right;">Saldo Akhir</th></tr></thead><tbody id="agTbody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="agPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="agPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="agNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
+
+          const renderRows = () => {
+            const q = query.trim().toLowerCase();
+            const list = an.filteredRecords.filter(function (r) {
+              return !q || (r.nama + ' ' + r.cif + ' ' + r.norek + ' ' + r.cabang + ' ' + r.modus).toLowerCase().indexOf(q) !== -1;
+            });
+            const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+            if (page > totalPages) page = totalPages;
+            const start = (page - 1) * pageSize;
+            const slice = list.slice(start, start + pageSize);
+            ctx.container.querySelector('#agTbody').innerHTML = slice.length
+              ? slice.map(function (r) {
+                  const agCls = r.aging === '1. <= 1 hari' ? 'td-aging-crit' : r.aging === '2. 2 - 7 hari' ? 'td-aging-warn' : 'td-aging-ok';
+                  return '<tr><td><strong>' + esc(r.nama) + '</strong><div style="font-family:var(--font-mono);font-size:11px;color:var(--hibank-ink-subtle);">CIF ' + esc(r.cif) + '</div></td>' +
+                    '<td style="font-family:var(--font-mono);font-size:11.5px;">' + esc(r.norek) + '</td>' +
+                    '<td style="font-size:12px;">' + esc(r.cabang) + '</td>' +
+                    '<td style="font-family:var(--font-mono);font-size:11px;white-space:nowrap;">' + esc(r.bukaDisplay || '—') + ' → ' + esc(r.tglTundaDisplay) + '</td>' +
+                    '<td><span class="td-aging-pill ' + agCls + '">' + esc(TundaAnalyticsEngine.AGING_SHORT[r.aging] || r.aging) + '</span></td>' +
+                    '<td style="font-size:12px;">' + esc(r.modus) + '</td>' +
+                    '<td style="text-align:right;font-family:var(--font-mono);font-weight:700;white-space:nowrap;">' + esc(TundaAnalyticsEngine.formatRp(r.saldo)) + '</td></tr>';
+                }).join('')
+              : '<tr><td colspan="7" class="shell-table-empty">Tidak ada data rekening yang cocok.</td></tr>';
+            ctx.container.querySelector('#agPagerInfo').textContent = 'Menampilkan ' + (list.length ? start + 1 : 0) + '–' + Math.min(list.length, start + pageSize) + ' dari ' + list.length + ' rekening · Halaman ' + page + '/' + totalPages;
+            ctx.container.querySelector('#agPrev').disabled = page <= 1;
+            ctx.container.querySelector('#agNext').disabled = page >= totalPages;
+          };
+
+          renderRows();
+          ctx.container.querySelectorAll('[data-ag-card]').forEach(function (c) {
+            c.addEventListener('click', function () {
+              const kVal = c.getAttribute('data-ag-card');
+              agingF = agingF === kVal ? 'ALL' : kVal; page = 1; render();
+            });
+          });
+          ctx.container.querySelector('#agSearch').addEventListener('input', function (e) { query = e.target.value; page = 1; renderRows(); });
+          ctx.container.querySelector('#agAgingSel').addEventListener('change', function (e) { agingF = e.target.value; page = 1; render(); });
+          ctx.container.querySelector('#agSaldoSel').addEventListener('change', function (e) { saldoF = e.target.value; page = 1; render(); });
+          ctx.container.querySelector('#agPrev').addEventListener('click', function () { if (page > 1) { page--; renderRows(); } });
+          ctx.container.querySelector('#agNext').addEventListener('click', function () { page++; renderRows(); });
+          ctx.container.querySelector('#agCsvBtn').addEventListener('click', () => this.store.downloadCsv(an.filteredRecords, 'Aging', ctx.showToast));
+          ctx.container.querySelector('#agRefBtn').addEventListener('click', async () => { await this.store.ensureLoaded(ctx.token, true); render(); ctx.showToast('Monitoring Aging disinkronkan.'); });
+        };
+        render();
+      }
+    }
+
+    /* ==================== 2. BERITA ACARA (SHARED GMAIL -> DRIVE PDF) ==================== */
+    class TundaBeritaAcaraView {
+      constructor(store) { this.store = store; }
+
+      formatSize(kb) {
+        const n = Number(kb) || 0;
+        if (n >= 1024) return (n / 1024).toFixed(1).replace('.', ',') + ' MB';
+        return n + ' KB';
+      }
+
+      getCategoryPillClass(kat) {
+        if (kat === 'BA Penundaan IASC') return 'role-pill-KANTOR_CABANG';
+        if (kat === 'BA Penundaan Eksternal') return 'role-pill-VIEW';
+        if (kat === 'BA Pemblokiran') return 'role-pill-REVIEWER';
+        if (kat === 'BA Henti Sementara') return 'role-pill-MAKER';
+        return 'role-pill-NONE';
+      }
+
+      triggerBase64PdfDownload(fileName, base64Data) {
+        const binStr = global.atob(base64Data);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        const blob = new Blob([bytes], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName || 'Berita_Acara.pdf';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 400);
+      }
+
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat Daftar Berita Acara…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        let query = '';
+        let catFilter = 'ALL';
+        let page = 1;
+        let isSyncing = false;
+        const pageSize = 8;
+
+        const openPreviewModal = (it) => {
+          const hasDriveFile = Boolean(it.driveFileId);
+          const previewSrc = hasDriveFile ? ('https://drive.google.com/file/d/' + it.driveFileId + '/preview') : '';
+          const openUrl = hasDriveFile ? ('https://drive.google.com/file/d/' + it.driveFileId + '/view') : (it.previewUrl || this.store.getBeritaAcaraFolderUrl());
+          ctx.openModal({
+            icon: 'file-text',
+            title: 'Preview PDF · ' + it.namaFile,
+            wide: true,
+            bodyHtml:
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--hibank-surface-alt);border:1px solid var(--hibank-border);font-size:12px;">' +
+              '<div><strong>' + esc(it.namaBeritaAcara) + '</strong><div style="font-size:11px;color:var(--hibank-ink-muted);margin-top:2px;">' + esc(it.subjekEmail) + '</div></div>' +
+              '<div style="display:flex;align-items:center;gap:6px;"><span class="role-pill ' + this.getCategoryPillClass(it.kategori) + '">' + esc(it.kategori) + '</span>' +
+              '<span style="font-family:var(--font-mono);font-size:11px;color:var(--hibank-ink-subtle);">' + esc(this.formatSize(it.ukuranKb)) + ' · ' + esc(it.waktuEmail) + '</span></div></div>' +
+              (hasDriveFile
+                ? '<iframe src="' + esc(previewSrc) + '" style="width:100%;height:62vh;border:1px solid var(--hibank-border);border-radius:var(--radius-sm);background:var(--hibank-surface-alt);" allow="autoplay"></iframe>'
+                : '<div class="blueprint-zone" style="min-height:240px;">' + iconSvg('file-text', 'icon-lg') + '<div class="blueprint-title">Preview PDF Live Drive</div><div class="blueprint-desc">Berkas <code>' + esc(it.namaFile) + '</code> berada di mode simulasi lokal. Pada deployment Apps Script, pratinjau PDF langsung tampil dari Google Drive folder Berita Acara.</div></div>'),
+            footerHtml:
+              '<a href="' + esc(openUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="text-decoration:none;">' + iconSvg('external-link', 'icon-sm') + '<span>Buka di Drive</span></a>' +
+              '<button type="button" id="baModalDlBtn" class="btn-primary">' + iconSvg('download', 'icon-sm') + '<span>Download PDF</span></button>' +
+              '<button type="button" id="baModalCloseBtn" class="btn-secondary">Tutup</button>',
+            onMount: (_body, footer) => {
+              footer.querySelector('#baModalCloseBtn')?.addEventListener('click', () => ctx.closeModal());
+              footer.querySelector('#baModalDlBtn')?.addEventListener('click', () => handleDownload(it, footer.querySelector('#baModalDlBtn')));
+            }
+          });
+        };
+
+        const handleDownload = async (it, triggerBtn) => {
+          if (!it.driveFileId) {
+            const url = it.downloadUrl || this.store.getBeritaAcaraFolderUrl();
+            global.open(url, '_blank', 'noopener');
+            ctx.showToast('Membuka folder Drive Berita Acara (' + it.namaFile + ').');
+            return;
+          }
+          const prevHtml = triggerBtn ? triggerBtn.innerHTML : '';
+          if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.innerHTML = '<span class="spinner spinner-sm"></span>'; }
+          try {
+            const res = await GasRpcClient.call('apiTundaDownloadBaPdf', ctx.token, it.driveFileId);
+            if (res && res.ok && res.base64Data) {
+              this.triggerBase64PdfDownload(res.fileName || it.namaFile, res.base64Data);
+              ctx.showToast('Mengunduh ' + (res.fileName || it.namaFile) + ' ke lokal.');
+            } else {
+              const fb = (res && res.fallbackUrl) || it.downloadUrl || ('https://drive.google.com/uc?export=download&id=' + it.driveFileId);
+              global.open(fb, '_blank', 'noopener');
+              ctx.showToast((res && res.message) || 'Membuka tautan unduhan Drive.');
+            }
+          } catch (err) {
+            ctx.showToast('Gagal mengunduh PDF: ' + err.message, true);
+          } finally {
+            if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.innerHTML = prevHtml; }
+          }
+        };
+
+        const render = () => {
+          const allItems = this.store.getBeritaAcaraList();
+          const lastSync = this.store.getBeritaAcaraLastSync();
+          const folderUrl = this.store.getBeritaAcaraFolderUrl();
+          const categories = this.store.getBeritaAcaraCategories();
+
+          const catOpts = categories.map(function (c) {
+            const cnt = allItems.filter(function (x) { return x.kategori === c; }).length;
+            return '<option value="' + esc(c) + '"' + (catFilter === c ? ' selected' : '') + '>' + esc(c) + ' (' + cnt + ')</option>';
+          }).join('');
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row" style="align-items:center;">' +
+            '<div class="page-title-block" style="flex:1;min-width:240px;"><h1>Berita Acara</h1><p>Daftar otomatis PDF Berita Acara dari shared inbox Gmail (termasuk ekstrak <code>.ZIP</code>) ke Google Drive.</p></div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;margin-left:auto;">' +
+            (lastSync ? '<span class="rr-cutoff-pill">' + iconSvg('clock', 'icon-sm') + '<span>Sync:</span><strong>' + esc(lastSync) + '</strong></span>' : '') +
+            '<a href="' + esc(folderUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="height:34px;padding:0 11px;font-size:12px;text-decoration:none;">' + iconSvg('folder', 'icon-sm') + '<span>Folder Drive</span></a>' +
+            '<button type="button" id="baSyncBtn" class="btn-primary" style="height:34px;padding:0 14px;font-size:12.5px;"' + (isSyncing ? ' disabled' : '') + '>' +
+            (isSyncing ? '<span class="spinner spinner-sm"></span><span>Menyinkronkan Gmail…</span>' : iconSvg('refresh-cw', 'icon-sm') + '<span>Sync Berita Acara</span>') +
+            '</button></div></div>' +
+
+            '<section class="slot-card">' +
+            '<div class="slot-card-header" style="flex-wrap:wrap;gap:8px;">' +
+            '<div class="slot-card-title">' + iconSvg('file-text') + '<span id="baListTitle">Daftar Berita Acara (' + allItems.length + ')</span></div>' +
+            '<div class="um-toolbar">' +
+            '<div class="um-search-wrap" style="min-width:200px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="baSearchInput" type="text" class="form-input with-left-icon" placeholder="Cari nama BA, file PDF, subjek…" value="' + esc(query) + '" /></div>' +
+            '<select id="baCatFilter" class="form-select"><option value="ALL">Semua Kategori (' + allItems.length + ')</option>' + catOpts + '</select>' +
+            '</div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table" style="font-size:12px;"><thead><tr>' +
+            '<th style="padding:9px 10px;">Nama Berita Acara</th><th style="padding:9px 10px;">Nama File Lampiran</th><th style="padding:9px 10px;">Subjek Email</th><th style="padding:9px 10px;">Kategori</th><th style="padding:9px 10px;text-align:right;">Ukuran</th><th style="padding:9px 10px;">Waktu</th><th style="padding:9px 10px;text-align:right;">Aksi</th>' +
+            '</tr></thead><tbody id="baTbody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="baPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="baPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="baNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
+
+          const renderRows = () => {
+            const q = query.trim().toLowerCase();
+            const filtered = allItems.filter(function (it) {
+              if (catFilter !== 'ALL' && it.kategori !== catFilter) return false;
+              if (q && (it.namaBeritaAcara + ' ' + it.namaFile + ' ' + it.subjekEmail + ' ' + it.kategori).toLowerCase().indexOf(q) === -1) return false;
+              return true;
+            });
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            if (page > totalPages) page = totalPages;
+            const start = (page - 1) * pageSize;
+            const slice = filtered.slice(start, start + pageSize);
+
+            const titleEl = ctx.container.querySelector('#baListTitle');
+            if (titleEl) titleEl.textContent = 'Daftar Berita Acara (' + filtered.length + ')';
+
+            ctx.container.querySelector('#baTbody').innerHTML = slice.length
+              ? slice.map((it, idx) => {
+                  const isZip = String(it.sumberArsip || '').toLowerCase().indexOf('zip') !== -1;
+                  const pillCls = this.getCategoryPillClass(it.kategori);
+                  return '<tr>' +
+                    '<td style="padding:8px 10px;max-width:165px;"><strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(it.namaBeritaAcara) + '">' + esc(it.namaBeritaAcara) + '</strong></td>' +
+                    '<td style="padding:8px 10px;max-width:175px;"><div style="display:flex;align-items:center;gap:4px;"><span style="font-family:var(--font-mono);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(it.namaFile) + '">' + esc(it.namaFile) + '</span>' +
+                    (isZip ? '<span class="role-pill role-pill-EXECUTIVE" style="font-size:9px;padding:1px 4px;flex-shrink:0;" title="' + esc(it.sumberArsip) + '">ZIP</span>' : '') +
+                    '</div></td>' +
+                    '<td style="padding:8px 10px;max-width:185px;font-size:11.5px;color:var(--hibank-ink-muted);"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(it.subjekEmail) + '">' + esc(it.subjekEmail) + '</span></td>' +
+                    '<td style="padding:8px 10px;white-space:nowrap;"><span class="role-pill ' + pillCls + '" style="font-size:10.5px;">' + esc(it.kategori) + '</span></td>' +
+                    '<td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);font-size:11px;white-space:nowrap;">' + esc(this.formatSize(it.ukuranKb)) + '</td>' +
+                    '<td style="padding:8px 10px;font-family:var(--font-mono);font-size:11px;white-space:nowrap;">' + esc(it.waktuEmail) + '</td>' +
+                    '<td style="padding:8px 10px;text-align:right;white-space:nowrap;"><div style="display:inline-flex;gap:4px;justify-content:flex-end;">' +
+                    '<button type="button" class="btn-secondary ba-view-btn" data-ba-idx="' + idx + '" style="height:27px;padding:0 8px;font-size:11px;" title="Lihat Preview PDF">' + iconSvg('eye', 'icon-sm') + '<span>Lihat</span></button>' +
+                    '<button type="button" class="btn-primary ba-dl-btn" data-ba-idx="' + idx + '" style="height:27px;padding:0 8px;font-size:11px;" title="Download PDF ke Lokal">' + iconSvg('download', 'icon-sm') + '<span>PDF</span></button>' +
+                    '</div></td></tr>';
+                }).join('')
+              : '<tr><td colspan="7" class="shell-table-empty">Belum ada Berita Acara pada filter ini. Klik <strong>Sync Berita Acara</strong> di kanan atas untuk menarik email terbaru.</td></tr>';
+
+            ctx.container.querySelector('#baPagerInfo').textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' Berita Acara · Halaman ' + page + '/' + totalPages;
+            ctx.container.querySelector('#baPrev').disabled = page <= 1;
+            ctx.container.querySelector('#baNext').disabled = page >= totalPages;
+
+            ctx.container.querySelectorAll('.ba-view-btn').forEach(function (btn) {
+              btn.addEventListener('click', function () {
+                const it = slice[Number(btn.getAttribute('data-ba-idx'))];
+                if (it) openPreviewModal(it);
+              });
+            });
+            ctx.container.querySelectorAll('.ba-dl-btn').forEach(function (btn) {
+              btn.addEventListener('click', function () {
+                const it = slice[Number(btn.getAttribute('data-ba-idx'))];
+                if (it) handleDownload(it, btn);
+              });
+            });
+          };
+
+          renderRows();
+
+          ctx.container.querySelector('#baSearchInput')?.addEventListener('input', function (e) { query = e.target.value; page = 1; renderRows(); });
+          ctx.container.querySelector('#baCatFilter')?.addEventListener('change', function (e) { catFilter = e.target.value; page = 1; renderRows(); });
+          ctx.container.querySelector('#baPrev')?.addEventListener('click', function () { if (page > 1) { page--; renderRows(); } });
+          ctx.container.querySelector('#baNext')?.addEventListener('click', function () { page++; renderRows(); });
+
+          ctx.container.querySelector('#baSyncBtn')?.addEventListener('click', async () => {
+            if (isSyncing) return;
+            isSyncing = true;
+            render();
+            try {
+              const res = await GasRpcClient.call('apiTundaSyncBeritaAcara', ctx.token);
+              if (!res || !res.ok) {
+                ctx.showToast((res && res.message) || 'Gagal sinkronisasi Berita Acara.', true);
+              } else {
+                this.store.setLocalBeritaAcaraSync(res);
+                page = 1;
+                ctx.showToast(res.message || 'Sinkronisasi Berita Acara selesai.');
+              }
+            } catch (err) {
+              ctx.showToast('Error sinkronisasi: ' + err.message, true);
+            } finally {
+              isSyncing = false;
+              render();
+            }
+          });
+        };
+
+        render();
+      }
+    }
+
+    /* ==================== 3. LOG & LOOKUP DWH (MAKER) ==================== */
+    class TundaLogDwhView {
+      constructor(store) { this.store = store; }
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat Log & Lookup DWH…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        let dwhRows = [], dwhPage = 1, kkPage = 1;
+        const pageSize = 8;
+
+        const render = () => {
+          const kk = this.store.getKertasKerja();
+          const sheetUrl = this.store.getSpreadsheetUrl();
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Log &amp; Lookup DWH (source_data.csv)</h1><p>Unggah file <code>source_data.csv</code> hasil query DWH untuk mengisi otomatis CIF, No. Rekening, Saldo Akhir, dan Tanggal Buka ke Spreadsheet Database Tunda.</p></div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            (sheetUrl ? '<a href="' + esc(sheetUrl) + '" target="_blank" rel="noopener" class="btn-secondary" style="text-decoration:none;">' + iconSvg('external-link', 'icon-sm') + '<span>Buka Sheet Tunda</span></a>' : '') +
+            '<span class="role-pill role-pill-MAKER">Step 2 · Maker</span></div></div>' +
+
+            '<div class="module-grid-equal">' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('upload') + '<span>Auto-Lookup DWH via source_data.csv</span></div></div>' +
+            '<div class="slot-card-body">' +
+            '<label class="td-dropzone" id="dwhDropZone"><input type="file" id="dwhCsvInput" accept=".csv,text/csv" style="display:none;" />' +
+            iconSvg('upload', 'icon-lg') + '<strong style="color:var(--hibank-ink);">Klik atau Drop file source_data.csv</strong><span style="font-size:11.5px;color:var(--hibank-ink-muted);">Kolom didukung: last_name, account, client_number, balance, opened</span></label>' +
+            '<div id="dwhLookupFeedback" style="margin-top:12px;"></div></div></section>' +
+
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('file-plus') + '<span>Tambah Baris Kertas Kerja Penundaan</span></div></div>' +
+            '<div class="slot-card-body"><form id="kkAddForm" novalidate>' +
+            '<div class="kores-grid-2">' +
+            '<div class="form-group"><label class="form-label">Nama Nasabah *</label><input id="kkNama" type="text" class="form-input" placeholder="e.g. MOCH FAZRI" required /></div>' +
+            '<div class="form-group"><label class="form-label">No. Rekening *</label><input id="kkNorek" type="text" class="form-input mono-input" placeholder="e.g. 6101104500" required /></div></div>' +
+            '<div class="kores-grid-3">' +
+            '<div class="form-group"><label class="form-label">Tgl Tunda</label><input id="kkTgl" type="date" class="form-input" value="' + esc(DomHelper.todayIso()) + '" /></div>' +
+            '<div class="form-group"><label class="form-label">Jam Tunda</label><input id="kkJam" type="text" class="form-input mono-input" value="10:30 WIB" /></div>' +
+            '<div class="form-group"><label class="form-label">Saldo Akhir (Rp)</label><input id="kkSaldo" type="number" class="form-input mono-input" placeholder="19160000" /></div></div>' +
+            '<div class="kores-grid-2">' +
+            '<div class="form-group" style="margin-bottom:10px;"><label class="form-label">CIF</label><input id="kkCif" type="text" class="form-input mono-input" placeholder="60380100" /></div>' +
+            '<div class="form-group" style="margin-bottom:10px;"><label class="form-label">No. Register Surat</label><input id="kkReg" type="text" class="form-input mono-input" placeholder="12.01/AML/XII/2026" /></div></div>' +
+            '<button type="submit" id="kkSubmitBtn" class="btn-primary full">' + iconSvg('file-plus', 'icon-sm') + '<span>Simpan ke Kertas Kerja Penundaan</span></button></form></div></section></div>' +
+
+            (dwhRows.length ? '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('database') + '<span>Pratinjau Data DWH (' + dwhRows.length + ' Baris)</span></div></div>' +
+              '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>Nama</th><th>CIF</th><th>No. Rekening</th><th>Tgl Buka</th><th style="text-align:right;">Saldo</th></tr></thead><tbody id="dwhTbody"></tbody></table></div>' +
+              '<div class="exec-pager-bar"><span id="dwhPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="dwhPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="dwhNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>' : '') +
+
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('clipboard-list') + '<span>Kertas Kerja Penundaan Aktif (' + kk.length + ' Nasabah)</span></div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>No</th><th>Nama Nasabah</th><th>No. Rekening</th><th>Tgl &amp; Jam Tunda</th><th>No. Register</th><th style="text-align:right;">Saldo Akhir</th></tr></thead><tbody id="kkTbody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="kkPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="kkPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="kkNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
+
+          const renderKk = () => {
+            const list = this.store.getKertasKerja();
+            const tp = Math.max(1, Math.ceil(list.length / pageSize));
+            if (kkPage > tp) kkPage = tp;
+            const st = (kkPage - 1) * pageSize;
+            const sl = list.slice(st, st + pageSize);
+            ctx.container.querySelector('#kkTbody').innerHTML = sl.length
+              ? sl.map(function (r) {
+                  return '<tr><td style="font-family:var(--font-mono);">' + esc(r.no) + '</td><td><strong>' + esc(r.nama) + '</strong></td><td style="font-family:var(--font-mono);">' + esc(r.norek) + '</td><td style="font-family:var(--font-mono);font-size:11.5px;">' + esc(r.tglTunda) + ' · ' + esc(r.jamTunda) + '</td><td style="font-family:var(--font-mono);font-size:11.5px;">' + esc(r.nomorRegister || '—') + '</td><td style="text-align:right;font-family:var(--font-mono);font-weight:700;">' + esc(TundaAnalyticsEngine.formatRp(r.saldo)) + '</td></tr>';
+                }).join('')
+              : '<tr><td colspan="6" class="shell-table-empty">Belum ada baris di Kertas Kerja Penundaan.</td></tr>';
+            ctx.container.querySelector('#kkPagerInfo').textContent = 'Menampilkan ' + (list.length ? st + 1 : 0) + '–' + Math.min(list.length, st + pageSize) + ' dari ' + list.length + ' nasabah · Halaman ' + kkPage + '/' + tp;
+            ctx.container.querySelector('#kkPrev').disabled = kkPage <= 1;
+            ctx.container.querySelector('#kkNext').disabled = kkPage >= tp;
+          };
+          renderKk();
+
+          if (dwhRows.length) {
+            const renderDwh = () => {
+              const tp = Math.max(1, Math.ceil(dwhRows.length / pageSize));
+              if (dwhPage > tp) dwhPage = tp;
+              const st = (dwhPage - 1) * pageSize;
+              const sl = dwhRows.slice(st, st + pageSize);
+              ctx.container.querySelector('#dwhTbody').innerHTML = sl.map(function (r) {
+                return '<tr><td><strong>' + esc(r.nama) + '</strong></td><td style="font-family:var(--font-mono);">' + esc(r.cif) + '</td><td style="font-family:var(--font-mono);">' + esc(r.account) + '</td><td style="font-family:var(--font-mono);">' + esc(r.openedDisplay) + '</td><td style="text-align:right;font-family:var(--font-mono);font-weight:700;">' + esc(TundaAnalyticsEngine.formatRp(r.balance)) + '</td></tr>';
+              }).join('');
+              ctx.container.querySelector('#dwhPagerInfo').textContent = 'Menampilkan ' + (st + 1) + '–' + Math.min(dwhRows.length, st + pageSize) + ' dari ' + dwhRows.length + ' baris · Halaman ' + dwhPage + '/' + tp;
+              ctx.container.querySelector('#dwhPrev').disabled = dwhPage <= 1;
+              ctx.container.querySelector('#dwhNext').disabled = dwhPage >= tp;
+            };
+            renderDwh();
+            ctx.container.querySelector('#dwhPrev')?.addEventListener('click', function () { if (dwhPage > 1) { dwhPage--; renderDwh(); } });
+            ctx.container.querySelector('#dwhNext')?.addEventListener('click', function () { dwhPage++; renderDwh(); });
+          }
+
+          ctx.container.querySelector('#kkPrev').addEventListener('click', function () { if (kkPage > 1) { kkPage--; renderKk(); } });
+          ctx.container.querySelector('#kkNext').addEventListener('click', function () { kkPage++; renderKk(); });
+
+          const handleCsvFile = (file) => {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = async (ev) => {
+              const res = await GasRpcClient.call('apiTundaLookupSourceCsv', ctx.token, String(ev.target.result || ''));
+              if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Lookup gagal.', true); return; }
+              dwhRows = res.previewRows || []; dwhPage = 1;
+              ctx.showToast(res.message);
+              render();
+              const fb = ctx.container.querySelector('#dwhLookupFeedback');
+              if (fb) fb.innerHTML = '<div class="info-callout"><strong>' + esc(res.message) + '</strong>' + (res.duplicateNames && res.duplicateNames.length ? '<div style="margin-top:4px;color:var(--hibank-orange);">Nama duplikat dilewati: ' + esc(res.duplicateNames.join(', ')) + '</div>' : '') + '</div>';
+            };
+            reader.readAsText(file);
+          };
+          const dz = ctx.container.querySelector('#dwhDropZone');
+          ctx.container.querySelector('#dwhCsvInput').addEventListener('change', function (e) { handleCsvFile(e.target.files[0]); });
+          dz.addEventListener('dragover', function (e) { e.preventDefault(); dz.classList.add('dragover'); });
+          dz.addEventListener('dragleave', function () { dz.classList.remove('dragover'); });
+          dz.addEventListener('drop', function (e) { e.preventDefault(); dz.classList.remove('dragover'); handleCsvFile(e.dataTransfer.files[0]); });
+
+          ctx.container.querySelector('#kkAddForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = ctx.container.querySelector('#kkSubmitBtn');
+            btn.disabled = true;
+            try {
+              const res = await GasRpcClient.call('apiTundaAddKertasKerja', ctx.token, {
+                nama: ctx.container.querySelector('#kkNama').value.trim(),
+                norek: ctx.container.querySelector('#kkNorek').value.trim(),
+                tglTunda: ctx.container.querySelector('#kkTgl').value,
+                jamTunda: ctx.container.querySelector('#kkJam').value.trim(),
+                saldo: Number(ctx.container.querySelector('#kkSaldo').value || 0),
+                cif: ctx.container.querySelector('#kkCif').value.trim(),
+                nomorRegister: ctx.container.querySelector('#kkReg').value.trim()
+              });
+              if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal menambah baris.', true); return; }
+              this.store.addLocalKertasKerja(res.row);
+              ctx.showToast(res.message); render();
+            } finally { btn.disabled = false; }
+          });
+        };
+        render();
+      }
+    }
+
+    /* ==================== 4. BUAT LAPORAN & CSV (MAKER) ==================== */
+    class TundaBuatLaporanView {
+      constructor(store) { this.store = store; }
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat Buat Laporan & CSV…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const kk = this.store.getKertasKerja();
+        let lastCsv = '', page = 1;
+        const pageSize = 8;
+
+        ctx.container.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>Buat Laporan Surat &amp; Laporan_Tunda.csv</h1><p>Catat nomor register ke Sheet BMKPT/MIUKK lalu generate otomatis dokumen Google Docs Surat Laporan Penundaan beserta file <code>Laporan_Tunda.csv</code>.</p></div>' +
+          '<span class="role-pill role-pill-MAKER">Step 3 · Maker</span></div>' +
+
+          '<div class="module-grid-equal">' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('file-text') + '<span>1. Register Nomor Surat BMKPT / MIUKK</span></div></div>' +
+          '<div class="slot-card-body"><div class="kores-grid-3">' +
+          '<div class="form-group"><label class="form-label">Jenis Surat</label><select id="lpJenis" class="form-select"><option value="BMKPT">BMKPT (/AML/)</option><option value="MI">Memo Internal (/MI-AML/)</option></select></div>' +
+          '<div class="form-group"><label class="form-label">Bulan</label><select id="lpBulan" class="form-select">' + ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'].map(function (b) { return '<option value="' + b + '"' + (b === 'Desember' ? ' selected' : '') + '>' + b + '</option>'; }).join('') + '</select></div>' +
+          '<div class="form-group"><label class="form-label">No. Urut Awal</label><input id="lpPrefix" type="text" class="form-input mono-input" value="12.01" /></div></div>' +
+          '<div class="form-group"><label class="form-label">Keterangan Register (Opsional)</label><input id="lpKet" type="text" class="form-input" placeholder="Laporan Penundaan Transaksi IASC" /></div>' +
+          '<button type="button" id="lpSyncRegBtn" class="btn-secondary full">' + iconSvg('check-circle', 'icon-sm') + '<span>Generate &amp; Catat Nomor Register</span></button></div></section>' +
+
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('file-plus') + '<span>2. Generate Surat Docs &amp; Laporan_Tunda.csv</span></div></div>' +
+          '<div class="slot-card-body">' +
+          '<div class="form-group"><label class="form-label">Nomor Register Surat *</label><input id="lpRegNum" type="text" class="form-input mono-input" value="' + esc((kk[0] && kk[0].nomorRegister) || '12.01/AML/XII/2026') + '" /></div>' +
+          '<div class="form-group"><label class="form-label">Folder Drive Tujuan (Opsional — Default: Folder Tanggal Hari Ini)</label><input id="lpFolder" type="text" class="form-input" placeholder="Link / ID Folder Drive atau nama subfolder" /></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          '<button type="button" id="lpGenBtn" class="btn-primary" style="flex:1;">' + iconSvg('file-plus', 'icon-sm') + '<span>Generate Surat Docs &amp; CSV</span></button>' +
+          '<button type="button" id="lpDlCsvBtn" class="btn-secondary" disabled>' + iconSvg('download', 'icon-sm') + '<span>Download CSV Lokal</span></button></div>' +
+          '<div id="lpResultBox" style="margin-top:12px;"></div></div></section></div>' +
+
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('clipboard-list') + '<span>Antrean Nasabah Kertas Kerja yang Akan Digenerate (' + kk.length + ')</span></div></div>' +
+          '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>No</th><th>Nama Nasabah</th><th>No. Rekening</th><th>Tgl &amp; Jam Tunda</th><th style="text-align:right;">Saldo Akhir</th></tr></thead><tbody id="lpKkTbody"></tbody></table></div>' +
+          '<div class="exec-pager-bar"><span id="lpPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="lpPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="lpNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
+
+        const renderKk = () => {
+          const tp = Math.max(1, Math.ceil(kk.length / pageSize));
+          if (page > tp) page = tp;
+          const st = (page - 1) * pageSize;
+          const sl = kk.slice(st, st + pageSize);
+          ctx.container.querySelector('#lpKkTbody').innerHTML = sl.length
+            ? sl.map(function (r) {
+                return '<tr><td style="font-family:var(--font-mono);">' + esc(r.no) + '</td><td><strong>' + esc(r.nama) + '</strong></td><td style="font-family:var(--font-mono);">' + esc(r.norek) + '</td><td style="font-family:var(--font-mono);font-size:11.5px;">' + esc(r.tglTunda) + ' · ' + esc(r.jamTunda) + '</td><td style="text-align:right;font-family:var(--font-mono);font-weight:700;">' + esc(TundaAnalyticsEngine.formatRp(r.saldo)) + '</td></tr>';
+              }).join('')
+            : '<tr><td colspan="5" class="shell-table-empty">Kertas Kerja masih kosong. Tambahkan data di menu Log &amp; Lookup DWH.</td></tr>';
+          ctx.container.querySelector('#lpPagerInfo').textContent = 'Menampilkan ' + (kk.length ? st + 1 : 0) + '–' + Math.min(kk.length, st + pageSize) + ' dari ' + kk.length + ' nasabah · Halaman ' + page + '/' + tp;
+          ctx.container.querySelector('#lpPrev').disabled = page <= 1;
+          ctx.container.querySelector('#lpNext').disabled = page >= tp;
+        };
+        renderKk();
+        ctx.container.querySelector('#lpPrev').addEventListener('click', function () { if (page > 1) { page--; renderKk(); } });
+        ctx.container.querySelector('#lpNext').addEventListener('click', function () { page++; renderKk(); });
+
+        ctx.container.querySelector('#lpSyncRegBtn').addEventListener('click', async function () {
+          this.disabled = true;
+          try {
+            const res = await GasRpcClient.call('apiTundaSyncRegisterBmkpt', ctx.token, {
+              jenis: ctx.container.querySelector('#lpJenis').value,
+              bulan: ctx.container.querySelector('#lpBulan').value,
+              prefix: ctx.container.querySelector('#lpPrefix').value.trim(),
+              keterangan: ctx.container.querySelector('#lpKet').value.trim()
+            });
+            if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal generate nomor.', true); return; }
+            ctx.container.querySelector('#lpRegNum').value = res.nomorRegister;
+            ctx.showToast(res.message);
+          } finally { this.disabled = false; }
+        });
+
+        ctx.container.querySelector('#lpGenBtn').addEventListener('click', async function () {
+          this.disabled = true;
+          try {
+            const res = await GasRpcClient.call('apiTundaBuatLaporan', ctx.token, {
+              nomorRegister: ctx.container.querySelector('#lpRegNum').value.trim(),
+              folderTarget: ctx.container.querySelector('#lpFolder').value.trim()
+            });
+            if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal membuat laporan.', true); return; }
+            lastCsv = res.csvContent || '';
+            ctx.container.querySelector('#lpDlCsvBtn').disabled = !lastCsv;
+            ctx.container.querySelector('#lpResultBox').innerHTML =
+              '<div class="info-callout"><strong>' + esc(res.docName) + '</strong> (' + res.totalBarisCSV + ' nasabah)<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;">' +
+              (res.docUrl ? '<a href="' + esc(res.docUrl) + '" target="_blank" rel="noopener">Buka Google Docs</a>' : '') +
+              (res.folderUrl ? '<a href="' + esc(res.folderUrl) + '" target="_blank" rel="noopener">Buka Folder Drive</a>' : '') +
+              '<span>No. Reg: <code>' + esc(res.nomorRegister) + '</code></span></div></div>';
+            ctx.showToast(res.message);
+          } finally { this.disabled = false; }
+        });
+
+        ctx.container.querySelector('#lpDlCsvBtn').addEventListener('click', function () {
+          if (!lastCsv) return;
+          triggerDownloadText('Laporan_Tunda_' + DomHelper.formatFileTimestamp() + '.csv', lastCsv, 'text/csv;charset=utf-8');
+          ctx.showToast('Laporan_Tunda.csv berhasil diunduh.');
+        });
+      }
+    }
+
+    /* ==================== 5. RENAME BERKAS BA (MAKER) ==================== */
+    class TundaRenameBaView {
+      constructor(store) { this.store = store; }
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat Rename Berkas BA…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        let files = [], page = 1;
+        const pageSize = 8;
+
+        ctx.container.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>Rename Berkas BA Otomatis</h1><p>Pindai folder Drive berisi Berita Acara mentah, cocokkan otomatis terhadap Kertas Kerja Penundaan, dan terapkan penamaan standar berurutan.</p></div>' +
+          '<span class="role-pill role-pill-MAKER">Step 4 · Maker</span></div>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('folder') + '<span>Scan Folder Google Drive Batch</span></div></div>' +
+          '<div class="slot-card-body"><div style="display:flex;gap:10px;flex-wrap:wrap;">' +
+          '<input id="rnFolder" type="text" class="form-input" style="flex:1;min-width:240px;" placeholder="Masukkan Link / ID Folder Drive Batch (kosongkan = folder tanggal hari ini)" />' +
+          '<button type="button" id="rnScanBtn" class="btn-primary">' + iconSvg('search', 'icon-sm') + '<span>Scan &amp; Cocokkan</span></button>' +
+          '<button type="button" id="rnApplyBtn" class="btn-danger" disabled>' + iconSvg('edit-3', 'icon-sm') + '<span>Terapkan Rename</span></button></div></div></section>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('edit-3') + '<span id="rnTitle">Hasil Pencocokan Berkas BA (0)</span></div></div>' +
+          '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>Nama File Saat Ini</th><th>Cocok Nasabah</th><th>Usulan Nama Baru (Dapat Diedit)</th></tr></thead><tbody id="rnTbody"><tr><td colspan="3" class="shell-table-empty">Klik <strong>Scan &amp; Cocokkan</strong> untuk memuat daftar file dari Google Drive.</td></tr></tbody></table></div>' +
+          '<div class="exec-pager-bar"><span id="rnPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="rnPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="rnNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
+
+        const renderRows = () => {
+          const tp = Math.max(1, Math.ceil(files.length / pageSize));
+          if (page > tp) page = tp;
+          const st = (page - 1) * pageSize;
+          const sl = files.slice(st, st + pageSize);
+          ctx.container.querySelector('#rnTitle').textContent = 'Hasil Pencocokan Berkas BA (' + files.length + ')';
+          ctx.container.querySelector('#rnApplyBtn').disabled = !files.length;
+          ctx.container.querySelector('#rnTbody').innerHTML = sl.length
+            ? sl.map(function (f, idx) {
+                const absIdx = st + idx;
+                return '<tr><td style="font-family:var(--font-mono);font-size:11.5px;">' + esc(f.currentName) + '</td>' +
+                  '<td><span class="role-pill ' + (f.matched ? 'role-pill-KANTOR_CABANG' : 'role-pill-NONE') + '">' + esc(f.matched ? f.nasabahNama : 'Tidak Cocok') + '</span></td>' +
+                  '<td><input type="text" class="form-input rn-newname" data-rn-idx="' + absIdx + '" style="height:34px;font-size:12px;" value="' + esc(f.suggestedName) + '" /></td></tr>';
+              }).join('')
+            : '<tr><td colspan="3" class="shell-table-empty">Tidak ada file ditemukan pada folder ini.</td></tr>';
+          ctx.container.querySelectorAll('.rn-newname').forEach(function (inp) {
+            inp.addEventListener('input', function () {
+              const i = Number(inp.getAttribute('data-rn-idx'));
+              if (files[i]) files[i].suggestedName = inp.value;
+            });
+          });
+          ctx.container.querySelector('#rnPagerInfo').textContent = 'Menampilkan ' + (files.length ? st + 1 : 0) + '–' + Math.min(files.length, st + pageSize) + ' dari ' + files.length + ' file · Halaman ' + page + '/' + tp;
+          ctx.container.querySelector('#rnPrev').disabled = page <= 1;
+          ctx.container.querySelector('#rnNext').disabled = page >= tp;
+        };
+
+        ctx.container.querySelector('#rnPrev').addEventListener('click', function () { if (page > 1) { page--; renderRows(); } });
+        ctx.container.querySelector('#rnNext').addEventListener('click', function () { page++; renderRows(); });
+        ctx.container.querySelector('#rnScanBtn').addEventListener('click', async function () {
+          this.disabled = true;
+          try {
+            const res = await GasRpcClient.call('apiTundaScanRenameBa', ctx.token, ctx.container.querySelector('#rnFolder').value.trim());
+            if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal memindai folder.', true); return; }
+            files = res.files || []; page = 1; renderRows();
+            ctx.showToast('Berhasil memindai ' + files.length + ' berkas BA.');
+          } finally { this.disabled = false; }
+        });
+        ctx.container.querySelector('#rnApplyBtn').addEventListener('click', async function () {
+          this.disabled = true;
+          try {
+            const payload = { items: files.map(function (f) { return { id: f.id, currentName: f.currentName, newName: f.suggestedName }; }) };
+            const res = await GasRpcClient.call('apiTundaApplyRenameBa', ctx.token, payload);
+            if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal rename.', true); return; }
+            ctx.showToast(res.message);
+          } finally { this.disabled = false; }
+        });
+      }
+    }
+
+    /* ==================== 6. ALAT MANAJEMEN PDF (MAKER) ==================== */
+    class TundaPdfToolsView {
+      constructor(store) { this.store = store; }
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat Alat Manajemen PDF…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        let subTab = 'MERGE';
+        let localFiles = [];
+        let driveFiles = [];
+
+        const render = () => {
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Alat Manajemen PDF (Merge, Split &amp; Kompres)</h1><p>Gabungkan seluruh berkas Berita Acara PDF menjadi 1 bundel rapi, pecah halaman PDF hasil scan gabungan, atau optimalkan ukuran dokumen lokal langsung di browser.</p></div>' +
+            '<span class="role-pill role-pill-MAKER">Step 5 · Maker</span></div>' +
+            '<div class="td-subtabs">' +
+            '<button type="button" class="td-subtab-btn' + (subTab === 'MERGE' ? ' active' : '') + '" data-pdf-tab="MERGE">' + iconSvg('layers', 'icon-sm') + '<span>Gabung (Merge) PDF</span></button>' +
+            '<button type="button" class="td-subtab-btn' + (subTab === 'SPLIT' ? ' active' : '') + '" data-pdf-tab="SPLIT">' + iconSvg('scissors', 'icon-sm') + '<span>Split Halaman PDF</span></button>' +
+            '<button type="button" class="td-subtab-btn' + (subTab === 'DRIVE' ? ' active' : '') + '" data-pdf-tab="DRIVE">' + iconSvg('folder', 'icon-sm') + '<span>Daftar Berkas PDF di Drive</span></button>' +
+            '</div>' +
+            (subTab === 'MERGE'
+              ? '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('layers') + '<span>Gabungkan Beberapa PDF Lokal (Zero-Server Upload)</span></div></div>' +
+                '<div class="slot-card-body">' +
+                '<label class="td-dropzone" id="pdfMergeDrop"><input type="file" id="pdfMergeInput" accept="application/pdf" multiple style="display:none;" />' +
+                iconSvg('upload', 'icon-lg') + '<strong>Klik atau Drop 2+ File PDF Berita Acara</strong><span style="font-size:11.5px;color:var(--hibank-ink-muted);">Diproses aman secara lokal di browser menggunakan pdf-lib, bisa langsung unduh atau simpan ke Drive.</span></label>' +
+                '<div id="pdfMergeList" style="margin-top:12px;">' +
+                (localFiles.length ? '<div style="display:flex;flex-direction:column;gap:6px;">' + localFiles.map(function (f, i) {
+                  return '<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border:1px solid var(--hibank-border);border-radius:6px;font-size:12px;"><span><strong>' + (i + 1) + '.</strong> ' + esc(f.name) + ' <span style="color:var(--hibank-ink-subtle);font-family:var(--font-mono);">(' + Math.round(f.size / 1024) + ' KB)</span></span><button type="button" class="row-action-btn danger" data-pdf-rm="' + i + '">Hapus</button></div>';
+                }).join('') + '</div>' : '') +
+                '</div>' +
+                '<div class="kores-grid-2" style="margin-top:12px;"><div class="form-group" style="margin-bottom:0;"><label class="form-label">Nama File PDF Output</label><input id="pdfOutName" type="text" class="form-input" value="BA_Penundaan_Gabungan_' + DomHelper.todayIso() + '.pdf" /></div>' +
+                '<div class="form-group" style="margin-bottom:0;"><label class="form-label">Folder Drive Tujuan (Opsional)</label><input id="pdfDriveFolder" type="text" class="form-input" placeholder="Kosongkan = folder tanggal hari ini" /></div></div>' +
+                '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">' +
+                '<button type="button" id="pdfMergeDlBtn" class="btn-primary"' + (localFiles.length < 2 ? ' disabled' : '') + '>' + iconSvg('download', 'icon-sm') + '<span>Gabung &amp; Unduh PDF Lokal</span></button>' +
+                '<button type="button" id="pdfMergeDriveBtn" class="btn-secondary"' + (localFiles.length < 2 ? ' disabled' : '') + '>' + iconSvg('folder', 'icon-sm') + '<span>Gabung &amp; Simpan ke Drive</span></button>' +
+                '<button type="button" id="pdfClearBtn" class="btn-secondary">Bersihkan Daftar</button></div></div></section>'
+              : subTab === 'SPLIT'
+              ? '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('scissors') + '<span>Split Rentang Halaman PDF</span></div></div>' +
+                '<div class="slot-card-body">' +
+                '<div class="kores-grid-2"><div class="form-group"><label class="form-label">Pilih File PDF *</label><input id="pdfSplitFile" type="file" accept="application/pdf" class="form-input" /></div>' +
+                '<div class="form-group"><label class="form-label">Rentang Halaman (e.g. 1-2 atau 1,3,5)</label><input id="pdfSplitRange" type="text" class="form-input mono-input" value="1-1" /></div></div>' +
+                '<button type="button" id="pdfSplitBtn" class="btn-primary">' + iconSvg('scissors', 'icon-sm') + '<span>Ekstrak &amp; Unduh PDF Hasil Split</span></button></div></section>'
+              : '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('folder') + '<span>Explorer Berkas PDF di Folder Drive Batch</span></div></div>' +
+                '<div class="slot-card-body"><div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;"><input id="pdfExpFolder" type="text" class="form-input" style="flex:1;min-width:220px;" placeholder="Link / ID Folder Drive (kosongkan = folder tanggal hari ini)" />' +
+                '<button type="button" id="pdfExpBtn" class="btn-primary">' + iconSvg('search', 'icon-sm') + '<span>Muat Daftar PDF Drive</span></button></div>' +
+                '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>No</th><th>Nama File Drive</th><th>Tipe</th><th>Ukuran</th></tr></thead><tbody>' +
+                (driveFiles.slice(0, 8).map(function (f, i) { return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(f.name) + '</strong></td><td><span class="slot-tag">' + esc(f.mimeType) + '</span></td><td style="font-family:var(--font-mono);">' + esc(f.sizeKb) + ' KB</td></tr>'; }).join('') || '<tr><td colspan="4" class="shell-table-empty">Klik <strong>Muat Daftar PDF Drive</strong> untuk memeriksa isi folder.</td></tr>') +
+                '</tbody></table></div></div></section>');
+
+          ctx.container.querySelectorAll('[data-pdf-tab]').forEach(function (b) {
+            b.addEventListener('click', function () { subTab = b.getAttribute('data-pdf-tab'); render(); });
+          });
+
+          if (subTab === 'MERGE') {
+            ctx.container.querySelector('#pdfMergeInput').addEventListener('change', function (e) {
+              localFiles = localFiles.concat(Array.prototype.slice.call(e.target.files || []));
+              render();
+            });
+            ctx.container.querySelectorAll('[data-pdf-rm]').forEach(function (b) {
+              b.addEventListener('click', function () { localFiles.splice(Number(b.getAttribute('data-pdf-rm')), 1); render(); });
+            });
+            ctx.container.querySelector('#pdfClearBtn').addEventListener('click', function () { localFiles = []; render(); });
+            const doMerge = async (saveToDrive) => {
+              try {
+                const PDFLib = await ensurePdfLibLoaded();
+                const merged = await PDFLib.PDFDocument.create();
+                for (let i = 0; i < localFiles.length; i++) {
+                  const ab = await localFiles[i].arrayBuffer();
+                  const src = await PDFLib.PDFDocument.load(ab);
+                  const copied = await merged.copyPages(src, src.getPageIndices());
+                  copied.forEach(function (p) { merged.addPage(p); });
+                }
+                const outBytes = await merged.save();
+                const outName = ctx.container.querySelector('#pdfOutName').value.trim() || 'BA_Gabungan.pdf';
+                if (saveToDrive) {
+                  let bin = '';
+                  for (let j = 0; j < outBytes.length; j++) bin += String.fromCharCode(outBytes[j]);
+                  const res = await GasRpcClient.call('apiTundaSaveMergedPdf', ctx.token, {
+                    fileName: outName, folderTarget: ctx.container.querySelector('#pdfDriveFolder').value.trim(), base64Pdf: btoa(bin)
+                  });
+                  ctx.showToast((res && res.message) || 'Disimpan ke Drive.', !(res && res.ok));
+                } else {
+                  triggerDownloadText(outName, outBytes, 'application/pdf');
+                  ctx.showToast('Berhasil menggabungkan ' + localFiles.length + ' PDF.');
+                }
+              } catch (err) { ctx.showToast(err.message || 'Gagal menggabungkan PDF.', true); }
+            };
+            ctx.container.querySelector('#pdfMergeDlBtn').addEventListener('click', function () { doMerge(false); });
+            ctx.container.querySelector('#pdfMergeDriveBtn').addEventListener('click', function () { doMerge(true); });
+          } else if (subTab === 'SPLIT') {
+            ctx.container.querySelector('#pdfSplitBtn').addEventListener('click', async function () {
+              const f = ctx.container.querySelector('#pdfSplitFile').files[0];
+              if (!f) { ctx.showToast('Pilih file PDF terlebih dahulu.', true); return; }
+              try {
+                const PDFLib = await ensurePdfLibLoaded();
+                const src = await PDFLib.PDFDocument.load(await f.arrayBuffer());
+                const totalP = src.getPageCount();
+                const rangeTxt = ctx.container.querySelector('#pdfSplitRange').value.trim();
+                const indices = [];
+                rangeTxt.split(',').forEach(function (part) {
+                  const m = /^(\d+)\s*-\s*(\d+)$/.exec(part.trim());
+                  if (m) {
+                    for (let p = parseInt(m[1], 10); p <= parseInt(m[2], 10); p++) if (p >= 1 && p <= totalP) indices.push(p - 1);
+                  } else {
+                    const n = parseInt(part.trim(), 10);
+                    if (n >= 1 && n <= totalP) indices.push(n - 1);
+                  }
+                });
+                if (!indices.length) { ctx.showToast('Rentang halaman tidak valid (Total ' + totalP + ' hal).', true); return; }
+                const out = await PDFLib.PDFDocument.create();
+                (await out.copyPages(src, indices)).forEach(function (p) { out.addPage(p); });
+                triggerDownloadText('Split_' + f.name, await out.save(), 'application/pdf');
+                ctx.showToast('Berhasil mengekstrak ' + indices.length + ' halaman PDF.');
+              } catch (err) { ctx.showToast(err.message || 'Gagal split PDF.', true); }
+            });
+          } else {
+            ctx.container.querySelector('#pdfExpBtn').addEventListener('click', async function () {
+              this.disabled = true;
+              try {
+                const res = await GasRpcClient.call('apiTundaListMergeFiles', ctx.token, ctx.container.querySelector('#pdfExpFolder').value.trim());
+                if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal memuat.', true); return; }
+                driveFiles = res.data || []; render();
+                ctx.showToast('Ditemukan ' + driveFiles.length + ' file di folder ' + (res.folderName || 'Drive') + '.');
+              } finally { this.disabled = false; }
+            });
+          }
+        };
+        render();
+      }
+    }
+
+    /* ==================== 7. WORKSPACE REVIEWER ==================== */
+    class TundaReviewerWorkspaceView {
+      constructor(store) { this.store = store; }
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat Workspace Reviewer Tunda…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        let revPage = 1;
+        const pageSize = 8;
+        const sess = this.store.getReviewSession() || { leftUrl: '', rightUrl: '' };
+        let leftUrl = sess.leftUrl || '', rightUrl = sess.rightUrl || '';
+
+        const toPreviewUrl = function (u) {
+          const s = String(u || '').trim();
+          if (!s) return '';
+          if (s.indexOf('/edit') !== -1) return s.replace(/\/edit.*$/, '/preview');
+          if (s.indexOf('/view') !== -1) return s.replace(/\/view.*$/, '/preview');
+          return s;
+        };
+
+        const render = () => {
+          const revList = this.store.getRevisiList();
+          const pendingCnt = revList.filter(function (r) { return r.status !== 'Selesai'; }).length;
+
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Workspace Reviewer — Split-Screen &amp; Catatan Revisi</h1><p>Bandingkan Surat Laporan Penundaan (Panel Kiri) dengan Bukti Berita Acara Cabang (Panel Kanan) berdampingan, lalu kirim temuan revisi langsung ke <code>Log_Review_Revisi</code>.</p></div>' +
+            '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span class="role-pill role-pill-REVIEWER">Step 6 · Reviewer (' + pendingCnt + ' Terbuka)</span>' +
+            '<button type="button" id="rvSwapBtn" class="btn-secondary" style="height:32px;padding:0 11px;font-size:12px;">Swap Panel</button>' +
+            '<button type="button" id="rvSaveSessBtn" class="btn-primary" style="height:32px;padding:0 12px;font-size:12px;">Simpan Sesi</button></div></div>' +
+
+            '<div class="td-reviewer-split">' +
+            '<div class="td-rev-pane"><div class="td-rev-head"><strong style="font-size:12px;">Panel Kiri · Dokumen Surat Laporan</strong><input id="rvLeftUrl" type="url" class="form-input" style="height:30px;font-size:11.5px;flex:1;min-width:160px;" placeholder="Tempel URL Google Docs / Drive PDF…" value="' + esc(leftUrl) + '" /></div>' +
+            '<div class="td-rev-frame-wrap">' + (leftUrl ? '<iframe class="td-rev-iframe" src="' + esc(toPreviewUrl(leftUrl)) + '"></iframe>' : '<div style="color:#9BB6BA;font-size:12px;text-align:center;padding:20px;">Tempel URL Google Docs/PDF Surat Laporan di atas untuk pratinjau langsung.</div>') + '</div></div>' +
+            '<div class="td-rev-pane"><div class="td-rev-head"><strong style="font-size:12px;">Panel Kanan · Bukti Berita Acara (BA)</strong><input id="rvRightUrl" type="url" class="form-input" style="height:30px;font-size:11.5px;flex:1;min-width:160px;" placeholder="Tempel URL PDF Berita Acara…" value="' + esc(rightUrl) + '" /></div>' +
+            '<div class="td-rev-frame-wrap">' + (rightUrl ? '<iframe class="td-rev-iframe" src="' + esc(toPreviewUrl(rightUrl)) + '"></iframe>' : '<div style="color:#9BB6BA;font-size:12px;text-align:center;padding:20px;">Tempel URL Drive PDF Berita Acara Cabang di atas untuk verifikasi berdampingan.</div>') + '</div></div></div>' +
+
+            '<div class="module-grid-2 split-narrow-wide">' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('alert-circle') + '<span>Kirim Temuan Revisi ke Maker</span></div></div>' +
+            '<div class="slot-card-body"><form id="rvAddForm" novalidate>' +
+            '<div class="form-group"><label class="form-label">Nama Nasabah / No. Berkas *</label><input id="rvNasabah" type="text" class="form-input" placeholder="e.g. MOCH FAZRI (6101104500)" required /></div>' +
+            '<div class="form-group"><label class="form-label">Kategori Temuan</label><select id="rvKategori" class="form-select"><option value="Nominal Saldo">Nominal Saldo</option><option value="Jam / Tanggal Tunda">Jam / Tanggal Tunda</option><option value="Nomor Rekening / CIF">Nomor Rekening / CIF</option><option value="Kelengkapan Lampiran BA">Kelengkapan Lampiran BA</option><option value="Lainnya">Lainnya</option></select></div>' +
+            '<div class="form-group"><label class="form-label">Detail Catatan Revisi *</label><textarea id="rvCatatan" class="form-textarea" rows="3" placeholder="Tuliskan perbedaan data antara Laporan & BA…" required></textarea></div>' +
+            '<button type="submit" id="rvSendBtn" class="btn-danger full">' + iconSvg('send', 'icon-sm') + '<span>Kirim Catatan Revisi</span></button></form></div></section>' +
+
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('clipboard-list') + '<span>Log Review &amp; Revisi (' + revList.length + ')</span></div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>ID &amp; Waktu</th><th>Nasabah</th><th>Kategori &amp; Catatan</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="rvTbody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="rvPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="rvPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="rvNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section></div>';
+
+          const renderRevRows = () => {
+            const list = this.store.getRevisiList();
+            const tp = Math.max(1, Math.ceil(list.length / pageSize));
+            if (revPage > tp) revPage = tp;
+            const st = (revPage - 1) * pageSize;
+            const sl = list.slice(st, st + pageSize);
+            ctx.container.querySelector('#rvTbody').innerHTML = sl.length
+              ? sl.map(function (r) {
+                  const isDone = r.status === 'Selesai';
+                  return '<tr><td><div class="kores-log-id">' + esc(r.id) + '</div><div style="font-size:10.5px;color:var(--hibank-ink-subtle);">' + esc(r.waktu) + '</div></td>' +
+                    '<td><strong>' + esc(r.nasabah) + '</strong></td>' +
+                    '<td><span class="role-pill role-pill-REVIEWER" style="margin-bottom:3px;">' + esc(r.kategori) + '</span><div style="font-size:12px;color:var(--hibank-ink-muted);">' + esc(r.catatan) + '</div></td>' +
+                    '<td><span class="role-pill ' + (isDone ? 'role-pill-KANTOR_CABANG' : 'role-pill-MAKER') + '">' + esc(r.status) + '</span></td>' +
+                    '<td>' + (isDone ? '<span style="font-size:11px;color:var(--hibank-ink-subtle);">Tutup</span>' : '<button type="button" class="btn-primary" style="height:28px;padding:0 10px;font-size:11px;" data-rv-done="' + esc(r.id) + '">Tandai Selesai</button>') + '</td></tr>';
+                }).join('')
+              : '<tr><td colspan="5" class="shell-table-empty">Belum ada catatan temuan revisi.</td></tr>';
+            ctx.container.querySelectorAll('[data-rv-done]').forEach((b) => {
+              b.addEventListener('click', async () => {
+                const id = b.getAttribute('data-rv-done');
+                const res = await GasRpcClient.call('apiTundaMarkRevisiDone', ctx.token, id);
+                if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal update.', true); return; }
+                this.store.markLocalRevisiDone(id);
+                ctx.showToast(res.message); render();
+              });
+            });
+            ctx.container.querySelector('#rvPagerInfo').textContent = 'Menampilkan ' + (list.length ? st + 1 : 0) + '–' + Math.min(list.length, st + pageSize) + ' dari ' + list.length + ' temuan · Halaman ' + revPage + '/' + tp;
+            ctx.container.querySelector('#rvPrev').disabled = revPage <= 1;
+            ctx.container.querySelector('#rvNext').disabled = revPage >= tp;
+          };
+          renderRevRows();
+
+          ctx.container.querySelector('#rvLeftUrl').addEventListener('change', function (e) { leftUrl = e.target.value.trim(); render(); });
+          ctx.container.querySelector('#rvRightUrl').addEventListener('change', function (e) { rightUrl = e.target.value.trim(); render(); });
+          ctx.container.querySelector('#rvSwapBtn').addEventListener('click', function () { const tmp = leftUrl; leftUrl = rightUrl; rightUrl = tmp; render(); });
+          ctx.container.querySelector('#rvSaveSessBtn').addEventListener('click', async () => {
+            const res = await GasRpcClient.call('apiTundaSaveReviewSession', ctx.token, { leftUrl: leftUrl, rightUrl: rightUrl });
+            if (res && res.ok) { this.store.setLocalReviewSession(res.session); ctx.showToast(res.message); }
+            else ctx.showToast((res && res.message) || 'Gagal menyimpan sesi.', true);
+          });
+          ctx.container.querySelector('#rvPrev').addEventListener('click', function () { if (revPage > 1) { revPage--; renderRevRows(); } });
+          ctx.container.querySelector('#rvNext').addEventListener('click', function () { revPage++; renderRevRows(); });
+          ctx.container.querySelector('#rvAddForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = ctx.container.querySelector('#rvSendBtn');
+            btn.disabled = true;
+            try {
+              const res = await GasRpcClient.call('apiTundaSaveRevisi', ctx.token, {
+                nasabah: ctx.container.querySelector('#rvNasabah').value.trim(),
+                kategori: ctx.container.querySelector('#rvKategori').value,
+                catatan: ctx.container.querySelector('#rvCatatan').value.trim()
+              });
+              if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal mengirim revisi.', true); return; }
+              this.store.addLocalRevisi(res.item);
+              ctx.showToast(res.message); render();
+            } finally { btn.disabled = false; }
+          });
+        };
+        render();
+      }
+    }
+
+    /* ==================== 8. XML goAML & EDITOR (MAKER & REVIEWER) ==================== */
+    class TundaXmlGoAmlView {
+      constructor(store) { this.store = store; }
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat XML goAML & Editor…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const kk = this.store.getKertasKerja();
+        let currentXml = '', currentFileName = 'TUNDA_38278.xml';
+
+        const buildSampleLaporanCsv = () => {
+          const reg = (kk[0] && kk[0].nomorRegister) || '12.01/AML/XII/2026';
+          const lines = ['ACC_NUM,TGL_TUNDA,STATIC,REG_NUM'];
+          kk.forEach(function (r) { lines.push(r.norek + ',' + r.tglTunda + ',0,' + reg); });
+          return lines.join('\n');
+        };
+        const buildSampleSourceCsv = () => {
+          const lines = ['account,branch,currency_code,last_name,client_number,gender,birthdate,birth_place,mothers_name,ssn,nationality1,residence,tph_number,address,town,city,zip,country_code,state,email,occupation,source_of_wealth,opened,balance'];
+          kk.forEach(function (r) {
+            lines.push([r.norek, 'KC Tomang', 'IDR', r.nama, r.cif || '60380100', 'M', '1992-05-14', 'JAKARTA', 'SITI AMINAH', '3173011405920001', 'ID', 'ID', '08123456789', 'Jl. Jend. Sudirman No. 12', 'Tanah Abang', 'Jakarta Pusat', '10220', 'ID', 'DKI JAKARTA', 'nasabah@mail.id', 'Wiraswasta', 'Gaji', '2026-12-01', r.saldo || 0].join(','));
+          });
+          return lines.join('\n');
+        };
+
+        ctx.container.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>XML goAML v5.0.2 Generator &amp; Code Editor</h1><p>Konversi <code>Laporan_Tunda.csv</code> + <code>source_data.csv</code> menjadi berkas XML goAML PPATK standar (<code>rentity_id: 38278</code>, <code>TUNDA-001</code>, <code>INDTPA-018</code>) dengan editor baris terintegrasi.</p></div>' +
+          '<span class="role-pill role-pill-REVIEWER">Step 7 · Maker &amp; Reviewer</span></div>' +
+
+          '<div class="td-xml-grid">' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('code') + '<span>Input Generator XML goAML</span></div>' +
+          '<button type="button" id="xmlFillActiveBtn" class="btn-secondary" style="height:28px;padding:0 9px;font-size:11px;">Muat dari Kertas Kerja</button></div>' +
+          '<div class="slot-card-body">' +
+          '<div class="kores-grid-2"><div class="form-group"><label class="form-label">Nomor Register (entity_reference)</label><input id="xmlRegNum" type="text" class="form-input mono-input" value="' + esc((kk[0] && kk[0].nomorRegister) || '12.01/AML/XII/2026') + '" /></div>' +
+          '<div class="form-group"><label class="form-label">Reporting User Code</label><input id="xmlUserCode" type="text" class="form-input mono-input" value="' + esc((ctx.user && ctx.user.username) || 'Alecander.Hartanto') + '" /></div></div>' +
+          '<div class="form-group"><label class="form-label">1. Laporan_Tunda.csv (Upload atau Tempel)</label><input id="xmlLapFile" type="file" accept=".csv" class="form-input" style="margin-bottom:6px;padding:6px;" /><textarea id="xmlLapTxt" class="form-textarea mono-input" rows="4" placeholder="ACC_NUM,TGL_TUNDA,STATIC,REG_NUM...">' + esc(buildSampleLaporanCsv()) + '</textarea></div>' +
+          '<div class="form-group"><label class="form-label">2. source_data.csv DWH (Upload atau Tempel)</label><input id="xmlSrcFile" type="file" accept=".csv" class="form-input" style="margin-bottom:6px;padding:6px;" /><textarea id="xmlSrcTxt" class="form-textarea mono-input" rows="4" placeholder="account,branch,last_name,client_number...">' + esc(buildSampleSourceCsv()) + '</textarea></div>' +
+          '<button type="button" id="xmlGenBtn" class="btn-primary full">' + iconSvg('code', 'icon-sm') + '<span>Generate XML goAML v5.0.2</span></button></div></section>' +
+
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('file-text') + '<span id="xmlEditorTitle">XML Code Editor · Siap Generate</span></div>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+          '<input id="xmlFindInput" type="text" class="form-input" style="width:130px;height:28px;font-size:11.5px;" placeholder="Cari teks…" />' +
+          '<input id="xmlLineInput" type="number" min="1" class="form-input mono-input" style="width:76px;height:28px;font-size:11.5px;" placeholder="Baris #" />' +
+          '<button type="button" id="xmlGoLineBtn" class="btn-secondary" style="height:28px;padding:0 9px;font-size:11px;">Lompat</button></div></div>' +
+          '<div class="slot-card-body">' +
+          '<div class="td-code-wrap"><div id="xmlGutter" class="td-code-gutter">1</div><textarea id="xmlEditor" class="td-code-editor" spellcheck="false" placeholder="Hasil XML goAML v5.0.2 akan muncul di sini dan dapat langsung disunting…"></textarea></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">' +
+          '<button type="button" id="xmlCopyBtn" class="btn-secondary" disabled>' + iconSvg('copy', 'icon-sm') + '<span>Salin XML</span></button>' +
+          '<button type="button" id="xmlDlBtn" class="btn-primary" disabled>' + iconSvg('download', 'icon-sm') + '<span>Download .XML</span></button>' +
+          '<button type="button" id="xmlDriveBtn" class="btn-danger" disabled>' + iconSvg('folder', 'icon-sm') + '<span>Simpan XML ke Drive</span></button></div></div></section></div>';
+
+        const editor = ctx.container.querySelector('#xmlEditor');
+        const gutter = ctx.container.querySelector('#xmlGutter');
+        const syncGutter = function () {
+          const cnt = Math.max(1, (editor.value || '').split('\n').length);
+          let out = '';
+          for (let i = 1; i <= cnt; i++) out += i + '\n';
+          gutter.textContent = out;
+        };
+        editor.addEventListener('input', syncGutter);
+        editor.addEventListener('scroll', function () { gutter.scrollTop = editor.scrollTop; });
+
+        const readFileToTextarea = function (fileInput, targetTa) {
+          fileInput.addEventListener('change', function (e) {
+            const f = e.target.files[0];
+            if (!f) return;
+            const r = new FileReader();
+            r.onload = function (ev) { targetTa.value = String(ev.target.result || ''); };
+            r.readAsText(f);
+          });
+        };
+        readFileToTextarea(ctx.container.querySelector('#xmlLapFile'), ctx.container.querySelector('#xmlLapTxt'));
+        readFileToTextarea(ctx.container.querySelector('#xmlSrcFile'), ctx.container.querySelector('#xmlSrcTxt'));
+
+        ctx.container.querySelector('#xmlFillActiveBtn').addEventListener('click', function () {
+          ctx.container.querySelector('#xmlLapTxt').value = buildSampleLaporanCsv();
+          ctx.container.querySelector('#xmlSrcTxt').value = buildSampleSourceCsv();
+          ctx.showToast('CSV otomatis diisi dari Kertas Kerja Penundaan aktif.');
+        });
+
+        ctx.container.querySelector('#xmlGenBtn').addEventListener('click', async function () {
+          this.disabled = true;
+          try {
+            const res = await GasRpcClient.call('apiTundaGenerateXml', ctx.token, {
+              csvLaporan: ctx.container.querySelector('#xmlLapTxt').value,
+              csvSource: ctx.container.querySelector('#xmlSrcTxt').value,
+              customRegNum: ctx.container.querySelector('#xmlRegNum').value.trim(),
+              userCode: ctx.container.querySelector('#xmlUserCode').value.trim()
+            });
+            if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal generate XML.', true); return; }
+            currentXml = res.xmlContent || '';
+            currentFileName = res.fileName || 'TUNDA_38278.xml';
+            editor.value = currentXml;
+            syncGutter();
+            ctx.container.querySelector('#xmlEditorTitle').textContent = currentFileName + ' (' + res.partyCount + ' report_party)';
+            ctx.container.querySelector('#xmlCopyBtn').disabled = false;
+            ctx.container.querySelector('#xmlDlBtn').disabled = false;
+            ctx.container.querySelector('#xmlDriveBtn').disabled = false;
+            ctx.showToast(res.message);
+          } finally { this.disabled = false; }
+        });
+
+        ctx.container.querySelector('#xmlGoLineBtn').addEventListener('click', function () {
+          const findTxt = ctx.container.querySelector('#xmlFindInput').value.trim();
+          const lineNum = parseInt(ctx.container.querySelector('#xmlLineInput').value, 10);
+          if (findTxt) {
+            const idx = editor.value.toLowerCase().indexOf(findTxt.toLowerCase());
+            if (idx !== -1) { editor.focus(); editor.setSelectionRange(idx, idx + findTxt.length); return; }
+            ctx.showToast('Teks "' + findTxt + '" tidak ditemukan.', true);
+          } else if (lineNum >= 1) {
+            const lines = editor.value.split('\n');
+            let pos = 0;
+            for (let i = 0; i < Math.min(lineNum - 1, lines.length); i++) pos += lines[i].length + 1;
+            editor.focus(); editor.setSelectionRange(pos, pos + (lines[lineNum - 1] || '').length);
+          }
+        });
+
+        ctx.container.querySelector('#xmlCopyBtn').addEventListener('click', function () {
+          navigator.clipboard?.writeText(editor.value).then(function () { ctx.showToast('XML berhasil disalin ke clipboard.'); });
+        });
+        ctx.container.querySelector('#xmlDlBtn').addEventListener('click', function () {
+          triggerDownloadText(currentFileName, editor.value, 'application/xml;charset=utf-8');
+          ctx.showToast('File ' + currentFileName + ' berhasil diunduh.');
+        });
+        ctx.container.querySelector('#xmlDriveBtn').addEventListener('click', async function () {
+          this.disabled = true;
+          try {
+            const res = await GasRpcClient.call('apiTundaSaveXmlToDrive', ctx.token, { fileName: currentFileName, xmlContent: editor.value });
+            ctx.showToast((res && res.message) || 'XML disimpan ke Drive.', !(res && res.ok));
+          } finally { this.disabled = false; }
+        });
+      }
+    }
+
+    /* ==================== 9. LIBRARY (ALL ROLES) ==================== */
+    class TundaLibraryView {
+      constructor(store) { this.store = store; }
+      async mount(ctx) {
+        if (!(await ensureStoreLoaded(this.store, ctx, 'Memuat Library Tunda…'))) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const links = this.store.getLibraryLinks();
+        const groups = {};
+        links.forEach(function (it) {
+          const cat = it.category || 'Referensi';
+          if (!groups[cat]) groups[cat] = [];
+          groups[cat].push(it);
+        });
+
+        const groupsHtml = Object.keys(groups).map(function (cat) {
+          const cards = groups[cat].map(function (it) {
+            return '<div class="td-lib-card">' +
+              '<div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">' +
+              '<span style="color:var(--hibank-orange);">' + iconSvg(it.icon || 'file-text') + '</span>' +
+              '<span class="role-pill role-pill-VIEW">' + esc(it.badge || cat) + '</span></div>' +
+              '<h3 class="td-lib-title">' + esc(it.title) + '</h3>' +
+              '<p class="td-lib-desc" style="margin-top:5px;">' + esc(it.desc) + '</p></div>' +
+              '<div style="display:flex;gap:6px;margin-top:4px;">' +
+              '<a href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer" class="btn-primary" style="flex:1;height:33px;font-size:12px;text-decoration:none;">' + iconSvg('external-link', 'icon-sm') + '<span>Buka Tautan</span></a>' +
+              '<button type="button" class="btn-secondary td-copy-url" data-url="' + esc(it.url) + '" style="height:33px;padding:0 10px;" title="Salin tautan">' + iconSvg('copy', 'icon-sm') + '</button></div></div>';
+          }).join('');
+          return '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('briefcase') + '<span>' + esc(cat) + '</span></div><span class="slot-tag">' + groups[cat].length + ' Item</span></div><div class="slot-card-body"><div class="td-library-grid">' + cards + '</div></div></section>';
+        }).join('');
+
+        ctx.container.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>Library Tunda — Tautan Database, Drive &amp; Template Resmi</h1><p>Pusat rujukan cepat seluruh Google Sheets database, folder penyimpanan Berita Acara IASC, dan template surat resmi PT Bank Hibank Indonesia.</p></div>' +
+          '<span class="role-pill role-pill-VIEW">Akses Semua Role</span></div>' +
+          groupsHtml;
+
+        ctx.container.querySelectorAll('.td-copy-url').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const url = btn.getAttribute('data-url');
+            navigator.clipboard?.writeText(url).then(function () { ctx.showToast('Tautan berhasil disalin ke clipboard.'); });
+          });
+        });
+      }
+    }
+
+    const store = HiPortal.stores.tunda;
+    const views = {
+      aging: new TundaMonitoringAgingView(store),
+      cariBa: new TundaBeritaAcaraView(store),
+      logDwh: new TundaLogDwhView(store),
+      laporanCsv: new TundaBuatLaporanView(store),
+      renameBa: new TundaRenameBaView(store),
+      pdfTools: new TundaPdfToolsView(store),
+      reviewer: new TundaReviewerWorkspaceView(store),
+      xmlGoAml: new TundaXmlGoAmlView(store),
+      library: new TundaLibraryView(store)
+    };
+    HiPortal.views.tundaOps = views;
+
+    global.PortalModules.register('assign-TUNDA-aging', function (ctx) { return views.aging.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-cari-ba', function (ctx) { return views.cariBa.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-log-dwh', function (ctx) { return views.logDwh.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-laporan-csv', function (ctx) { return views.laporanCsv.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-rename-ba', function (ctx) { return views.renameBa.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-pdf-tools', function (ctx) { return views.pdfTools.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-reviewer', function (ctx) { return views.reviewer.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-xml-goaml', function (ctx) { return views.xmlGoAml.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-library', function (ctx) { return views.library.mount(ctx); });
+  })(window);
+</script>

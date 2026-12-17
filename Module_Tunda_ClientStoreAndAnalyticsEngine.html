@@ -1,0 +1,353 @@
+<script>
+  /**
+   * Module_Tunda_ClientStoreAndAnalyticsEngine.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.1.0 OOP Architecture)
+   *
+   * OOP Role: Tunda (Penundaan Transaksi / IASC) Client Store & Zero-Latency Analytics Engine
+   * - TundaAnalyticsEngine: computes CIF Unik, Total Norek, Saldo > Rp10 Jt, Total Nominal,
+   *   Cohort Ratio, 6-Bucket Aging, Top 5 Modus, Monthly/Daily Trend with instant client filtering
+   * - TundaClientStore extends BaseClientStore: single-RPC `apiTundaSyncBundle` session cache
+   *   plus write-through local patching and CSV export with full timestamp
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { BaseClientStore, GasRpcClient, DomHelper } = HiPortal.core;
+
+    class TundaAnalyticsEngine {
+      static AGING_ORDER = [
+        '1. <= 1 hari',
+        '2. 2 - 7 hari',
+        '3. 1 - 2 Minggu (8-14 hari)',
+        '4. 2 - 4 Minggu (>1 Bulan)',
+        '5. 1 - 2 Bulan (31-60 hari)',
+        '6. > 2 Bulan (> 60 hari)'
+      ];
+
+      static AGING_SHORT = {
+        '1. <= 1 hari': '≤ 1 Hari',
+        '2. 2 - 7 hari': '2–7 Hari',
+        '3. 1 - 2 Minggu (8-14 hari)': '8–14 Hari',
+        '4. 2 - 4 Minggu (>1 Bulan)': '15–30 Hari',
+        '5. 1 - 2 Bulan (31-60 hari)': '31–60 Hari',
+        '6. > 2 Bulan (> 60 hari)': '> 60 Hari'
+      };
+
+      static AGING_COLORS = [
+        '#DC2626',
+        '#D95829',
+        '#BF7154',
+        '#047F8C',
+        '#02545D',
+        '#84B9BF'
+      ];
+
+      static formatRp(val) {
+        const n = Math.round(Number(val || 0));
+        return 'Rp ' + n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      }
+
+      static formatRpShort(val) {
+        const n = Number(val || 0);
+        if (n >= 1e9) return 'Rp ' + (n / 1e9).toFixed(2).replace('.', ',') + ' M';
+        if (n >= 1e6) return 'Rp ' + (n / 1e6).toFixed(1).replace('.', ',') + ' Jt';
+        if (n >= 1e3) return 'Rp ' + Math.round(n / 1e3) + ' Rb';
+        return 'Rp ' + Math.round(n);
+      }
+
+      static formatMonthLabel(ym) {
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const parts = String(ym || '').split('-');
+        if (parts.length !== 2) return ym || '—';
+        const idx = parseInt(parts[1], 10) - 1;
+        return (months[idx] || parts[1]) + ' ' + parts[0];
+      }
+
+      static compute(allRecords, onboardDaily, filtersInput) {
+        const list = Array.isArray(allRecords) ? allRecords : [];
+        const onboardList = Array.isArray(onboardDaily) ? onboardDaily : [];
+        const f = Object.assign({
+          period: 'ALL',
+          aging: 'ALL',
+          modus: 'ALL',
+          saldoTier: 'ALL',
+          granularity: 'MONTHLY'
+        }, filtersInput || {});
+
+        const periodSet = {}, modusSet = {};
+        list.forEach(function (r) {
+          if (r.monthKey) periodSet[r.monthKey] = true;
+          if (r.modus) modusSet[r.modus] = true;
+        });
+        const availablePeriods = Object.keys(periodSet).sort();
+        const availableModuses = Object.keys(modusSet).sort();
+
+        const filtered = list.filter(function (r) {
+          if (f.period !== 'ALL' && r.monthKey !== f.period) return false;
+          if (f.aging !== 'ALL' && r.aging !== f.aging) return false;
+          if (f.modus !== 'ALL' && r.modus !== f.modus) return false;
+          if (f.saldoTier === 'GT10M' && Number(r.saldo || 0) <= 10000000) return false;
+          if (f.saldoTier === 'LTE10M' && Number(r.saldo || 0) > 10000000) return false;
+          return true;
+        });
+
+        const cifSet = {};
+        let totalSaldo = 0, gt10mCount = 0, instantCount = 0;
+        const highValueList = [];
+        const modusMap = {};
+        const agingMap = {};
+        TundaAnalyticsEngine.AGING_ORDER.forEach(function (b) {
+          agingMap[b] = { rekening: 0, cifSet: {} };
+        });
+
+        const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const monthCounts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        const monthKeys = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
+        const dailyMap = {};
+
+        filtered.forEach(function (r) {
+          const cifKey = String(r.cif || r.nama || r.norek).trim();
+          cifSet[cifKey] = true;
+          const sVal = Number(r.saldo || 0);
+          totalSaldo += sVal;
+          if (sVal > 10000000) {
+            gt10mCount += 1;
+            highValueList.push(r);
+          }
+          if (r.aging === '1. <= 1 hari') instantCount += 1;
+
+          const mk = String(r.modus || 'Penipuan Transaksi').trim();
+          modusMap[mk] = (modusMap[mk] || 0) + 1;
+
+          if (agingMap[r.aging]) {
+            agingMap[r.aging].rekening += 1;
+            agingMap[r.aging].cifSet[cifKey] = true;
+          }
+
+          const mMatch = /^\d{4}-(\d{2})/.exec(String(r.monthKey || r.tglTundaIso || ''));
+          if (mMatch) {
+            const moIdx = parseInt(mMatch[1], 10) - 1;
+            if (moIdx >= 0 && moIdx < 12) monthCounts[moIdx] += 1;
+          }
+          if (r.tglTundaIso) {
+            dailyMap[r.tglTundaIso] = (dailyMap[r.tglTundaIso] || 0) + 1;
+          }
+        });
+
+        highValueList.sort(function (a, b) { return Number(b.saldo || 0) - Number(a.saldo || 0); });
+
+        const totalNorek = filtered.length;
+        const uniqueCif = Object.keys(cifSet).length;
+        const instantPct = totalNorek > 0 ? Math.round((instantCount / totalNorek) * 1000) / 10 : 0;
+
+        // Cohort Onboard vs Tunda (overall + 12-month series for readable Cohort chart)
+        let onboardTotal = 0;
+        const onboardByMonth = {};
+        onboardList.forEach(function (o) {
+          const val = Number(o.totalOnboard || o.count || 0);
+          if (o.monthKey) onboardByMonth[o.monthKey] = (onboardByMonth[o.monthKey] || 0) + val;
+          if (f.period !== 'ALL' && o.monthKey !== f.period) return;
+          onboardTotal += val;
+        });
+        const cifByMonth = {};
+        filtered.forEach(function (r) {
+          const mk = String(r.monthKey || '').trim();
+          if (!mk) return;
+          if (!cifByMonth[mk]) cifByMonth[mk] = {};
+          cifByMonth[mk][String(r.cif || r.nama || r.norek).trim()] = true;
+        });
+        const cohortMonthly = monthKeys.map(function (mm, idx) {
+          const mk = '2026-' + mm;
+          const ob = onboardByMonth[mk] || 0;
+          const cf = cifByMonth[mk] ? Object.keys(cifByMonth[mk]).length : 0;
+          const rPct = ob > 0 ? Number(((cf / ob) * 100).toFixed(3)) : 0;
+          return { monthKey: mk, label: monthLabels[idx], onboard: ob, tundaCif: cf, ratioPct: rPct };
+        });
+        const cohortRatioPct = onboardTotal > 0 ? Number(((uniqueCif / onboardTotal) * 100).toFixed(3)) : 0;
+        const oneInEvery = uniqueCif > 0 && onboardTotal > 0 ? Math.round(onboardTotal / uniqueCif) : 0;
+
+        // Trend (Monthly or Daily)
+        let trendLabels = monthLabels.slice();
+        let trendCounts = monthCounts.slice();
+        let trendKeys = monthKeys.map(function (mm) { return '2026-' + mm; });
+        if (f.granularity === 'DAILY') {
+          const sortedDays = Object.keys(dailyMap).sort().slice(-12);
+          if (sortedDays.length) {
+            trendLabels = sortedDays.map(function (iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); });
+            trendCounts = sortedDays.map(function (iso) { return dailyMap[iso]; });
+            trendKeys = sortedDays.map(function (iso) { return iso.slice(0, 7); });
+          }
+        }
+        const maxTrend = Math.max.apply(null, trendCounts.concat([0]));
+        const trendPeaks = [];
+        if (maxTrend > 0) {
+          trendCounts.forEach(function (v, idx) {
+            if (v === maxTrend) trendPeaks.push({ label: trendLabels[idx], count: v, index: idx });
+          });
+        }
+
+        const agingSummary = TundaAnalyticsEngine.AGING_ORDER.map(function (bucket, idx) {
+          const item = agingMap[bucket];
+          const rk = item.rekening;
+          const cf = Object.keys(item.cifSet).length;
+          return {
+            key: bucket,
+            label: TundaAnalyticsEngine.AGING_SHORT[bucket] || bucket,
+            fullLabel: bucket,
+            rekening: rk,
+            cif: cf,
+            pct: totalNorek > 0 ? Math.round((rk / totalNorek) * 100) : 0,
+            color: TundaAnalyticsEngine.AGING_COLORS[idx] || '#047F8C'
+          };
+        });
+
+        const topModus = Object.keys(modusMap).map(function (k) {
+          const cnt = modusMap[k];
+          return {
+            key: k,
+            label: k,
+            count: cnt,
+            pct: totalNorek > 0 ? Math.round((cnt / totalNorek) * 100) : 0,
+            sub: 'Klik untuk filter modus ini'
+          };
+        }).sort(function (a, b) { return b.count - a.count; }).slice(0, 6);
+
+        return {
+          filters: f,
+          allTotal: list.length,
+          filteredRecords: filtered,
+          availablePeriods: availablePeriods,
+          availableModuses: availableModuses,
+          kpis: {
+            totalNorek: totalNorek,
+            uniqueCif: uniqueCif,
+            totalSaldo: totalSaldo,
+            gt10mCount: gt10mCount,
+            instantCount: instantCount,
+            instantPct: instantPct
+          },
+          cohort: {
+            onboardTotal: onboardTotal,
+            tundaCif: uniqueCif,
+            tundaNorek: totalNorek,
+            ratioPct: cohortRatioPct,
+            oneInEvery: oneInEvery,
+            monthlySeries: cohortMonthly
+          },
+          trend: {
+            labels: trendLabels,
+            counts: trendCounts,
+            keys: trendKeys,
+            maxCount: maxTrend,
+            peaks: trendPeaks
+          },
+          agingSummary: agingSummary,
+          topModus: topModus,
+          highValueList: highValueList
+        };
+      }
+    }
+
+    class TundaClientStore extends BaseClientStore {
+      constructor() {
+        super('TundaClientStore', 10 * 60 * 1000);
+      }
+
+      async fetchFromServer(token) {
+        return GasRpcClient.call('apiTundaSyncBundle', token);
+      }
+
+      getRecords() { return (this.data && this.data.records) || []; }
+      getOnboardDaily() { return (this.data && this.data.onboardDaily) || []; }
+      getKertasKerja() { return (this.data && this.data.kertasKerja) || []; }
+      getRevisiList() { return (this.data && this.data.revisiList) || []; }
+      getLibraryLinks() { return (this.data && this.data.libraryLinks) || []; }
+      getBeritaAcaraList() { return (this.data && this.data.beritaAcaraList) || []; }
+      getBeritaAcaraLastSync() { return (this.data && this.data.beritaAcaraLastSync) || ''; }
+      getBeritaAcaraFolderUrl() { return (this.data && this.data.beritaAcaraFolderUrl) || 'https://drive.google.com/drive/folders/1aYuJZQXZktjCe23Nq1IRTkrE6wUMre__'; }
+      getBeritaAcaraCategories() {
+        return (this.data && this.data.beritaAcaraCategories) || [
+          'BA Penundaan IASC',
+          'BA Penundaan Eksternal',
+          'BA Pemblokiran',
+          'BA Henti Sementara'
+        ];
+      }
+      getReviewSession() { return (this.data && this.data.reviewSession) || null; }
+      getSpreadsheetUrl() { return (this.data && this.data.spreadsheetUrl) || ''; }
+      getCapabilities() {
+        return (this.data && this.data.capabilities) || { canDashboard: true, canMaker: false, canReviewer: false, canXml: false, isViewOnly: true };
+      }
+
+      getAnalytics(filters) {
+        return TundaAnalyticsEngine.compute(this.getRecords(), this.getOnboardDaily(), filters);
+      }
+
+      addLocalKertasKerja(row) {
+        if (!this.data || !row) return;
+        if (!Array.isArray(this.data.kertasKerja)) this.data.kertasKerja = [];
+        this.data.kertasKerja.push(row);
+        this.notify();
+      }
+
+      addLocalRevisi(item) {
+        if (!this.data || !item) return;
+        if (!Array.isArray(this.data.revisiList)) this.data.revisiList = [];
+        this.data.revisiList.unshift(item);
+        this.notify();
+      }
+
+      markLocalRevisiDone(revisiId) {
+        if (!this.data || !Array.isArray(this.data.revisiList)) return;
+        this.data.revisiList.forEach(function (it) {
+          if (it.id === revisiId) it.status = 'Selesai';
+        });
+        this.notify();
+      }
+
+      setLocalReviewSession(sess) {
+        if (!this.data) return;
+        this.data.reviewSession = sess;
+        this.notify();
+      }
+
+      setLocalBeritaAcaraSync(res) {
+        if (!this.data || !res) return;
+        if (Array.isArray(res.items)) this.data.beritaAcaraList = res.items;
+        if (res.syncedAt) this.data.beritaAcaraLastSync = res.syncedAt;
+        if (res.folderUrl) this.data.beritaAcaraFolderUrl = res.folderUrl;
+        this.notify();
+      }
+
+      downloadCsv(records, suffix, showToast) {
+        const rows = Array.isArray(records) ? records : this.getRecords();
+        const clean = function (v) { return String(v == null ? '' : v).replace(/[\r\n;"]+/g, ' ').trim(); };
+        let csv = 'PT BANK HIBANK INDONESIA — PENUNDAAN TRANSAKSI (IASC / TUNDA)\r\n';
+        csv += 'Waktu Unduh:;' + clean(DomHelper.formatExportTimestamp()) + '\r\n';
+        csv += 'No;Nama Nasabah;CIF;No Rekening;Cabang;Saldo Akhir;Tgl Tunda;Jam Tunda;Tgl Buka;Aging Rekening;Modus;No Register;Status\r\n';
+        rows.forEach(function (r, idx) {
+          csv += [
+            idx + 1, '"' + clean(r.nama) + '"', "'" + clean(r.cif), "'" + clean(r.norek),
+            '"' + clean(r.cabang) + '"', Math.round(Number(r.saldo || 0)),
+            '"' + clean(r.tglTundaDisplay) + '"', '"' + clean(r.jamTunda) + '"',
+            '"' + clean(r.bukaDisplay) + '"', '"' + clean(r.aging) + '"',
+            '"' + clean(r.modus) + '"', '"' + clean(r.nomorRegister) + '"', '"' + clean(r.statusLaporan) + '"'
+          ].join(';') + '\r\n';
+        });
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'HiPortal_Tunda_' + (suffix || 'Export') + '_' + DomHelper.formatFileTimestamp() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 350);
+        if (typeof showToast === 'function') showToast('File CSV Tunda berhasil diunduh.');
+      }
+    }
+
+    HiPortal.stores.tunda = new TundaClientStore();
+    HiPortal.core.TundaAnalyticsEngine = TundaAnalyticsEngine;
+  })(window);
+</script>

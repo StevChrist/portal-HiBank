@@ -1,0 +1,409 @@
+<style>
+  /* ==========================================================================
+     Style_08_AdvisoryPages.html — Advisory 2-Pillar Interactive Dashboard,
+     Semi-Circular Gauges, Maker Kertas Kerja & Reviewer Bucket Review
+     ========================================================================== */
+  .adv-shell {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  .adv-pillars {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .adv-pillars.single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .adv-pillar {
+    background: var(--hibank-surface);
+    border: 1px solid var(--hibank-border);
+    border-radius: var(--radius-md);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(185px, 0.96fr) minmax(0, 1.04fr);
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .adv-pillar-head {
+    height: 36px;
+    padding: 0 12px;
+    border-bottom: 1px solid rgba(132, 185, 191, 0.24);
+    background: linear-gradient(90deg, rgba(4, 127, 140, 0.08) 0%, transparent 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .adv-pillar.dd-pillar .adv-pillar-head {
+    background: linear-gradient(90deg, rgba(124, 58, 237, 0.09) 0%, transparent 100%);
+  }
+
+  .adv-pillar-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    color: var(--hibank-teal-dark);
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  html[data-theme="dark"] .adv-pillar-title {
+    color: var(--hibank-teal-light);
+  }
+
+  .adv-pillar.dd-pillar .adv-pillar-title {
+    color: #6D28D9;
+  }
+
+  html[data-theme="dark"] .adv-pillar.dd-pillar .adv-pillar-title {
+    color: #C4B5FD;
+  }
+
+  .adv-pillar-stats {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .adv-stat-chip {
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    white-space: nowrap;
+  }
+
+  .adv-stat-chip.done {
+    background: rgba(4, 127, 140, 0.14);
+    color: var(--hibank-teal-dark);
+  }
+
+  html[data-theme="dark"] .adv-stat-chip.done {
+    background: rgba(45, 212, 191, 0.16);
+    color: #2DD4BF;
+  }
+
+  .adv-stat-chip.prog {
+    background: rgba(217, 88, 41, 0.14);
+    color: var(--hibank-orange);
+  }
+
+  html[data-theme="dark"] .adv-stat-chip.prog {
+    background: rgba(251, 146, 60, 0.16);
+    color: #FB923C;
+  }
+
+  /* Upper Half of Pillar: Gauge (Left) + Category Progress Bars (Right) */
+  .adv-pillar-top {
+    display: grid;
+    grid-template-columns: 186px minmax(0, 1fr);
+    gap: 10px;
+    padding: 9px 11px;
+    border-bottom: 1px solid rgba(132, 185, 191, 0.20);
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .adv-gauge-box {
+    background: var(--hibank-surface-alt);
+    border: 1px solid rgba(132, 185, 191, 0.24);
+    border-radius: 8px;
+    padding: 8px 9px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 0;
+  }
+
+  .adv-gauge-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--hibank-ink-muted);
+    text-align: center;
+    line-height: 1.2;
+  }
+
+  .adv-gauge-svg {
+    width: 100%;
+    max-width: 162px;
+    height: auto;
+    display: block;
+  }
+
+  .adv-gauge-foot {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    margin-top: 2px;
+  }
+
+  .adv-mini-pill {
+    background: var(--hibank-surface);
+    border: 1px solid var(--hibank-border);
+    border-radius: 6px;
+    padding: 3px 6px;
+    text-align: center;
+    line-height: 1.15;
+  }
+
+  .adv-mini-pill-lbl {
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--hibank-ink-subtle);
+    display: block;
+  }
+
+  .adv-mini-pill-val {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--hibank-ink);
+  }
+
+  .adv-mini-pill-val.teal { color: var(--hibank-teal); }
+  .adv-mini-pill-val.orange { color: var(--hibank-orange); }
+  html[data-theme="dark"] .adv-mini-pill-val.teal { color: #2DD4BF; }
+  html[data-theme="dark"] .adv-mini-pill-val.orange { color: #FB923C; }
+
+  /* Right Side of Pillar Top: Stacked Category Cards */
+  .adv-cat-list {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .adv-cat-card {
+    background: var(--hibank-surface-alt);
+    border: 1px solid rgba(132, 185, 191, 0.24);
+    border-radius: 7px;
+    padding: 6px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+  }
+
+  .adv-cat-card:hover {
+    border-color: var(--hibank-teal);
+    background: var(--hibank-teal-soft);
+  }
+
+  .adv-cat-card.active {
+    border-color: var(--hibank-orange);
+    box-shadow: inset 3px 0 0 var(--hibank-orange);
+  }
+
+  .adv-cat-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .adv-cat-name {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--hibank-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .adv-cat-nums {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--hibank-ink-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .adv-cat-nums strong {
+    color: var(--hibank-ink);
+  }
+
+  .adv-cat-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--hibank-chart-track);
+    overflow: hidden;
+    display: flex;
+  }
+
+  .adv-cat-fill-done {
+    height: 100%;
+    background: var(--hibank-teal);
+    transition: width 0.3s ease;
+  }
+
+  .adv-cat-fill-prog {
+    height: 100%;
+    background: var(--hibank-orange);
+    transition: width 0.3s ease;
+  }
+
+  .adv-cat-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--hibank-ink-subtle);
+  }
+
+  /* Lower Half of Pillar: Trend Chart */
+  .adv-pillar-chart {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .adv-chart-subhead {
+    height: 30px;
+    padding: 0 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .adv-chart-subhead-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--hibank-ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .adv-chart-subhead-title .icon {
+    width: 13px;
+    height: 13px;
+    color: var(--hibank-teal);
+  }
+
+  .adv-chart-canvas {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .adv-chart-canvas svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Watchlist Hits Mini Strip inside KPI or DD */
+  .adv-hit-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  /* Operational Maker / Reviewer Tabs & Forms */
+  .adv-subtabs {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--hibank-surface-alt);
+    border: 1px solid var(--hibank-border);
+    border-radius: var(--radius-sm);
+    padding: 3px;
+  }
+
+  .adv-subtab-btn {
+    border: none;
+    background: transparent;
+    color: var(--hibank-ink-muted);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 6px 12px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .adv-subtab-btn.active {
+    background: var(--hibank-teal);
+    color: #FFFFFF;
+  }
+
+  .adv-form-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .adv-form-grid .span-2 { grid-column: span 2; }
+  .adv-form-grid .span-4 { grid-column: span 4; }
+
+  @media (max-width: 1180px) {
+    .adv-shell { grid-template-rows: auto; height: auto; overflow: visible; }
+    .adv-pillars { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+    .adv-pillar { grid-template-rows: auto auto 220px; overflow: visible; }
+    .adv-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .adv-form-grid .span-4 { grid-column: span 2; }
+  }
+
+  @media (max-width: 640px) {
+    .adv-shell .kd-topstrip .rr-seg-toggle { flex: 1 1 100%; width: 100%; justify-content: space-between; }
+    .adv-shell .kd-topstrip .rr-seg-toggle .rr-seg-btn { flex: 1 1 0; text-align: center; padding: 4px 6px; }
+    .adv-pillar-head { height: auto; padding: 8px 10px; flex-wrap: wrap; row-gap: 5px; }
+    .adv-pillar-stats { flex-wrap: wrap; }
+    .adv-chart-subhead { height: auto; padding: 6px 10px; flex-wrap: wrap; row-gap: 5px; }
+    .adv-pillar-top { grid-template-columns: minmax(0, 1fr); }
+    .adv-pillar { grid-template-rows: auto auto 210px; }
+    .adv-form-grid { grid-template-columns: minmax(0, 1fr); }
+    .adv-form-grid .span-2, .adv-form-grid .span-4 { grid-column: span 1; }
+  }
+</style>

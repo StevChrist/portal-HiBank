@@ -1,0 +1,338 @@
+<style>
+  /* ==========================================================================
+     Style_07_TundaOperationalPages.html — Tunda (IASC / hiTunda) Dashboard & 9 Operational Tools
+     100% PALLETE HIBANK + Dark/Light Mode + Mobile/Tablet Responsive
+     ========================================================================== */
+
+  /* 1-Page Interactive Tunda Dashboard Grid */
+  .td-shell {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1.06fr) minmax(0, 1.04fr);
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  .td-row1 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .td-row2 {
+    display: grid;
+    grid-template-columns: 1.55fr 1fr;
+    gap: 8px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .td-row3 {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr 1.25fr;
+    gap: 8px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .td-cohort-box {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 100%;
+    gap: 6px;
+    min-height: 0;
+  }
+
+  .td-cohort-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 7px;
+    background: var(--hibank-surface-alt);
+    border: 1px solid var(--hibank-border);
+    flex-shrink: 0;
+  }
+
+  .td-cohort-hero-left {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .td-cohort-pct {
+    font-family: var(--font-mono);
+    font-size: clamp(18px, 1.7vw, 22px);
+    font-weight: 800;
+    color: var(--hibank-orange);
+    line-height: 1.05;
+  }
+
+  .td-cohort-sub {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--hibank-ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .td-cohort-ratio-chip {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(4, 127, 140, 0.14);
+    color: var(--hibank-teal);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  html[data-theme="dark"] .td-cohort-ratio-chip {
+    background: rgba(45, 212, 191, 0.16);
+    color: #5EEAD4;
+  }
+
+  .td-cohort-chart-host {
+    flex: 1;
+    min-height: 92px;
+    width: 100%;
+    position: relative;
+  }
+
+  .td-cohort-chart-host svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .td-cohort-tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .td-cohort-tile {
+    padding: 5px 7px;
+    border-radius: 7px;
+    background: var(--hibank-surface-alt);
+    border: 1px solid var(--hibank-border);
+    text-align: center;
+  }
+
+  .td-cohort-tile-lbl { font-size: 9.5px; font-weight: 600; color: var(--hibank-ink-muted); text-transform: uppercase; }
+  .td-cohort-tile-val { font-family: var(--font-mono); font-size: 13px; font-weight: 800; color: var(--hibank-ink); margin-top: 1px; }
+
+  /* Tunda Operational Views (Steps 1-7, Aging, Reviewer, XML Editor, Library) */
+  .td-subtabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    border-bottom: 1.5px solid var(--hibank-border);
+    margin-bottom: 14px;
+    padding-bottom: 0;
+  }
+
+  .td-subtab-btn {
+    border: none;
+    background: transparent;
+    color: var(--hibank-ink-muted);
+    padding: 8px 14px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    border-bottom: 2.5px solid transparent;
+    margin-bottom: -1.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.14s ease;
+  }
+
+  .td-subtab-btn:hover { color: var(--hibank-ink); }
+  .td-subtab-btn.active { color: var(--hibank-orange); border-bottom-color: var(--hibank-orange); }
+
+  .td-dropzone {
+    border: 1.5px dashed var(--hibank-teal-light);
+    border-radius: var(--radius-md);
+    background: var(--hibank-surface-alt);
+    padding: 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .td-dropzone:hover, .td-dropzone.dragover {
+    border-color: var(--hibank-orange);
+    background: var(--hibank-orange-soft);
+  }
+
+  /* Split-Screen Reviewer */
+  .td-reviewer-split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .td-rev-pane {
+    border: 1px solid var(--hibank-border);
+    border-radius: var(--radius-md);
+    background: var(--hibank-surface);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .td-rev-head {
+    padding: 8px 12px;
+    background: var(--hibank-surface-alt);
+    border-bottom: 1px solid var(--hibank-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .td-rev-frame-wrap {
+    height: 410px;
+    background: #1C262B;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .td-rev-iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+    background: #FFFFFF;
+  }
+
+  /* VSCode-Style XML goAML Line Editor */
+  .td-xml-grid {
+    display: grid;
+    grid-template-columns: 0.92fr 1.35fr;
+    gap: 14px;
+    align-items: start;
+  }
+
+  .td-code-wrap {
+    display: flex;
+    border: 1px solid var(--hibank-border-strong);
+    border-radius: var(--radius-sm);
+    background: #141E22;
+    height: 390px;
+    overflow: hidden;
+  }
+
+  .td-code-gutter {
+    width: 46px;
+    background: #0E1619;
+    color: #6B8890;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    padding: 10px 6px;
+    text-align: right;
+    user-select: none;
+    overflow: hidden;
+    border-right: 1px solid #24383F;
+    flex-shrink: 0;
+  }
+
+  .td-code-editor {
+    flex: 1;
+    background: #141E22;
+    color: #D7EEF0;
+    border: none;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    padding: 10px 12px;
+    outline: none;
+    resize: none;
+    overflow: auto;
+    white-space: pre;
+    tab-size: 2;
+  }
+
+  /* Library Cards Grid */
+  .td-library-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px;
+  }
+
+  .td-lib-card {
+    background: var(--hibank-surface);
+    border: 1px solid var(--hibank-border);
+    border-top: 3px solid var(--hibank-orange);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  .td-lib-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--hibank-teal);
+    box-shadow: var(--shadow-md);
+  }
+
+  .td-lib-title { font-size: 13.5px; font-weight: 700; color: var(--hibank-ink); margin: 0; }
+  .td-lib-desc { font-size: 12px; color: var(--hibank-ink-muted); line-height: 1.45; margin: 0; }
+
+  .td-aging-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .td-aging-crit { background: rgba(220, 38, 38, 0.14); color: #DC2626; }
+  .td-aging-warn { background: rgba(217, 88, 41, 0.14); color: var(--hibank-orange); }
+  .td-aging-ok { background: rgba(4, 127, 140, 0.14); color: var(--hibank-teal); }
+
+  html[data-theme="dark"] .td-aging-crit { color: #F87171; background: rgba(239, 68, 68, 0.20); }
+  html[data-theme="dark"] .td-aging-warn { color: #FDBA74; background: rgba(251, 146, 60, 0.20); }
+  html[data-theme="dark"] .td-aging-ok { color: #5EEAD4; background: rgba(45, 212, 191, 0.18); }
+
+  @media (max-width: 1120px) {
+    .td-row2 { grid-template-columns: 1fr; }
+    .td-row3 { grid-template-columns: 1fr 1fr; }
+    .td-xml-grid { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 1024px) {
+    .td-shell { grid-template-rows: auto; height: auto; overflow: visible; gap: 10px; }
+    .td-row1 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .td-row2, .td-row3, .td-reviewer-split { grid-template-columns: 1fr; }
+    .td-rev-frame-wrap { height: 320px; }
+  }
+
+  @media (max-width: 640px) {
+    .td-row1 { grid-template-columns: 1fr; }
+    .td-cohort-tiles { grid-template-columns: 1fr; }
+  }
+</style>

@@ -1,0 +1,5 @@
+# Push ONLY top-level Apps Script files (.gs, .html, appsscript.json)
+**/**
+!appsscript.json
+!*.gs
+!*.html

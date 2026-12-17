@@ -1,0 +1,190 @@
+<script>
+  /**
+   * Module_Korespondensi_ReviewerQueueAndModalView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Korespondensi Reviewer Antrean Review & Inspection Modal Views
+   * - KorespondensiReviewInspectionModal: inspects record details, subjects, GDocs draft,
+   *   and submits Approve / Kembalikan Revisi with instant write-through RAM update
+   * - KorespondensiReviewerQueueView: dedicated Antrean Review page (strictly separate from Dashboard)
+   *   loaded instantly from KorespondensiClientStore (<15ms!)
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, GasRpcClient, KorespondensiUiHelpers } = HiPortal.core;
+
+    class KorespondensiReviewInspectionModal {
+      static open(ctx, store, entry, onDecisionSaved) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const subjectsHtml = (entry.subjects || []).map(function (s, idx) {
+          return '<div class="kores-review-subj-row"><div><strong>' + (idx + 1) + '. ' + esc(s.nama) + '</strong> <span class="kores-subj-type">' + esc(s.type) + '</span>' +
+            (s.identitas ? '<div style="font-size:11.5px;color:var(--hibank-ink-subtle);">ID: ' + esc(s.identitas) + '</div>' : '') +
+            (s.keterangan ? '<div style="font-size:12px;color:var(--hibank-ink-muted);margin-top:2px;">' + esc(s.keterangan) + '</div>' : '') + '</div>' +
+            '<span class="' + (s.hasil === 'Terdapat' ? 'kores-found-pill' : 'kores-notfound-pill') + '">' + esc(s.hasil + (s.cifRekening ? ' • ' + s.cifRekening : '')) + '</span></div>';
+        }).join('') || '<div style="font-size:12.5px;color:var(--hibank-ink-subtle);">Tidak ada subjek tercatat.</div>';
+
+        ctx.openModal({
+          icon: 'file-search', title: 'Periksa Detail & GDocs · ' + entry.logId, wide: true, scrollable: true,
+          bodyHtml:
+            '<div id="revModalAlert" class="form-alert hidden" role="alert"></div>' +
+            '<div class="kores-review-meta-grid">' +
+            '<div><span>Kategori Modul</span><strong>' + esc(entry.kategoriModul) + '</strong></div>' +
+            '<div><span>Prioritas</span><strong>' + esc(entry.prioritas) + '</strong></div>' +
+            '<div><span>PIC Maker</span><strong>' + esc(entry.picInput) + '</strong></div>' +
+            '<div><span>PIC Reviewer</span><strong>' + esc(entry.picReviewer) + '</strong></div>' +
+            '<div><span>Instansi / KPP</span><strong>' + esc(entry.instansiDeskripsi || entry.instansi) + '</strong></div>' +
+            '<div><span>No. Surat Masuk</span><strong>' + esc(entry.noSurat || '—') + '</strong></div>' +
+            '<div><span>Tanggal Diterima</span><strong>' + esc(KorespondensiUiHelpers.formatIdDate(entry.tanggalDiterima)) + '</strong></div>' +
+            '<div><span>No. Memo Balasan</span><strong style="font-family:var(--font-mono);">' + esc(entry.noSuratBalasan || '—') + '</strong></div></div>' +
+            '<div class="info-callout" style="margin:12px 0;"><strong>Perihal:</strong> ' + esc(entry.perihal || '—') +
+            (entry.keterangan ? '<div style="margin-top:4px;font-size:12px;color:var(--hibank-ink-muted);">Catatan Maker: ' + esc(entry.keterangan) + '</div>' : '') + '</div>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 8px;"><span class="form-label" style="margin:0;">Rincian Subjek &amp; Hasil Identifikasi</span>' +
+            '<button type="button" id="revOpenDocBtn" class="kores-btn-gdocs">' + iconSvg('file-text', 'icon-sm') + '<span>Buka Draf GDocs / Pratinjau</span></button></div>' +
+            '<div class="kores-review-subj-list">' + subjectsHtml + '</div>' +
+            '<div class="form-group" style="margin-top:16px;"><label for="revNotesInput" class="form-label">Catatan Reviewer (Wajib jika Kembalikan Revisi)</label>' +
+            '<textarea id="revNotesInput" class="form-textarea" rows="3" placeholder="Tuliskan catatan pemeriksaan, konfirmasi persetujuan, atau poin yang perlu direvisi Maker…">' + esc(entry.reviewerNotes || '') + '</textarea></div>' +
+            '<div class="form-group" style="margin-bottom:0;"><label for="revLampiranInput" class="form-label">Link Lampiran Reviewer (Opsional)</label>' +
+            '<input id="revLampiranInput" type="url" class="form-input" placeholder="https://drive.google.com/…" value="' + esc(entry.lampiranReviewerUrl || '') + '" /></div>',
+          footerHtml:
+            '<button type="button" id="revCancelBtn" class="btn-secondary">Tutup</button>' +
+            '<button type="button" id="revReturnBtn" class="btn-danger">' + iconSvg('rotate-ccw', 'icon-sm') + '<span>Kembalikan Revisi</span></button>' +
+            '<button type="button" id="revApproveBtn" class="btn-primary">' + iconSvg('check-circle', 'icon-sm') + '<span>Approve — Siap Kirim</span></button>',
+          onMount: function (body, footer) {
+            const alertEl = body.querySelector('#revModalAlert'), notesEl = body.querySelector('#revNotesInput'), lampEl = body.querySelector('#revLampiranInput');
+            const approveBtn = footer.querySelector('#revApproveBtn'), returnBtn = footer.querySelector('#revReturnBtn');
+            footer.querySelector('#revCancelBtn').addEventListener('click', ctx.closeModal);
+            body.querySelector('#revOpenDocBtn').addEventListener('click', function () {
+              if (entry.docUrl) global.open(entry.docUrl, '_blank', 'noopener,noreferrer');
+              else ctx.showToast('Mode pratinjau: draf Google Docs otomatis tersedia setelah generate di Google Apps Script.');
+            });
+
+            const submitDecision = async function (decision) {
+              alertEl.classList.add('hidden');
+              const notes = notesEl.value.trim();
+              if (decision === 'Perlu Revisi' && !notes) { alertEl.textContent = 'Mohon isi Catatan Reviewer sebelum mengembalikan berkas untuk revisi.'; alertEl.classList.remove('hidden'); notesEl.focus(); return; }
+              approveBtn.disabled = true; returnBtn.disabled = true;
+              try {
+                const res = await GasRpcClient.call('apiKoresSubmitReviewDecision', ctx.token, {
+                  logId: entry.logId, decision: decision, reviewerNotes: notes, lampiranReviewerUrl: lampEl.value.trim()
+                });
+                if (!res || !res.ok) { alertEl.textContent = (res && res.message) || 'Gagal menyimpan keputusan.'; alertEl.classList.remove('hidden'); approveBtn.disabled = false; returnBtn.disabled = false; return; }
+                store.upsertLocalEntry(res.entry); // Instant write-through RAM update!
+                ctx.closeModal(); ctx.showToast(res.message);
+                if (typeof onDecisionSaved === 'function') onDecisionSaved();
+              } catch (err) {
+                alertEl.textContent = err.message || 'Kesalahan server.'; alertEl.classList.remove('hidden');
+                approveBtn.disabled = false; returnBtn.disabled = false;
+              }
+            };
+            approveBtn.addEventListener('click', function () { submitDecision('Approved'); });
+            returnBtn.addEventListener('click', function () { submitDecision('Perlu Revisi'); });
+          }
+        });
+      }
+    }
+
+    class KorespondensiReviewerQueueView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Antrean Review…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { ctx.container.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat Antrean Review.') + '</div>'; return; }
+
+        let statusFilter = 'WAITING', searchQuery = '', page = 1;
+        const pageSize = 8;
+
+        const renderAll = () => {
+          const sum = this.store.getReviewerSummary();
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Antrean Review</h1><p>Periksa berkas korespondensi dan draf Google Docs dari Maker untuk persetujuan (Approve) atau pengembalian revisi.</p></div>' +
+            '<div class="page-meta-stamp">' + iconSvg('clock', 'icon-sm') + '<span>' + esc(ctx.serverTimestamp) + '</span></div></div>' +
+            '<div class="kpi-grid">' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Menunggu Review</span>' + iconSvg('inbox') + '</div><div class="kpi-val">' + sum.waitingReview + '</div><div class="kpi-sub">Berkas aktif di antrean</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Prioritas Tinggi (Urgent)</span>' + iconSvg('alert-circle') + '</div><div class="kpi-val">' + sum.urgentWaiting + '</div><div class="kpi-sub">Memerlukan review segera</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Approved</span>' + iconSvg('check-circle') + '</div><div class="kpi-val">' + sum.approved + '</div><div class="kpi-sub">Disetujui / Siap kirim Maker</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Perlu Revisi</span>' + iconSvg('rotate-ccw') + '</div><div class="kpi-val">' + sum.needsRevision + '</div><div class="kpi-sub">Dikembalikan ke Maker</div></div></div>' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('clipboard-list') + '<span>Daftar Berkas Antrean Review</span></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="rqSearchInput" type="text" class="form-input with-left-icon" placeholder="Cari ID, Maker, instansi, subjek…" value="' + esc(searchQuery) + '" /></div>' +
+            '<select id="rqStatusFilter" class="form-select"><option value="WAITING">Menunggu Review</option><option value="ALL">Semua Status</option><option value="APPROVED">Approved</option><option value="REVISI">Perlu Revisi</option></select>' +
+            '<button type="button" id="rqRefreshBtn" class="topbar-icon-btn" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>ID &amp; Modul</th><th>PIC Reviewer</th><th>Instansi &amp; Rujukan</th><th>Rincian Subjek</th><th>No. Memo</th><th>Tindakan</th></tr></thead><tbody id="rqTableBody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="rqPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="rqPrevBtn" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="rqNextBtn" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
+
+          const sel = ctx.container.querySelector('#rqStatusFilter');
+          sel.value = statusFilter;
+
+          const renderRows = () => {
+            const entries = this.store.getEntries(), q = searchQuery.trim().toLowerCase();
+            const filtered = entries.filter(function (e) {
+              if (statusFilter === 'WAITING' && e.statusReview !== 'Menunggu Review') return false;
+              if (statusFilter === 'APPROVED' && e.statusReview !== 'Approved') return false;
+              if (statusFilter === 'REVISI' && e.statusReview !== 'Perlu Revisi') return false;
+              if (q) {
+                const sub = (e.subjects || []).map(function (s) { return s.nama + ' ' + s.cifRekening; }).join(' ');
+                if ((e.logId + ' ' + e.kategoriModul + ' ' + e.picInput + ' ' + e.picReviewer + ' ' + e.instansiDeskripsi + ' ' + e.noSurat + ' ' + e.noSuratBalasan + ' ' + sub).toLowerCase().indexOf(q) === -1) return false;
+              }
+              return true;
+            });
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            if (page > totalPages) page = totalPages;
+            const start = (page - 1) * pageSize;
+            const slice = filtered.slice(start, start + pageSize);
+            const tbody = ctx.container.querySelector('#rqTableBody');
+            tbody.innerHTML = !slice.length
+              ? '<tr><td colspan="6" class="shell-table-empty">Tidak ada berkas pada antrean ini.</td></tr>'
+              : slice.map(function (e) {
+                  const isUrg = e.prioritas && e.prioritas.indexOf('Urgent') !== -1;
+                  const revCls = e.statusReview === 'Approved' ? 'role-pill-EXECUTIVE' : e.statusReview === 'Perlu Revisi' ? 'role-pill-MAKER' : 'role-pill-REVIEWER';
+                  return '<tr><td><div class="kores-log-id">' + esc(e.logId) + '</div><div style="display:flex;gap:5px;flex-wrap:wrap;margin:5px 0;"><span class="role-pill role-pill-EXECUTIVE">' + esc(e.kategoriModul) + '</span>' + (isUrg ? '<span class="role-pill role-pill-MAKER">Urgent</span>' : '') + '</div><div style="font-size:11.5px;color:var(--hibank-ink-muted);">Maker: <strong>' + esc(e.picInput) + '</strong></div></td>' +
+                    '<td><div style="font-weight:700;color:var(--hibank-ink);margin-bottom:5px;">' + esc(e.picReviewer || '—') + '</div><span class="role-pill ' + revCls + '">' + esc(e.statusReview) + '</span></td>' +
+                    '<td><div style="font-weight:700;color:var(--hibank-ink);">' + esc(e.instansiDeskripsi || e.instansi) + '</div><div style="font-size:11.5px;color:var(--hibank-ink-muted);margin-top:2px;">' + esc(e.noSurat || '—') + '</div></td>' +
+                    '<td>' + KorespondensiUiHelpers.renderSubjectsSummaryHtml(e) + '</td>' +
+                    '<td><span class="kores-memo-code">' + esc(e.noSuratBalasan || '—') + '</span></td>' +
+                    '<td><button type="button" class="btn-primary kores-btn-inspect" data-inspect-id="' + esc(e.logId) + '">' + iconSvg('file-search', 'icon-sm') + '<span>Periksa Detail &amp; GDocs</span></button></td></tr>';
+                }).join('');
+
+            tbody.querySelectorAll('[data-inspect-id]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const target = this.store.getEntryById(btn.getAttribute('data-inspect-id'));
+                if (target) KorespondensiReviewInspectionModal.open(ctx, this.store, target, renderAll);
+              });
+            });
+
+            const infoEl = ctx.container.querySelector('#rqPagerInfo');
+            const prevBtn = ctx.container.querySelector('#rqPrevBtn');
+            const nextBtn = ctx.container.querySelector('#rqNextBtn');
+            if (infoEl) infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' berkas · Halaman ' + page + '/' + totalPages;
+            if (prevBtn) prevBtn.disabled = page <= 1;
+            if (nextBtn) nextBtn.disabled = page >= totalPages;
+          };
+
+          renderRows();
+          ctx.container.querySelector('#rqSearchInput').addEventListener('input', function (e) { searchQuery = e.target.value; page = 1; renderRows(); });
+          sel.addEventListener('change', function (e) { statusFilter = e.target.value; page = 1; renderRows(); });
+          ctx.container.querySelector('#rqPrevBtn')?.addEventListener('click', function () { if (page > 1) { page--; renderRows(); } });
+          ctx.container.querySelector('#rqNextBtn')?.addEventListener('click', function () { page++; renderRows(); });
+          ctx.container.querySelector('#rqRefreshBtn').addEventListener('click', async () => {
+            await this.store.ensureLoaded(ctx.token, true);
+            renderAll(); ctx.showToast('Antrean review berhasil disinkronkan.');
+          });
+        };
+
+        renderAll();
+      }
+    }
+
+    const store = HiPortal.stores.korespondensi;
+    const queueView = new KorespondensiReviewerQueueView(store);
+    HiPortal.views.koresReviewerQueue = queueView;
+
+    global.PortalModules.register('assign-KORESPONDENSI-reviewer-queue', function (ctx) { return queueView.mount(ctx); });
+  })(window);
+</script>

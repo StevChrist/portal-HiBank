@@ -1,0 +1,308 @@
+<script>
+  /**
+   * Module_Advisory_ClientStoreAndAnalyticsEngine.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.3.0 OOP Architecture)
+   *
+   * OOP Role: Client-Side Store & Real-Time Analytics Engine for Assignment "Advisory"
+   * - AdvisoryClientStore: syncs Log Kajian + Log Due Diligence in 1 RPC + write-through CRUD
+   * - AdvisoryAnalyticsEngine: computes instant (<2ms) Rekapitulasi Kajian AML-CFT & Due Diligence metrics
+   *   matching the 2-pillar Dashboard Monitoring Advisory + Screening Watchlist hits & SLA turnaround
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { BaseClientStore, GasRpcClient, DomHelper } = HiPortal.core;
+
+    class AdvisoryHelpers {
+      static MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+      static extractMonth(iso) {
+        const m = /^\d{4}-(\d{2})-\d{2}/.exec(String(iso || ''));
+        if (!m) return -1;
+        const idx = parseInt(m[1], 10) - 1;
+        return idx >= 0 && idx <= 11 ? idx : -1;
+      }
+
+      static formatDateId(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+        if (!m) return String(iso || '—');
+        return m[3] + ' ' + (AdvisoryHelpers.MONTHS_ID[parseInt(m[2], 10) - 1] || m[2]) + ' ' + m[1];
+      }
+
+      static diffDays(startIso, endIso) {
+        const a = /^\d{4}-\d{2}-\d{2}$/.test(String(startIso || '')) ? new Date(startIso + 'T00:00:00Z') : null;
+        const b = /^\d{4}-\d{2}-\d{2}$/.test(String(endIso || '')) ? new Date(endIso + 'T00:00:00Z') : null;
+        if (!a || !b || isNaN(a.getTime()) || isNaN(b.getTime())) return null;
+        const diff = Math.round((b.getTime() - a.getTime()) / 86400000);
+        return diff >= 0 && diff <= 365 ? diff : null;
+      }
+
+      static downloadCsv(headers, rows, fileBase) {
+        const esc = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+        const csv = [headers.map(esc).join(',')].concat(rows.map(function (r) { return r.map(esc).join(','); })).join('\r\n');
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileBase + '_' + DomHelper.formatFileTimestamp() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 350);
+      }
+    }
+
+    class AdvisoryAnalyticsEngine {
+      static KAJIAN_CATS = [
+        { key: 'Penilaian Kebijakan & Prosedur Internal', short: 'Kebijakan & Prosedur Internal' },
+        { key: 'Penilaian Produk, Layanan & Aktivitas',   short: 'Produk, Layanan & Aktivitas' },
+        { key: 'Laporan Advisory Lainnya',                short: 'Laporan Advisory Lainnya' }
+      ];
+
+      static DD_CATS = [
+        { key: 'Know Your Vendor',             short: 'Know Your Vendor (KYV)',    code: 'KYV' },
+        { key: 'Know Your Partner (Internal)', short: 'KYP — Internal',            code: 'KYP Int' },
+        { key: 'Know Your Partner (External)', short: 'KYP — External',            code: 'KYP Ext' },
+        { key: 'Know Your Employee',           short: 'Screening Pegawai (KYE)',   code: 'KYE' }
+      ];
+
+      static compute(kajianRaw, ddRaw, filters) {
+        const allKajian = Array.isArray(kajianRaw) ? kajianRaw : [];
+        const allDd = Array.isArray(ddRaw) ? ddRaw : [];
+        const f = filters || {};
+        const fMonth = f.month != null ? String(f.month) : 'ALL';
+        const fStatus = f.status || 'ALL';
+        const fPic = f.pic || 'ALL';
+        const fKajCat = f.kajianCat || 'ALL';
+        const fDdJenis = f.ddJenis || 'ALL';
+
+        const picSet = [];
+        allKajian.forEach(function (k) {
+          const p = String(k.picAml || '').trim();
+          if (p && p !== '—' && picSet.indexOf(p) === -1) picSet.push(p);
+        });
+        picSet.sort();
+
+        const getKajMonth = function (k) {
+          const m1 = AdvisoryHelpers.extractMonth(k.tanggalMemo);
+          return m1 !== -1 ? m1 : AdvisoryHelpers.extractMonth(k.tanggalEmail);
+        };
+        const getDdMonth = function (d) {
+          const m1 = AdvisoryHelpers.extractMonth(d.tanggalTindakLanjut);
+          return m1 !== -1 ? m1 : AdvisoryHelpers.extractMonth(d.tanggalPermintaan);
+        };
+
+        const kajian = allKajian.filter(function (k) {
+          if (fMonth !== 'ALL' && String(getKajMonth(k)) !== fMonth) return false;
+          if (fStatus === 'DONE' && k.progress !== 'Done') return false;
+          if (fStatus === 'INPROGRESS' && k.progress === 'Done') return false;
+          if (fPic !== 'ALL' && String(k.picAml || '').trim() !== fPic) return false;
+          if (fKajCat !== 'ALL' && k.jenisDokumen !== fKajCat) return false;
+          return true;
+        });
+
+        const dd = allDd.filter(function (d) {
+          if (fMonth !== 'ALL' && String(getDdMonth(d)) !== fMonth) return false;
+          if (fStatus === 'DONE' && d.status !== 'Done') return false;
+          if (fStatus === 'INPROGRESS' && d.status === 'Done') return false;
+          if (fDdJenis !== 'ALL' && d.jenis !== fDdJenis) return false;
+          return true;
+        });
+
+        // 1. KAJIAN METRICS
+        let kajDone = 0, kajProg = 0, kajSlaSum = 0, kajSlaN = 0;
+        const kajMonthly = new Array(12).fill(0);
+        const kajCatMap = {};
+        AdvisoryAnalyticsEngine.KAJIAN_CATS.forEach(function (c) {
+          kajCatMap[c.key] = { key: c.key, short: c.short, total: 0, done: 0, inprogress: 0, pct: 0 };
+        });
+
+        kajian.forEach(function (k) {
+          const isDone = k.progress === 'Done';
+          if (isDone) kajDone++; else kajProg++;
+          const mi = getKajMonth(k);
+          if (mi >= 0 && mi <= 11) kajMonthly[mi]++;
+          const cat = kajCatMap[k.jenisDokumen] || kajCatMap['Laporan Advisory Lainnya'];
+          cat.total++;
+          if (isDone) cat.done++; else cat.inprogress++;
+          const diff = AdvisoryHelpers.diffDays(k.tanggalEmail, k.tanggalMemo);
+          if (diff != null) { kajSlaSum += diff; kajSlaN++; }
+        });
+
+        const kajCategories = AdvisoryAnalyticsEngine.KAJIAN_CATS.map(function (c) {
+          const it = kajCatMap[c.key];
+          it.pct = it.total > 0 ? Math.round((it.done / it.total) * 100) : 0;
+          return it;
+        });
+
+        let running = 0;
+        const kajCumulative = kajMonthly.map(function (v) { running += v; return running; });
+        const kajMaxMonthly = Math.max.apply(null, kajMonthly.concat([0]));
+        const kajPeaks = [];
+        if (kajMaxMonthly > 0) {
+          kajMonthly.forEach(function (v, idx) {
+            if (v === kajMaxMonthly) kajPeaks.push({ month: AdvisoryHelpers.MONTHS_ID[idx], count: v });
+          });
+        }
+
+        // 2. DUE DILIGENCE METRICS
+        let ddDone = 0, ddProg = 0, totalSubjek = 0;
+        let hitDttot = 0, hitPspm = 0, hitPep = 0, hitNews = 0;
+        let ddSlaSum = 0, ddSlaN = 0;
+        const ddMonthly = new Array(12).fill(0);
+        const ddMonthlyData = new Array(12).fill(0);
+        const ddCatMap = {};
+        AdvisoryAnalyticsEngine.DD_CATS.forEach(function (c) {
+          ddCatMap[c.key] = { key: c.key, short: c.short, code: c.code, total: 0, done: 0, inprogress: 0, pct: 0, subjek: 0 };
+        });
+
+        dd.forEach(function (d) {
+          const isDone = d.status === 'Done';
+          if (isDone) ddDone++; else ddProg++;
+          const jml = Number(d.jumlahData) || 0;
+          totalSubjek += jml;
+          hitDttot += Number(d.dttot) || 0;
+          hitPspm += Number(d.pspm) || 0;
+          hitPep += Number(d.pep) || 0;
+          hitNews += Number(d.amlNews) || 0;
+          const mi = getDdMonth(d);
+          if (mi >= 0 && mi <= 11) {
+            ddMonthly[mi]++;
+            ddMonthlyData[mi] += jml;
+          }
+          const cat = ddCatMap[d.jenis] || ddCatMap['Know Your Vendor'];
+          cat.total++;
+          cat.subjek += jml;
+          if (isDone) cat.done++; else cat.inprogress++;
+          const diff = AdvisoryHelpers.diffDays(d.tanggalPermintaan, d.tanggalTindakLanjut);
+          if (diff != null) { ddSlaSum += diff; ddSlaN++; }
+        });
+
+        const ddCategories = AdvisoryAnalyticsEngine.DD_CATS.map(function (c) {
+          const it = ddCatMap[c.key];
+          it.pct = it.total > 0 ? Math.round((it.done / it.total) * 100) : 0;
+          return it;
+        });
+
+        const kypInt = ddCatMap['Know Your Partner (Internal)'];
+        const kypExt = ddCatMap['Know Your Partner (External)'];
+        const kypTotal = kypInt.total + kypExt.total;
+        const kypDone = kypInt.done + kypExt.done;
+
+        const ddMaxMonthly = Math.max.apply(null, ddMonthly.concat([0]));
+        const ddPeaks = [];
+        if (ddMaxMonthly > 0) {
+          ddMonthly.forEach(function (v, idx) {
+            if (v === ddMaxMonthly) ddPeaks.push({ month: AdvisoryHelpers.MONTHS_ID[idx], count: v, subjek: ddMonthlyData[idx] });
+          });
+        }
+
+        const totalHits = hitDttot + hitPspm + hitPep + hitNews;
+
+        return {
+          picsList: picSet,
+          allCounts: { kajian: allKajian.length, dd: allDd.length },
+          kajian: {
+            total: kajian.length,
+            done: kajDone,
+            inprogress: kajProg,
+            pct: kajian.length > 0 ? Math.round((kajDone / kajian.length) * 100) : 0,
+            pctExact: kajian.length > 0 ? (kajDone / kajian.length) * 100 : 0,
+            avgSlaDays: kajSlaN > 0 ? kajSlaSum / kajSlaN : 0,
+            categories: kajCategories,
+            monthly: {
+              labels: AdvisoryHelpers.MONTHS_ID.slice(),
+              counts: kajMonthly,
+              cumulative: kajCumulative,
+              maxCount: kajMaxMonthly,
+              peaks: kajPeaks
+            },
+            rows: kajian
+          },
+          dueDiligence: {
+            total: dd.length,
+            done: ddDone,
+            inprogress: ddProg,
+            pct: dd.length > 0 ? Math.round((ddDone / dd.length) * 100) : 0,
+            pctExact: dd.length > 0 ? (ddDone / dd.length) * 100 : 0,
+            totalSubjek: totalSubjek,
+            avgSlaDays: ddSlaN > 0 ? ddSlaSum / ddSlaN : 0,
+            hits: { total: totalHits, dttot: hitDttot, pspm: hitPspm, pep: hitPep, amlNews: hitNews },
+            kypCombined: { total: kypTotal, done: kypDone, pct: kypTotal > 0 ? Math.round((kypDone / kypTotal) * 100) : 0 },
+            categories: ddCategories,
+            monthly: {
+              labels: AdvisoryHelpers.MONTHS_ID.slice(),
+              counts: ddMonthly,
+              subjek: ddMonthlyData,
+              maxCount: ddMaxMonthly,
+              peaks: ddPeaks
+            },
+            rows: dd
+          }
+        };
+      }
+    }
+
+    class AdvisoryClientStore extends BaseClientStore {
+      constructor() {
+        super('advisory', 10 * 60 * 1000);
+      }
+
+      async fetchFromServer(token, forceRefresh) {
+        return GasRpcClient.call('apiAdvisorySyncBundle', token, Boolean(forceRefresh));
+      }
+
+      async ensureLoaded(token, forceRefresh) {
+        if (!forceRefresh && this.isFresh()) return this.data;
+        if (!forceRefresh && this._inflight) return this._inflight;
+        const self = this;
+        this._inflight = (async function () {
+          try {
+            const res = await self.fetchFromServer(token, forceRefresh);
+            if (res && res.ok) self.setData(res);
+            return res;
+          } finally {
+            self._inflight = null;
+          }
+        })();
+        return this._inflight;
+      }
+
+      getAnalytics(filters) {
+        return AdvisoryAnalyticsEngine.compute(
+          this.data && this.data.kajian,
+          this.data && this.data.dueDiligence,
+          filters
+        );
+      }
+
+      patchKajianAdded(rec) {
+        if (!this.data || !rec) return;
+        this.data.kajian = (this.data.kajian || []).concat([rec]);
+        this.loadedAt = Date.now();
+        this.notify();
+      }
+
+      patchDdAdded(rec) {
+        if (!this.data || !rec) return;
+        this.data.dueDiligence = (this.data.dueDiligence || []).concat([rec]);
+        this.loadedAt = Date.now();
+        this.notify();
+      }
+
+      patchStatusUpdated(type, rec) {
+        if (!this.data || !rec) return;
+        const key = type === 'KAJIAN' ? 'kajian' : 'dueDiligence';
+        this.data[key] = (this.data[key] || []).map(function (it) {
+          return it.id === rec.id ? rec : it;
+        });
+        this.loadedAt = Date.now();
+        this.notify();
+      }
+    }
+
+    HiPortal.core.AdvisoryHelpers = AdvisoryHelpers;
+    HiPortal.core.AdvisoryAnalyticsEngine = AdvisoryAnalyticsEngine;
+    HiPortal.stores.advisory = new AdvisoryClientStore();
+  })(window);
+</script>

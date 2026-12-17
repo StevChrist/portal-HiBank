@@ -1,0 +1,677 @@
+<script>
+  /**
+   * Module_Korespondensi_MakerWorkpagesView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Korespondensi Maker Operational Views (Instant Store Load + Write-Through Patching)
+   * - KorespondensiInputLetterView: 4-section Input & Buat Surat form with conditional template/folder panels
+   *   and dynamic Korporasi / Individu subjects
+   * - KorespondensiMasterKantorView: 2-segment Master Kantor registration & 35-office directory
+   * - KorespondensiMakerFeedbackView: Hasil Review & Pengiriman (Approved / Perlu Revisi / GDocs / PDF / Submit)
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, GasRpcClient, KorespondensiUiHelpers } = HiPortal.core;
+
+    class KorespondensiInputLetterView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const editLogId = this.store.pendingEditLogId || '';
+        this.store.pendingEditLogId = '';
+
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat form Input &amp; Buat Surat…</span></div>';
+        }
+        const bundle = await this.store.ensureLoaded(ctx.token, false);
+        if (!bundle || !bundle.ok) { ctx.container.innerHTML = '<div class="shell-card">' + esc((bundle && bundle.message) || 'Gagal memuat form.') + '</div>'; return; }
+
+        const cfg = bundle.config || {};
+        const edit = editLogId ? this.store.getEntryById(editLogId) : null;
+        const initialMode = edit ? edit.modePenyelesaian : 'generate_doc';
+        const masterKantor = this.store.getMasterKantor();
+
+        const modulOpts = (cfg.kategoriModulOptions || []).map(function (m) {
+          return '<option value="' + esc(m) + '"' + (edit && edit.kategoriModul === m ? ' selected' : '') + '>' + esc(m) + '</option>';
+        }).join('');
+        const folderOpts = (cfg.folderOptions || []).map(function (f) {
+          return '<option value="' + esc(f.id) + '"' + (edit && edit.targetFolderChoice === f.id ? ' selected' : '') + '>' + esc(f.label) + '</option>';
+        }).join('');
+
+        const revBanner = edit && edit.statusReview === 'Perlu Revisi'
+          ? '<div class="scope-banner" style="border-left-color:var(--hibank-orange);"><div class="scope-banner-left">' + iconSvg('rotate-ccw') +
+            '<div class="scope-banner-text"><strong>Mode Revisi Berkas (' + esc(edit.logId) + '):</strong> ' + esc(edit.reviewerNotes || 'Perbaiki data sesuai arahan Reviewer lalu simpan ulang.') +
+            (edit.reviewedBy ? ' — <em>Reviewer: ' + esc(edit.reviewedBy) + '</em>' : '') + '</div></div><span class="scope-chip">Perlu Revisi</span></div>'
+          : '';
+
+        ctx.container.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>Input &amp; Buat Surat' + (edit ? ' · <span style="color:var(--hibank-teal);font-family:var(--font-mono);font-size:17px;">' + esc(edit.logId) + '</span>' : '') + '</h1><p>Catat logbook korespondensi regulator dan generate dokumen surat balasan sesuai kategori modul.</p></div>' +
+          '<div class="page-meta-stamp">' + iconSvg('clock', 'icon-sm') + '<span>' + esc(ctx.serverTimestamp) + '</span></div></div>' + revBanner +
+          '<div id="koresFormAlert" class="form-alert hidden" role="alert"></div>' +
+          '<div id="koresPdfDrop" class="kores-pdf-drop" role="button" tabindex="0" aria-label="Pilih atau tarik PDF surat masuk untuk mengisi form otomatis">' +
+          '<input type="file" id="koresPdfInput" accept="application/pdf,.pdf" hidden />' +
+          '<span class="kores-pdf-drop-icon">' + iconSvg('upload') + '</span>' +
+          '<div class="kores-pdf-drop-text"><strong id="koresPdfDropTitle">Tarik &amp; lepas PDF surat masuk di sini</strong><span id="koresPdfDropSub">atau klik untuk memilih file — form di bawah akan terisi otomatis dari isi surat</span></div>' +
+          '<span class="kores-pdf-drop-badge">' + iconSvg('lock', 'icon-sm') + '<span>Dibaca di browser Anda · file tidak di-upload</span></span></div>' +
+          '<div id="koresPdfResult" class="kores-pdf-result hidden" role="status"></div>' +
+          '<datalist id="dlPics">' + (bundle.dlPics || []).map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist>' +
+          '<datalist id="dlReviewers">' + (bundle.dlReviewers || []).map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist>' +
+          '<datalist id="dlKantor">' + masterKantor.map(function (k) { return '<option value="' + esc(k.deskripsi) + '"></option>'; }).join('') + '</datalist>' +
+          '<datalist id="dlPresetKet">' + (cfg.presetKeterangan || []).map(function (p) { return '<option value="' + esc(p) + '"></option>'; }).join('') + '</datalist>' +
+
+          '<form id="koresInputForm" novalidate>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">1</span><span>Metode Penyelesaian, Kategori Modul &amp; Template Surat</span></div><span class="slot-tag">Bagian 1 dari 4</span></div>' +
+          '<div class="slot-card-body"><div class="form-group"><div class="form-label">Pilihan Metode Penyelesaian *</div><div class="kores-mode-grid">' +
+          '<label class="kores-mode-card' + (initialMode === 'generate_doc' ? ' selected' : '') + '"><input type="radio" name="modePenyelesaian" value="generate_doc"' + (initialMode === 'generate_doc' ? ' checked' : '') + ' /><div><div class="role-check-title">' + iconSvg('file-plus', 'icon-sm') + '<span>Buat Dokumen Surat Balasan (Generate File Surat)</span></div><div class="role-check-desc">Mencatat logbook sekaligus menyiapkan template Google Docs &amp; PDF surat balasan.</div></div></label>' +
+          '<label class="kores-mode-card' + (initialMode === 'logbook_only' ? ' selected' : '') + '"><input type="radio" name="modePenyelesaian" value="logbook_only"' + (initialMode === 'logbook_only' ? ' checked' : '') + ' /><div><div class="role-check-title">' + iconSvg('clipboard-list', 'icon-sm') + '<span>Pencatatan Logbook Tanpa Dokumen (Tanpa Generate File)</span></div><div class="role-check-desc">Hanya mencatat data surat masuk &amp; penyelesaian ke logbook tanpa membuat file surat.</div></div></label>' +
+          '</div></div>' +
+          '<div class="kores-grid-2">' +
+          '<div class="form-group"><label for="fKategoriModul" class="form-label">Kategori Modul *</label><select id="fKategoriModul" name="kategoriModul" class="form-select" required><option value="">— Pilih Kategori Modul —</option>' + modulOpts + '</select></div>' +
+          '<div class="form-group"><label for="fPrioritas" class="form-label">Tingkat Prioritas</label><select id="fPrioritas" name="prioritas" class="form-select"><option value="Normal"' + (!edit || edit.prioritas === 'Normal' ? ' selected' : '') + '>Normal</option><option value="Prioritas Tinggi (Urgent)"' + (edit && edit.prioritas === 'Prioritas Tinggi (Urgent)' ? ' selected' : '') + '>Prioritas Tinggi (Urgent)</option></select></div></div>' +
+          '<div class="kores-grid-2">' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="fPicInput" class="form-label">PIC Maker *</label><input id="fPicInput" name="picInput" type="text" list="dlPics" class="form-input" placeholder="Pilih atau ketik nama Maker" value="' + esc(edit ? edit.picInput : bundle.currentUserName) + '" required /></div>' +
+          '<div class="form-group" style="margin-bottom:0;"><div class="form-label">Reviewer</div><div class="kores-reviewer-bucket">' + iconSvg('users', 'icon-sm') +
+          '<div><strong>Bucket Reviewer Korespondensi</strong><span title="Berkas masuk antrean bersama dan dapat direview oleh Reviewer Korespondensi mana pun">Antrean bersama · bisa diambil Reviewer mana pun</span></div></div></div></div>' +
+          '<div id="panelTemplateFolder" class="kores-conditional-panel' + (initialMode !== 'generate_doc' ? ' hidden' : '') + '"><div class="kores-subpanel-title">' + iconSvg('layers', 'icon-sm') + '<span>Panel Khusus Template &amp; Folder Penyimpanan Drive</span></div>' +
+          '<div class="kores-grid-3">' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="fTemplateMethod" class="form-label">Pilihan Template Surat</label><select id="fTemplateMethod" name="templateMethod" class="form-select"><option value="Otomatis Sesuai Modul"' + (!edit || edit.templateMethod === 'Otomatis Sesuai Modul' ? ' selected' : '') + '>Otomatis Sesuai Modul</option><option value="Template Surat Pajak / Bea Cukai"' + (edit && edit.templateMethod === 'Template Surat Pajak / Bea Cukai' ? ' selected' : '') + '>Template Surat Pajak / Bea Cukai</option><option value="Template Surat PITP / PDTP (PPATK)"' + (edit && edit.templateMethod === 'Template Surat PITP / PDTP (PPATK)' ? ' selected' : '') + '>Template Surat PITP / PDTP (PPATK)</option></select></div>' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="fTargetFolder" class="form-label">Folder Penyimpanan Drive</label><select id="fTargetFolder" name="targetFolderChoice" class="form-select">' + folderOpts + '</select></div>' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="fCustomFolder" class="form-label">Subfolder Baru (Opsional)</label><input id="fCustomFolder" name="customFolderName" type="text" class="form-input" placeholder="e.g. Desember 2026" value="' + esc(edit ? edit.customFolderName : '') + '" /></div></div></div></div></section>' +
+
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">2</span><span>Informasi Instansi Pengirim &amp; Rujukan Surat</span></div><span class="slot-tag">Bagian 2 dari 4</span></div>' +
+          '<div class="slot-card-body"><div class="kores-grid-2">' +
+          '<div class="form-group"><label for="fInstansi" class="form-label">Instansi *</label><select id="fInstansi" name="instansi" class="form-select" required><option value="">— Pilih Instansi —</option><option value="DJP (Pajak)"' + (edit && edit.instansi === 'DJP (Pajak)' ? ' selected' : '') + '>DJP (Pajak)</option><option value="PPATK"' + (edit && edit.instansi === 'PPATK' ? ' selected' : '') + '>PPATK</option><option value="DJ Bea dan Cukai"' + (edit && edit.instansi === 'DJ Bea dan Cukai' ? ' selected' : '') + '>DJ Bea dan Cukai</option><option value="OJK"' + (edit && edit.instansi === 'OJK' ? ' selected' : '') + '>OJK</option></select></div>' +
+          '<div class="form-group"><label for="fInstansiDeskripsi" class="form-label">Nama KPP / Unit Pengirim *</label><input id="fInstansiDeskripsi" name="instansiDeskripsi" type="text" list="dlKantor" class="form-input" placeholder="Pilih dari Data Master Kantor (dlKantor)" value="' + esc(edit ? edit.instansiDeskripsi : '') + '" required /></div></div>' +
+          '<div class="kores-grid-3">' +
+          '<div class="form-group"><label for="fNoSurat" class="form-label">Nomor Surat Masuk / Rujukan</label><input id="fNoSurat" name="noSurat" type="text" class="form-input" placeholder="e.g. SR/6954/AP.01/6.1/VI/2026" value="' + esc(edit ? edit.noSurat : '') + '" /></div>' +
+          '<div class="form-group"><label for="fTanggalSurat" class="form-label">Tanggal Surat</label><input id="fTanggalSurat" name="tanggalSurat" type="date" class="form-input" value="' + esc(edit ? edit.tanggalSurat : '') + '" /></div>' +
+          '<div class="form-group"><label for="fTanggalDiterima" class="form-label">Tanggal Diterima Bank *</label><input id="fTanggalDiterima" name="tanggalDiterima" type="date" class="form-input" value="' + esc(edit ? edit.tanggalDiterima : DomHelper.todayIso()) + '" required /></div></div>' +
+          '<div id="wrapTujuanBalasan" class="form-group' + (initialMode !== 'generate_doc' ? ' hidden' : '') + '"><label for="fTujuanBalasan" class="form-label">Tujuan Balasan (Otomatis)</label><input id="fTujuanBalasan" name="tujuanBalasan" type="text" class="form-input" placeholder="Terisi otomatis saat memilih Nama KPP / Unit Pengirim" value="' + esc(edit ? edit.tujuanBalasan : '') + '" /></div>' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="fPerihal" class="form-label">Perihal Permintaan *</label><input id="fPerihal" name="perihal" type="text" class="form-input" placeholder="Tuliskan perihal/subjek surat permintaan regulator" value="' + esc(edit ? edit.perihal : '') + '" required /></div></div></section>' +
+
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">3</span><span>Daftar Subjek Diperiksa &amp; Hasil Identifikasi</span></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" id="btnAddKorp" value="add_korp" class="btn-secondary" style="height:34px;padding:0 12px;font-size:12px;">' + iconSvg('briefcase', 'icon-sm') + '<span>+ Tambah Korporasi</span></button><button type="button" id="btnAddIndiv" value="add_indiv" class="btn-secondary" style="height:34px;padding:0 12px;font-size:12px;">' + iconSvg('user-plus', 'icon-sm') + '<span>+ Tambah Individu</span></button></div></div>' +
+          '<div class="slot-card-body"><div id="subjectsContainer" class="kores-subjects-list"></div>' +
+          '<div class="kores-grid-3" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--hibank-border);">' +
+          '<div class="form-group"><label for="fCif" class="form-label">CIF / Rekening Tambahan</label><input id="fCif" name="cif" type="text" class="form-input" placeholder="e.g. 60395797 / 6101115998" value="' + esc(edit ? edit.cif : '') + '" /></div>' +
+          '<div class="form-group"><label for="fPeriodeMulai" class="form-label">Periode Awal</label><input id="fPeriodeMulai" name="periodeMulai" type="date" class="form-input" value="' + esc(edit ? edit.periodeMulai : '') + '" /></div>' +
+          '<div class="form-group"><label for="fPeriodeSelesai" class="form-label">Periode Akhir</label><input id="fPeriodeSelesai" name="periodeSelesai" type="date" class="form-input" value="' + esc(edit ? edit.periodeSelesai : '') + '" /></div></div>' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="fPeriodePermintaan" class="form-label">Keterangan Periode</label><input id="fPeriodePermintaan" name="periodePermintaan" type="text" class="form-input" placeholder="Catatan tambahan periode permintaan" value="' + esc(edit ? edit.periodePermintaan : '') + '" /></div></div></section>' +
+
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">4</span><span>Nomor Surat Balasan &amp; Status Penyelesaian</span></div><span class="slot-tag">Bagian 4 dari 4</span></div>' +
+          '<div class="slot-card-body"><div class="kores-grid-3">' +
+          '<div class="form-group"><div class="kores-label-row"><label for="fNoSuratBalasan" class="form-label">Nomor Memo / Surat Balasan</label>' +
+          '<span class="kores-auto-toggle" title="Nomor diambil otomatis dari Sheet Memo">' + iconSvg('refresh-cw', 'icon-sm') + '<span>Otomatis</span></span></div>' +
+          '<input id="fNoSuratBalasan" name="noSuratBalasan" type="text" class="form-input mono-input kores-memo-auto" readonly placeholder="Memuat nomor memo…" value="' + esc(edit ? edit.noSuratBalasan : '') + '" />' +
+          '<div id="memoAutoHint" class="form-hint kores-memo-hint">' + (edit && edit.noSuratBalasan ? 'Nomor memo berkas ini sudah tercatat di Sheet Memo.' : 'Dicek ulang setiap 1 menit &amp; saat disimpan — bila sudah dipakai orang lain, otomatis diganti.') + '</div></div>' +
+          '<div class="form-group"><label for="fStatusReview" class="form-label">Status Review</label><select id="fStatusReview" name="statusReview" class="form-select"><option value="Menunggu Review"' + (!edit || edit.statusReview === 'Menunggu Review' ? ' selected' : '') + '>Menunggu Review</option><option value="Perlu Revisi"' + (edit && edit.statusReview === 'Perlu Revisi' ? ' selected' : '') + '>Perlu Revisi</option><option value="Approved"' + (edit && edit.statusReview === 'Approved' ? ' selected' : '') + '>Approved</option></select></div>' +
+          '<div class="form-group"><label for="fStatusBalasan" class="form-label">Status Penyelesaian *</label><select id="fStatusBalasan" name="statusBalasan" class="form-select" required><option value="In Progress"' + (!edit || edit.statusBalasan === 'In Progress' ? ' selected' : '') + '>In Progress</option><option value="Closed / Selesai"' + (edit && edit.statusBalasan === 'Closed / Selesai' ? ' selected' : '') + '>Closed / Selesai</option></select></div></div>' +
+          '<div class="form-group"><label for="fKeterangan" class="form-label">Catatan Internal (Opsional)</label><input id="fKeterangan" name="keterangan" type="text" class="form-input" placeholder="Catatan tambahan untuk tim internal / Reviewer" value="' + esc(edit ? edit.keterangan : '') + '" /></div>' +
+          '<div class="um-form-footer"><span class="form-hint" style="margin:0;">Kolom bertanda (*) wajib diisi sebelum menyimpan logbook.</span><div style="display:flex;gap:10px;flex-wrap:wrap;">' +
+          '<button type="button" id="btnSaveOnly" value="save_only" class="btn-secondary">' + iconSvg('clipboard-list', 'icon-sm') + '<span>Simpan Logbook Saja</span></button>' +
+          '<button type="button" id="btnSaveAndGenerate" value="save_and_generate" class="btn-primary' + (initialMode !== 'generate_doc' ? ' hidden' : '') + '">' + iconSvg('file-plus', 'icon-sm') + '<span>Simpan &amp; Buat Dokumen Surat</span></button>' +
+          '</div></div></div></section></form>';
+
+        const form = ctx.container.querySelector('#koresInputForm');
+        const subjBox = ctx.container.querySelector('#subjectsContainer');
+        const alertEl = ctx.container.querySelector('#koresFormAlert');
+        const btnOnly = ctx.container.querySelector('#btnSaveOnly'), btnGen = ctx.container.querySelector('#btnSaveAndGenerate');
+
+        const refreshNumbers = function () {
+          const hint = subjBox.querySelector('.kores-empty-subj-hint');
+          const cards = subjBox.querySelectorAll('.kores-subject-card');
+          if (!cards.length) {
+            if (!hint) { const h = document.createElement('div'); h.className = 'kores-empty-subj-hint'; h.innerHTML = 'Belum ada subjek ditambahkan. Klik <strong>+ Tambah Korporasi</strong> atau <strong>+ Tambah Individu</strong>.'; subjBox.appendChild(h); }
+          } else {
+            if (hint) hint.remove();
+            cards.forEach(function (c, i) { const lbl = c.querySelector('.kores-subject-card-head span:last-child'); if (lbl) lbl.textContent = 'Subjek #' + (i + 1); });
+          }
+        };
+
+        const addSubject = function (type, preset) {
+          const d = preset || {};
+          const card = document.createElement('div');
+          card.className = 'kores-subject-card'; card.setAttribute('data-subj-type', type);
+          card.innerHTML =
+            '<div class="kores-subject-card-head"><div style="display:flex;align-items:center;gap:8px;"><span class="role-pill ' + (type === 'Korporasi' ? 'role-pill-REVIEWER' : 'role-pill-MAKER') + '">' + esc(type) + '</span><span style="font-size:12px;font-weight:700;color:var(--hibank-ink);">Subjek</span></div>' +
+            '<button type="button" class="row-action-btn danger kores-remove-subj">' + iconSvg('trash-2', 'icon-sm') + '<span>Hapus</span></button></div>' +
+            '<div class="kores-grid-3">' +
+            '<div class="form-group" style="margin-bottom:10px;"><label class="form-label">Nama ' + esc(type) + ' *</label><input type="text" data-sf="nama" class="form-input" placeholder="' + (type === 'Korporasi' ? 'e.g. PT Contoh Nusantara' : 'e.g. HERU MULYANA') + '" value="' + esc(d.nama || '') + '" /></div>' +
+            '<div class="form-group" style="margin-bottom:10px;"><label class="form-label">' + (type === 'Korporasi' ? 'NPWP / NIB' : 'NIK / NPWP') + '</label><input type="text" data-sf="identitas" class="form-input" placeholder="Nomor identitas" value="' + esc(d.identitas || '') + '" /></div>' +
+            '<div class="form-group" style="margin-bottom:10px;"><label class="form-label">Hasil Identifikasi</label><select data-sf="hasil" class="form-select"><option value="Terdapat"' + (d.hasil === 'Terdapat' ? ' selected' : '') + '>Terdapat</option><option value="Tidak Terdapat"' + (!d.hasil || d.hasil === 'Tidak Terdapat' ? ' selected' : '') + '>Tidak Terdapat</option></select></div></div>' +
+            '<div class="kores-grid-2">' +
+            '<div class="form-group" style="margin-bottom:0;"><label class="form-label">No. CIF / Rekening Subjek</label><input type="text" data-sf="cifRekening" class="form-input mono-input" placeholder="e.g. 60395797 / 6101115998" value="' + esc(d.cifRekening || '') + '" /></div>' +
+            '<div class="form-group" style="margin-bottom:0;"><label class="form-label">Keterangan Hasil Identifikasi</label><input type="text" data-sf="keterangan" list="dlPresetKet" class="form-input" placeholder="Pilih preset (dlPresetKet) atau ketik keterangan" value="' + esc(d.keterangan || '') + '" /></div></div>';
+          card.querySelector('.kores-remove-subj').addEventListener('click', function () { card.remove(); refreshNumbers(); });
+          subjBox.appendChild(card); refreshNumbers();
+          return card;
+        };
+
+        if (edit && Array.isArray(edit.subjects) && edit.subjects.length) edit.subjects.forEach(function (s) { addSubject(s.type || 'Individu', s); });
+        else refreshNumbers();
+
+        ctx.container.querySelector('#btnAddKorp').addEventListener('click', function () { addSubject('Korporasi', null); });
+        ctx.container.querySelector('#btnAddIndiv').addEventListener('click', function () { addSubject('Individu', null); });
+
+        form.querySelectorAll('input[name="modePenyelesaian"]').forEach(function (r) {
+          r.addEventListener('change', function () {
+            const isDoc = form.querySelector('input[name="modePenyelesaian"]:checked')?.value === 'generate_doc';
+            form.querySelectorAll('.kores-mode-card').forEach(function (c) { c.classList.toggle('selected', Boolean(c.querySelector('input')?.checked)); });
+            ctx.container.querySelector('#panelTemplateFolder').classList.toggle('hidden', !isDoc);
+            ctx.container.querySelector('#wrapTujuanBalasan').classList.toggle('hidden', !isDoc);
+            btnGen.classList.toggle('hidden', !isDoc);
+          });
+        });
+
+        const fKat = ctx.container.querySelector('#fKategoriModul'), fInst = ctx.container.querySelector('#fInstansi');
+        const fKant = ctx.container.querySelector('#fInstansiDeskripsi'), fTuj = ctx.container.querySelector('#fTujuanBalasan');
+        fKat.addEventListener('change', function () {
+          if (fInst.value) return;
+          if (fKat.value.indexOf('(DJP)') === 0) fInst.value = 'DJP (Pajak)';
+          else if (fKat.value.indexOf('(DJBC)') === 0) fInst.value = 'DJ Bea dan Cukai';
+          else if (fKat.value.indexOf('(PPATK)') === 0) fInst.value = 'PPATK';
+          else if (fKat.value.indexOf('(OJK)') === 0) fInst.value = 'OJK';
+        });
+        fKant.addEventListener('change', function () {
+          const found = masterKantor.find(function (k) { return k.deskripsi.toLowerCase() === fKant.value.trim().toLowerCase(); });
+          if (!found) return;
+          fTuj.value = [found.yth1, found.yth2, found.yth3, found.alamat1, found.alamat2].filter(Boolean).join(' — ');
+          if (found.instansi === 'DJP') fInst.value = 'DJP (Pajak)';
+          else if (found.instansi === 'PPATK') fInst.value = 'PPATK';
+          else if (found.instansi === 'DJ Bea dan Cukai') fInst.value = 'DJ Bea dan Cukai';
+          else if (found.instansi === 'OJK') fInst.value = 'OJK';
+        });
+
+        const save = async (actionType) => {
+          alertEl.classList.add('hidden');
+          const subjects = [];
+          subjBox.querySelectorAll('.kores-subject-card').forEach(function (c) {
+            const nama = c.querySelector('[data-sf="nama"]').value.trim();
+            if (!nama) return;
+            subjects.push({
+              type: c.getAttribute('data-subj-type'), nama: nama,
+              identitas: c.querySelector('[data-sf="identitas"]').value.trim(),
+              hasil: c.querySelector('[data-sf="hasil"]').value,
+              cifRekening: c.querySelector('[data-sf="cifRekening"]').value.trim(),
+              keterangan: c.querySelector('[data-sf="keterangan"]').value.trim()
+            });
+          });
+          btnOnly.disabled = true; btnGen.disabled = true;
+          try {
+            const res = await GasRpcClient.call('apiKoresSaveEntry', ctx.token, {
+              editLogId: edit ? edit.logId : '', resubmitForReview: Boolean(edit && edit.statusReview === 'Perlu Revisi'),
+              actionType: actionType, modePenyelesaian: form.querySelector('input[name="modePenyelesaian"]:checked')?.value || 'generate_doc',
+              kategoriModul: fKat.value, prioritas: ctx.container.querySelector('#fPrioritas').value,
+              picInput: ctx.container.querySelector('#fPicInput').value.trim(), 
+              templateMethod: ctx.container.querySelector('#fTemplateMethod').value, targetFolderChoice: ctx.container.querySelector('#fTargetFolder').value,
+              customFolderName: ctx.container.querySelector('#fCustomFolder').value.trim(), instansi: fInst.value, instansiDeskripsi: fKant.value.trim(),
+              noSurat: ctx.container.querySelector('#fNoSurat').value.trim(), tanggalSurat: ctx.container.querySelector('#fTanggalSurat').value,
+              tujuanBalasan: fTuj.value.trim(), tanggalDiterima: ctx.container.querySelector('#fTanggalDiterima').value,
+              perihal: ctx.container.querySelector('#fPerihal').value.trim(), subjects: subjects,
+              cif: ctx.container.querySelector('#fCif').value.trim(), periodeMulai: ctx.container.querySelector('#fPeriodeMulai').value,
+              periodeSelesai: ctx.container.querySelector('#fPeriodeSelesai').value, periodePermintaan: ctx.container.querySelector('#fPeriodePermintaan').value.trim(),
+              noSuratBalasan: ctx.container.querySelector('#fNoSuratBalasan').value.trim(), statusReview: ctx.container.querySelector('#fStatusReview').value,
+              statusBalasan: ctx.container.querySelector('#fStatusBalasan').value, keterangan: ctx.container.querySelector('#fKeterangan').value.trim(),
+              expectedMemoNumber: memoLocked ? '' : memoEl.value.trim(), sourcePdfName: sourcePdfName
+            });
+            if (!res || !res.ok) {
+              alertEl.textContent = (res && res.message) || 'Gagal menyimpan data.'; alertEl.classList.remove('hidden');
+              alertEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              btnOnly.disabled = false; btnGen.disabled = false; return;
+            }
+            this.store.upsertLocalEntry(res.entry); // Instant write-through RAM update!
+            stopMemoWatch();
+            if (res.memo && res.memo.changed) {
+              // Nomor di form sudah dipakai pengguna lain → server sudah menggantinya; beri tahu dulu, lalu notifikasi berhasil.
+              ctx.showToast('Nomor Memo ' + res.memo.requested + ' sudah dipakai — diganti otomatis menjadi ' + res.memo.nomor + '.');
+              setTimeout(function () { ctx.showToast(res.message); }, 700);
+            } else {
+              ctx.showToast(res.message);
+            }
+            ctx.navigateToRoute('assign-KORESPONDENSI-maker-feedback', 'assign-KORESPONDENSI-maker-feedback', null);
+          } catch (err) {
+            alertEl.textContent = err.message || 'Kesalahan server.'; alertEl.classList.remove('hidden');
+            btnOnly.disabled = false; btnGen.disabled = false;
+          }
+        };
+
+        /* ---------------- Nomor Memo otomatis (Sheet Memo) ----------------
+           Selalu otomatis & pasti: nomor kosong berikutnya diambil dari Sheet Memo, dicek ulang tiap 1 menit
+           (pengguna lain bisa sedang menyimpan), lalu divalidasi lagi di server di dalam lock saat disimpan. */
+        const memoEl = ctx.container.querySelector('#fNoSuratBalasan');
+        const memoHint = ctx.container.querySelector('#memoAutoHint');
+        const memoLocked = Boolean(edit && edit.noSuratBalasan); // berkas lama: nomor tidak berubah
+        const MEMO_CHECK_MS = 60 * 1000;
+        let memoTimer = null, memoBusy = false;
+        const stopMemoWatch = function () { if (memoTimer) { clearInterval(memoTimer); memoTimer = null; } };
+        const setMemoHint = function (html, warn) {
+          memoHint.innerHTML = html;
+          memoHint.classList.toggle('warn', Boolean(warn));
+        };
+        const checkMemo = function () {
+          if (!memoEl.isConnected) { stopMemoWatch(); return; }
+          if (memoBusy || document.hidden) return;
+          memoBusy = true;
+          GasRpcClient.call('apiKoresPeekMemoNumber', ctx.token).then(function (res) {
+            if (!memoEl.isConnected) return;
+            if (res && res.ok && res.nomor) {
+              const prev = memoEl.value;
+              memoEl.value = res.nomor;
+              if (prev && prev !== res.nomor) {
+                setMemoHint('Nomor <span class="mono">' + esc(prev) + '</span> sudah dipakai — diperbarui otomatis menjadi <strong class="mono">' + esc(res.nomor) + '</strong>.');
+                memoEl.classList.remove('kores-memo-flash'); void memoEl.offsetWidth; memoEl.classList.add('kores-memo-flash');
+              } else if (memoHint.classList.contains('warn')) {
+                setMemoHint('Dicek ulang setiap 1 menit &amp; saat disimpan — bila sudah dipakai orang lain, otomatis diganti.');
+              }
+            } else {
+              setMemoHint('Sheet Memo belum dapat diakses: ' + esc((res && res.message) || 'tidak diketahui') + ' Nomor akan diambil saat disimpan.', true);
+            }
+          }).catch(function () {
+            if (memoEl.isConnected && !memoEl.value) setMemoHint('Gagal memeriksa Sheet Memo — nomor akan diambil otomatis saat disimpan.', true);
+          }).finally(function () { memoBusy = false; });
+        };
+        if (!memoLocked) {
+          checkMemo();
+          memoTimer = setInterval(checkMemo, MEMO_CHECK_MS);
+          // Saat tab kembali aktif setelah lama ditinggal, langsung cek ulang.
+          const onVisible = function () {
+            if (!memoEl.isConnected) { document.removeEventListener('visibilitychange', onVisible); return; }
+            if (!document.hidden) checkMemo();
+          };
+          document.addEventListener('visibilitychange', onVisible);
+        }
+
+        /* ---------------- Drag & Drop PDF → Autofill ---------------- */
+        const AF = HiPortal.core.KoresPdfAutofill;
+        const dropEl = ctx.container.querySelector('#koresPdfDrop');
+        const fileInput = ctx.container.querySelector('#koresPdfInput');
+        const resultEl = ctx.container.querySelector('#koresPdfResult');
+        const dropTitle = ctx.container.querySelector('#koresPdfDropTitle'), dropSub = ctx.container.querySelector('#koresPdfDropSub');
+        let sourcePdfName = '';
+        const q = function (sel) { return ctx.container.querySelector(sel); };
+        const afTargets = ['#fKategoriModul', '#fPrioritas', '#fTargetFolder', '#fInstansi', '#fInstansiDeskripsi', '#fNoSurat', '#fTanggalSurat',
+          '#fPerihal', '#fPeriodeMulai', '#fPeriodeSelesai', '#fPeriodePermintaan', '#fKeterangan', '#fTujuanBalasan'];
+        afTargets.forEach(function (sel) { const el = q(sel); if (el) el.dataset.afDefault = edit ? '\u0000' : el.value; });
+
+        // Edit manual oleh pengguna menghapus penanda warna autofill pada kolom tersebut
+        const clearMark = function (e) {
+          if (!e.isTrusted || !e.target || !e.target.classList) return;
+          e.target.classList.remove('kores-autofilled');
+        };
+        form.addEventListener('input', clearMark);
+        form.addEventListener('change', clearMark);
+
+        const isLocked = function (el) {
+          if (el.classList.contains('kores-autofilled')) return false;
+          return Boolean(el.value) && el.value !== el.dataset.afDefault;
+        };
+        const escList = function (arr) { return arr.map(function (x) { return esc(x); }).join(', '); };
+
+        const showResult = function (kind, html) {
+          resultEl.className = 'kores-pdf-result ' + kind;
+          resultEl.innerHTML = html;
+        };
+        const setBusy = function (busy, text) {
+          dropEl.classList.toggle('is-busy', busy);
+          dropTitle.textContent = busy ? text : 'Tarik & lepas PDF surat masuk di sini';
+          dropSub.textContent = busy ? 'Mohon tunggu sebentar…' : 'atau klik untuk memilih file — form di bawah akan terisi otomatis dari isi surat';
+        };
+
+        const clearAutofill = function () {
+          afTargets.forEach(function (sel) {
+            const el = q(sel);
+            if (!el || !el.classList.contains('kores-autofilled')) return;
+            el.value = el.dataset.afDefault === '\u0000' ? '' : el.dataset.afDefault;
+            el.classList.remove('kores-autofilled');
+          });
+          subjBox.querySelectorAll('.kores-subject-card[data-autofilled]').forEach(function (c) { c.remove(); });
+          refreshNumbers();
+          sourcePdfName = '';
+          resultEl.className = 'kores-pdf-result hidden';
+          resultEl.innerHTML = '';
+        };
+
+        const applyParsed = function (parsed, ex, fileName) {
+          const f = parsed.fields;
+          const filled = [], skipped = [], missing = [];
+          const setField = function (sel, value, label, required) {
+            const el = q(sel);
+            if (!el) return false;
+            if (value === undefined || value === null || value === '') { if (required) missing.push(label); return false; }
+            if (el.tagName === 'SELECT' && !Array.prototype.some.call(el.options, function (o) { return o.value === value; })) { if (required) missing.push(label); return false; }
+            if (isLocked(el)) { if (el.value !== value) skipped.push(label); return false; }
+            el.value = value;
+            el.classList.add('kores-autofilled');
+            filled.push(label);
+            return true;
+          };
+
+          if (setField('#fKategoriModul', f.kategoriModul, 'Kategori Modul', true)) fKat.dispatchEvent(new Event('change'));
+          setField('#fInstansi', f.instansi, 'Instansi', true);
+          setField('#fPrioritas', f.prioritas, 'Prioritas', false);
+          setField('#fTargetFolder', f.targetFolderChoice, 'Folder Drive', false);
+          setField('#fNoSurat', f.noSurat, 'Nomor Surat', true);
+          setField('#fTanggalSurat', f.tanggalSurat, 'Tanggal Surat', true);
+          setField('#fPerihal', f.perihal, 'Perihal', true);
+          setField('#fPeriodeMulai', f.periodeMulai, 'Periode Awal', false);
+          setField('#fPeriodeSelesai', f.periodeSelesai, 'Periode Akhir', false);
+          setField('#fPeriodePermintaan', f.periodePermintaan, 'Keterangan Periode', false);
+          setField('#fKeterangan', f.keterangan, 'Catatan (No. Ref)', false);
+          if (setField('#fInstansiDeskripsi', f.instansiDeskripsi, 'Nama KPP / Unit', true)) {
+            const before = fTuj.value;
+            fKant.dispatchEvent(new Event('change'));
+            if (fTuj.value && fTuj.value !== before) { fTuj.classList.add('kores-autofilled'); filled.push('Tujuan Balasan'); }
+          }
+
+          // Subjek: ganti hasil autofill sebelumnya, pertahankan subjek yang diketik manual
+          subjBox.querySelectorAll('.kores-subject-card[data-autofilled]').forEach(function (c) { c.remove(); });
+          const manualNames = Array.prototype.map.call(subjBox.querySelectorAll('.kores-subject-card [data-sf="nama"]'), function (i) { return i.value.trim().toUpperCase(); });
+          let subjCount = 0;
+          parsed.subjects.forEach(function (sj) {
+            if (manualNames.indexOf(sj.nama) !== -1) return;
+            const card = addSubject(sj.type, { nama: sj.nama, identitas: sj.identitas, cifRekening: sj.cifRekening });
+            card.setAttribute('data-autofilled', '1');
+            card.classList.add('kores-autofilled-card');
+            card.querySelectorAll('[data-sf="nama"],[data-sf="identitas"],[data-sf="cifRekening"]').forEach(function (inp) { if (inp.value) inp.classList.add('kores-autofilled'); });
+            subjCount++;
+          });
+          if (!parsed.subjects.length) missing.push('Daftar Subjek');
+
+          sourcePdfName = fileName;
+          // warnHtml: setiap teks yang berasal dari PDF di-escape; hanya pesan buatan sistem yang memakai tag
+          const warnHtml = parsed.warnings.map(function (w) { return esc(w); });
+          if (ex.overlapCount > 0) {
+            warnHtml.unshift('PDF ini memuat teks yang <strong>ditimpa/bertumpuk</strong> (kemungkinan hasil edit atau penutupan teks). Nilai yang dipakai adalah teks yang tampil paling atas — pastikan sesuai tampilan PDF. Teks di bawahnya tetap tersimpan di dalam file PDF tersebut.');
+          }
+          if (missing.length) warnHtml.push('Tidak ditemukan di PDF, mohon isi manual: ' + escList(missing) + '.');
+          if (skipped.length) warnHtml.push('Tidak ditimpa karena sudah Anda isi: ' + escList(skipped) + '.');
+          showResult(missing.length ? 'partial' : 'ok',
+            '<div class="kores-pdf-result-head">' + iconSvg(missing.length ? 'alert-circle' : 'check-circle', 'icon-sm') +
+            '<div><strong>Terisi otomatis dari “' + esc(fileName) + '”</strong> — ' + filled.length + ' kolom' + (subjCount ? ' &amp; ' + subjCount + ' subjek' : '') +
+            '. Kolom berwarna lembut adalah hasil autofill — mohon dicek, lalu simpan.</div>' +
+            '<button type="button" class="row-action-btn kores-pdf-clear">' + iconSvg('rotate-ccw', 'icon-sm') + '<span>Batalkan isian</span></button></div>' +
+            (warnHtml.length ? '<ul class="kores-pdf-warn">' + warnHtml.map(function (w) { return '<li>' + w + '</li>'; }).join('') + '</ul>' : ''));
+          resultEl.querySelector('.kores-pdf-clear').addEventListener('click', clearAutofill);
+        };
+
+        const processFile = async function (file) {
+          if (!file) return;
+          if (!AF) { showResult('error', 'Modul pembaca PDF belum termuat. Muat ulang halaman lalu coba lagi.'); return; }
+          if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { showResult('error', esc('File "' + file.name + '" bukan PDF. Gunakan file surat berformat .pdf.')); return; }
+          if (file.size > 25 * 1024 * 1024) { showResult('error', 'Ukuran PDF lebih dari 25 MB — terlalu besar untuk dibaca di browser.'); return; }
+          setBusy(true, global.pdfjsLib ? 'Membaca PDF…' : 'Menyiapkan pembaca PDF…');
+          try {
+            const lib = await AF.Loader.ensure(ctx.token);
+            setBusy(true, 'Membaca “' + file.name + '”…');
+            const ex = await AF.Extractor.extract(lib, await file.arrayBuffer());
+            if (ex.charCount < 40) {
+              showResult('error', 'PDF ini tidak memiliki lapisan teks yang bisa dibaca (kemungkinan hasil scan/gambar). Silakan isi form secara manual.');
+              return;
+            }
+            applyParsed(AF.Parser.parse(ex, { masterKantor: masterKantor }), ex, file.name);
+          } catch (err) {
+            // Hanya PasswordException asli dari pdf.js yang dianggap PDF terkunci; error lain ditampilkan apa adanya.
+            const pwd = err && err.name === 'PasswordException';
+            if (!pwd && global.console) global.console.error('[PDF Autofill]', err);
+            showResult('error', pwd
+              ? 'PDF dilindungi password — buka proteksinya terlebih dahulu, lalu coba lagi.'
+              : esc('Gagal membaca PDF: ' + ((err && err.message) || 'kesalahan tidak diketahui') + (err && err.name && err.name !== 'Error' ? ' (' + err.name + ')' : '')));
+          } finally {
+            setBusy(false);
+          }
+        };
+
+        if (AF) AF.Loader.prefetch(ctx.token);
+        dropEl.addEventListener('click', function () { if (!dropEl.classList.contains('is-busy')) fileInput.click(); });
+        dropEl.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+        fileInput.addEventListener('change', function () { const f0 = fileInput.files && fileInput.files[0]; fileInput.value = ''; processFile(f0); });
+
+        // Seluruh halaman Input menjadi area drop; di luar halaman ini PDF yang dijatuhkan tidak membuka tab baru.
+        if (AF) {
+          AF.activeDrop = {
+            el: dropEl,
+            handle: function (files) {
+              if (files.length > 1) ctx.showToast('Hanya file pertama yang dibaca: ' + files[0].name);
+              processFile(files[0]);
+            }
+          };
+          if (!AF.docGuardInstalled) {
+            AF.docGuardInstalled = true;
+            const hasFiles = function (e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1; };
+            const active = function () { return AF.activeDrop && AF.activeDrop.el.isConnected ? AF.activeDrop : null; };
+            document.addEventListener('dragover', function (e) {
+              if (!hasFiles(e)) return;
+              e.preventDefault();
+              const a = active();
+              if (a) { a.el.classList.add('is-dragover'); e.dataTransfer.dropEffect = 'copy'; } else e.dataTransfer.dropEffect = 'none';
+            });
+            document.addEventListener('dragleave', function (e) {
+              const a = active();
+              if (a && (!e.relatedTarget || e.relatedTarget === document.documentElement)) a.el.classList.remove('is-dragover');
+            });
+            document.addEventListener('drop', function (e) {
+              if (!hasFiles(e)) return;
+              e.preventDefault();
+              const a = active();
+              if (!a) return;
+              a.el.classList.remove('is-dragover');
+              if (e.dataTransfer.files.length) a.handle(e.dataTransfer.files);
+            });
+          }
+        }
+
+        btnOnly.addEventListener('click', function () { save('save_only'); });
+        btnGen.addEventListener('click', function () { save('save_and_generate'); });
+      }
+    }
+
+    class KorespondensiMasterKantorView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Data Master Kantor…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { ctx.container.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat Master Kantor.') + '</div>'; return; }
+
+        let searchVal = '', instFilter = 'ALL';
+        ctx.container.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>Data Master Kantor</h1><p>Daftarkan instansi regulator &amp; KPP baru untuk mengisi otomatis autocomplete (dlKantor) dan alamat tujuan surat balasan.</p></div>' +
+          '<div class="page-meta-stamp">' + iconSvg('clock', 'icon-sm') + '<span>' + esc(ctx.serverTimestamp) + '</span></div></div>' +
+          '<div class="kores-master-split">' +
+          '<section class="slot-card" style="margin-bottom:0;align-self:start;"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('file-plus') + '<span>Form Registrasi Kantor / KPP Baru</span></div></div>' +
+          '<div class="slot-card-body"><div id="masterFormAlert" class="form-alert hidden" role="alert"></div><form id="masterKantorForm" novalidate>' +
+          '<div class="form-group"><label for="mInstansi" class="form-label">Instansi *</label><select id="mInstansi" name="m_instansi" class="form-select" required><option value="">— Pilih Instansi —</option><option value="DJP">DJP</option><option value="DJ Bea dan Cukai">DJ Bea dan Cukai</option><option value="PPATK">PPATK</option><option value="OJK">OJK</option></select></div>' +
+          '<div class="form-group"><label for="mDeskripsi" class="form-label">Nama KPP / Kantor *</label><input id="mDeskripsi" name="m_deskripsi" type="text" class="form-input" placeholder="e.g. KPP Pratama Cibinong" required /></div>' +
+          '<div class="form-group"><label for="mYth1" class="form-label">Baris Tujuan 1 (YTH_1) *</label><input id="mYth1" name="m_yth1" type="text" class="form-input" placeholder="e.g. Yth. Kepala KPP Pratama Cibinong" required /></div>' +
+          '<div class="form-group"><label for="mYth2" class="form-label">Baris Tujuan 2 (YTH_2)</label><input id="mYth2" name="m_yth2" type="text" class="form-input" placeholder="e.g. u.p. Kepala Seksi Pemeriksaan..." /></div>' +
+          '<div class="form-group"><label for="mYth3" class="form-label">Baris Tujuan 3 (YTH_3)</label><input id="mYth3" name="m_yth3" type="text" class="form-input" placeholder="Baris tujuan opsional" /></div>' +
+          '<div class="form-group"><label for="mAlamat1" class="form-label">Alamat Baris 1 *</label><input id="mAlamat1" name="m_alamat1" type="text" class="form-input" placeholder="Alamat jalan / gedung instansi tujuan" required /></div>' +
+          '<div class="form-group"><label for="mAlamat2" class="form-label">Alamat Baris 2</label><input id="mAlamat2" name="m_alamat2" type="text" class="form-input" placeholder="Kota / Kabupaten / Kode Pos" /></div>' +
+          '<button type="submit" id="btnSaveMaster" class="btn-primary full">' + iconSvg('database', 'icon-sm') + '<span>Simpan Data Kantor</span></button></form></div></section>' +
+          '<section class="slot-card" style="margin-bottom:0;"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('database') + '<span id="masterCountTitle">Daftar Kantor Terdaftar</span></div>' +
+          '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:170px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="masterSearchInput" type="text" class="form-input with-left-icon" placeholder="Cari kantor / alamat…" /></div>' +
+          '<select id="masterInstFilter" class="form-select" style="min-width:120px;"><option value="ALL">Semua Instansi</option><option value="DJP">DJP</option><option value="DJ Bea dan Cukai">DJ Bea dan Cukai</option><option value="PPATK">PPATK</option><option value="OJK">OJK</option></select></div></div>' +
+          '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th style="width:36%;">Instansi &amp; Kantor</th><th>Alamat Korespondensi</th><th style="width:62px;">Aksi</th></tr></thead><tbody id="masterTableBody"></tbody></table></div></section></div>';
+
+        const renderRows = () => {
+          const items = this.store.getMasterKantor();
+          ctx.container.querySelector('#masterCountTitle').textContent = 'Daftar Kantor Terdaftar (' + items.length + ')';
+          const q = searchVal.trim().toLowerCase();
+          const filtered = items.filter(function (k) {
+            if (instFilter !== 'ALL' && k.instansi !== instFilter) return false;
+            if (q && (k.instansi + ' ' + k.deskripsi + ' ' + k.yth1 + ' ' + k.alamat1 + ' ' + k.alamat2).toLowerCase().indexOf(q) === -1) return false;
+            return true;
+          });
+          const tbody = ctx.container.querySelector('#masterTableBody');
+          tbody.innerHTML = !filtered.length
+            ? '<tr><td colspan="3" class="shell-table-empty">Tidak ada data kantor yang sesuai filter.</td></tr>'
+            : filtered.map(function (k) {
+                const badge = k.instansi === 'DJP' ? 'role-pill-EXECUTIVE' : k.instansi === 'PPATK' ? 'role-pill-MAKER' : k.instansi === 'DJ Bea dan Cukai' ? 'role-pill-REVIEWER' : 'role-pill-ADMIN';
+                return '<tr><td><span class="role-pill ' + badge + '" style="margin-bottom:5px;">' + esc(k.instansi) + '</span><div style="font-weight:700;color:var(--hibank-ink);font-size:13px;">' + esc(k.deskripsi) + '</div></td>' +
+                  '<td><div style="font-size:12.5px;font-weight:600;color:var(--hibank-ink);line-height:1.45;">' + [k.yth1, k.yth2, k.yth3].filter(Boolean).map(esc).join('<br/>') + '</div><div style="font-size:12px;color:var(--hibank-ink-muted);margin-top:3px;">' + [k.alamat1, k.alamat2].filter(Boolean).map(esc).join(', ') + '</div></td>' +
+                  '<td><button type="button" class="row-action-btn danger kores-del-kantor" data-kid="' + esc(k.kantorId) + '" title="Hapus kantor">' + iconSvg('trash-2', 'icon-sm') + '</button></td></tr>';
+              }).join('');
+          tbody.querySelectorAll('.kores-del-kantor').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const delRes = await GasRpcClient.call('apiKoresDeleteMasterKantor', ctx.token, btn.getAttribute('data-kid'));
+              if (!delRes || !delRes.ok) { ctx.showToast((delRes && delRes.message) || 'Gagal menghapus.', true); return; }
+              this.store.setLocalMasterKantor(delRes.items);
+              renderRows(); ctx.showToast(delRes.message);
+            });
+          });
+        };
+
+        renderRows();
+        ctx.container.querySelector('#masterSearchInput').addEventListener('input', function (e) { searchVal = e.target.value; renderRows(); });
+        ctx.container.querySelector('#masterInstFilter').addEventListener('change', function (e) { instFilter = e.target.value; renderRows(); });
+        ctx.container.querySelector('#masterKantorForm').addEventListener('submit', async (evt) => {
+          evt.preventDefault();
+          const mAlert = ctx.container.querySelector('#masterFormAlert'), mBtn = ctx.container.querySelector('#btnSaveMaster');
+          mAlert.classList.add('hidden'); mBtn.disabled = true;
+          try {
+            const res = await GasRpcClient.call('apiKoresSaveMasterKantor', ctx.token, {
+              m_instansi: ctx.container.querySelector('#mInstansi').value, m_deskripsi: ctx.container.querySelector('#mDeskripsi').value.trim(),
+              m_yth1: ctx.container.querySelector('#mYth1').value.trim(), m_yth2: ctx.container.querySelector('#mYth2').value.trim(),
+              m_yth3: ctx.container.querySelector('#mYth3').value.trim(), m_alamat1: ctx.container.querySelector('#mAlamat1').value.trim(),
+              m_alamat2: ctx.container.querySelector('#mAlamat2').value.trim()
+            });
+            if (!res || !res.ok) { mAlert.textContent = (res && res.message) || 'Gagal menyimpan.'; mAlert.classList.remove('hidden'); return; }
+            this.store.setLocalMasterKantor(res.items);
+            ctx.container.querySelector('#masterKantorForm').reset();
+            renderRows(); ctx.showToast(res.message);
+          } catch (err) { mAlert.textContent = err.message; mAlert.classList.remove('hidden'); }
+          finally { mBtn.disabled = false; }
+        });
+      }
+    }
+
+    class KorespondensiMakerFeedbackView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        if (!this.store.isFresh()) {
+          ctx.container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Hasil Review &amp; Pengiriman…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok) { ctx.container.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat berkas.') + '</div>'; return; }
+
+        let activeFilter = 'ACTIONABLE', searchQuery = '', page = 1;
+        const pageSize = 8;
+
+        const renderAll = () => {
+          const sum = this.store.getMakerSummary();
+          ctx.container.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Hasil Review &amp; Pengiriman</h1><p>Pantau balikan dari Reviewer (Approved — Siap Kirim atau Perlu Revisi) dan selesaikan pengiriman final surat balasan.</p></div>' +
+            '<div class="page-meta-stamp">' + iconSvg('clock', 'icon-sm') + '<span>' + esc(ctx.serverTimestamp) + '</span></div></div>' +
+            '<div class="kpi-grid">' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Approved — Siap Kirim</span>' + iconSvg('check-circle') + '</div><div class="kpi-val">' + sum.approvedReady + '</div><div class="kpi-sub">Disetujui Reviewer, siap dikirim</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Perlu Revisi</span>' + iconSvg('rotate-ccw') + '</div><div class="kpi-val">' + sum.needsRevision + '</div><div class="kpi-sub">Dikembalikan Reviewer untuk perbaikan</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Menunggu Review</span>' + iconSvg('clock') + '</div><div class="kpi-val">' + sum.waitingReview + '</div><div class="kpi-sub">Sedang di antrean Reviewer</div></div>' +
+            '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Closed / Selesai</span>' + iconSvg('send') + '</div><div class="kpi-val">' + sum.closedDone + '</div><div class="kpi-sub">Resmi dikirim ke regulator</div></div></div>' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('send') + '<span>Daftar Berkas Hasil Review &amp; Pengiriman</span></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="fbSearchInput" type="text" class="form-input with-left-icon" placeholder="Cari ID, subjek, memo…" value="' + esc(searchQuery) + '" /></div>' +
+            '<select id="fbFilterSelect" class="form-select"><option value="ACTIONABLE">Siap Kirim &amp; Perlu Revisi</option><option value="APPROVED">Approved — Siap Kirim</option><option value="REVISI">Perlu Revisi</option><option value="CLOSED">Closed / Selesai</option><option value="ALL">Semua Berkas</option></select>' +
+            '<button type="button" id="fbRefreshBtn" class="topbar-icon-btn" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>Status Bucket</th><th>Tujuan &amp; No. Memo</th><th>Subjek Nasabah / WP</th><th>Reviewer &amp; Catatan</th><th style="min-width:240px;">Tindakan Pengiriman</th></tr></thead><tbody id="fbTableBody"></tbody></table></div>' +
+            '<div class="exec-pager-bar"><span id="fbPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="fbPrevBtn" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="fbNextBtn" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
+
+          const sel = ctx.container.querySelector('#fbFilterSelect');
+          sel.value = activeFilter;
+          const renderRows = () => {
+            const entries = this.store.getEntries(), q = searchQuery.trim().toLowerCase();
+            const filtered = entries.filter(function (e) {
+              const isReady = e.statusReview === 'Approved' && e.statusBalasan !== 'Closed / Selesai';
+              if (activeFilter === 'ACTIONABLE' && !isReady && e.statusReview !== 'Perlu Revisi') return false;
+              if (activeFilter === 'APPROVED' && !isReady) return false;
+              if (activeFilter === 'REVISI' && e.statusReview !== 'Perlu Revisi') return false;
+              if (activeFilter === 'CLOSED' && e.statusBalasan !== 'Closed / Selesai') return false;
+              if (q) {
+                const sub = (e.subjects || []).map(function (s) { return s.nama + ' ' + s.cifRekening; }).join(' ');
+                if ((e.logId + ' ' + e.kategoriModul + ' ' + e.instansiDeskripsi + ' ' + e.noSurat + ' ' + e.noSuratBalasan + ' ' + sub).toLowerCase().indexOf(q) === -1) return false;
+              }
+              return true;
+            });
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            if (page > totalPages) page = totalPages;
+            const start = (page - 1) * pageSize;
+            const slice = filtered.slice(start, start + pageSize);
+            const tbody = ctx.container.querySelector('#fbTableBody');
+            tbody.innerHTML = !slice.length
+              ? '<tr><td colspan="5" class="shell-table-empty">Tidak ada berkas pada filter ini.</td></tr>'
+              : slice.map(function (e) {
+                  const isClosed = e.statusBalasan === 'Closed / Selesai', isReady = e.statusReview === 'Approved' && !isClosed, isRev = e.statusReview === 'Perlu Revisi';
+                  const badge = isClosed ? '<span class="role-pill role-pill-EXECUTIVE">CLOSED / SELESAI</span>' : isReady ? '<span class="role-pill role-pill-ADMIN">APPROVED — SIAP KIRIM</span>' : isRev ? '<span class="role-pill role-pill-MAKER">PERLU REVISI</span>' : '<span class="role-pill role-pill-REVIEWER">MENUNGGU REVIEW</span>';
+                  const lamp = e.lampiranReviewerUrl ? '<div style="margin-top:6px;"><a href="' + esc(e.lampiranReviewerUrl) + '" target="_blank" rel="noopener noreferrer" class="kores-lampiran-pill">' + iconSvg('file-text', 'icon-sm') + '<span>Lampiran Reviewer</span></a></div>' : '';
+                  const actions = isReady
+                    ? '<div class="kores-delivery-stack"><div class="kores-doc-btn-row"><button type="button" class="kores-btn-gdocs" data-open-gdocs="' + esc(e.logId) + '">' + iconSvg('file-text', 'icon-sm') + '<span>Buka GDocs</span></button><button type="button" class="kores-btn-pdf" data-open-pdf="' + esc(e.logId) + '">' + iconSvg('file-search', 'icon-sm') + '<span>PDF Final</span></button></div><div class="kores-deliver-row"><input type="date" class="form-input kores-date-compact" data-deliver-date="' + esc(e.logId) + '" value="' + esc(DomHelper.todayIso()) + '" /><button type="button" class="btn-primary kores-btn-submit-send" data-submit-send="' + esc(e.logId) + '">' + iconSvg('send', 'icon-sm') + '<span>Kirim &amp; Submit Selesai</span></button></div></div>'
+                    : isRev ? '<button type="button" class="btn-danger" style="height:34px;font-size:12px;" data-revise-entry="' + esc(e.logId) + '">' + iconSvg('edit-3', 'icon-sm') + '<span>Perbaiki / Revisi Berkas</span></button>'
+                    : isClosed ? '<div class="kores-delivery-stack"><div style="font-size:12px;font-weight:600;color:var(--hibank-teal);">Terkirim: ' + esc(KorespondensiUiHelpers.formatIdDate(e.tanggalPengiriman)) + '</div><div class="kores-doc-btn-row"><button type="button" class="kores-btn-gdocs" data-open-gdocs="' + esc(e.logId) + '">Buka GDocs</button><button type="button" class="kores-btn-pdf" data-open-pdf="' + esc(e.logId) + '">PDF Final</button></div></div>'
+                    : '<span style="font-size:12px;color:var(--hibank-ink-subtle);">Menunggu pemeriksaan Reviewer…</span>';
+                  return '<tr><td><div class="kores-log-id">' + esc(e.logId) + '</div><div style="margin:5px 0;">' + badge + '</div><div style="font-size:11.5px;color:var(--hibank-ink-muted);">Modul: <strong>' + esc(e.kategoriModul) + '</strong></div></td>' +
+                    '<td><div style="font-weight:700;color:var(--hibank-ink);">' + esc(e.instansiDeskripsi || e.instansi) + '</div><div style="font-size:11.5px;color:var(--hibank-ink-muted);margin-top:2px;">' + esc(e.noSurat || '—') + '</div><div style="font-size:11.5px;color:var(--hibank-teal-dark);font-family:var(--font-mono);margin-top:3px;">No. Memo: ' + esc(e.noSuratBalasan || '—') + '</div></td>' +
+                    '<td>' + KorespondensiUiHelpers.renderSubjectsSummaryHtml(e) + '</td>' +
+                    '<td><div style="font-size:12.5px;font-weight:600;color:var(--hibank-ink);">Reviewer: ' + esc(e.reviewedBy || e.picReviewer || '—') + '</div>' + (e.reviewerNotes ? '<div style="font-size:12px;color:var(--hibank-ink-muted);margin-top:3px;max-width:240px;">' + esc(e.reviewerNotes) + '</div>' : '') + lamp + '</td>' +
+                    '<td>' + actions + '</td></tr>';
+                }).join('');
+
+            tbody.querySelectorAll('[data-open-gdocs]').forEach((b) => b.addEventListener('click', () => { const t = this.store.getEntryById(b.getAttribute('data-open-gdocs')); if (t) KorespondensiUiHelpers.openLetterPreviewModal(ctx, t, false); }));
+            tbody.querySelectorAll('[data-open-pdf]').forEach((b) => b.addEventListener('click', () => { const t = this.store.getEntryById(b.getAttribute('data-open-pdf')); if (t) KorespondensiUiHelpers.openLetterPreviewModal(ctx, t, true); }));
+            tbody.querySelectorAll('[data-revise-entry]').forEach((b) => b.addEventListener('click', () => { this.store.pendingEditLogId = b.getAttribute('data-revise-entry'); ctx.navigateToRoute('assign-KORESPONDENSI-maker-input', 'assign-KORESPONDENSI-maker-input', null); }));
+            tbody.querySelectorAll('[data-submit-send]').forEach((b) => b.addEventListener('click', async () => {
+              const id = b.getAttribute('data-submit-send'), tgl = tbody.querySelector('[data-deliver-date="' + id + '"]')?.value || DomHelper.todayIso();
+              b.disabled = true;
+              const res = await GasRpcClient.call('apiKoresSubmitFinalDelivery', ctx.token, id, tgl);
+              if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal.', true); b.disabled = false; return; }
+              this.store.upsertLocalEntry(res.entry);
+              ctx.showToast(res.message); renderAll();
+            }));
+
+            const infoEl = ctx.container.querySelector('#fbPagerInfo');
+            const prevBtn = ctx.container.querySelector('#fbPrevBtn');
+            const nextBtn = ctx.container.querySelector('#fbNextBtn');
+            if (infoEl) infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' berkas · Halaman ' + page + '/' + totalPages;
+            if (prevBtn) prevBtn.disabled = page <= 1;
+            if (nextBtn) nextBtn.disabled = page >= totalPages;
+          };
+
+          renderRows();
+          ctx.container.querySelector('#fbSearchInput').addEventListener('input', function (e) { searchQuery = e.target.value; page = 1; renderRows(); });
+          sel.addEventListener('change', function (e) { activeFilter = e.target.value; page = 1; renderRows(); });
+          ctx.container.querySelector('#fbPrevBtn')?.addEventListener('click', function () { if (page > 1) { page--; renderRows(); } });
+          ctx.container.querySelector('#fbNextBtn')?.addEventListener('click', function () { page++; renderRows(); });
+          ctx.container.querySelector('#fbRefreshBtn').addEventListener('click', async () => {
+            await this.store.ensureLoaded(ctx.token, true);
+            renderAll(); ctx.showToast('Data berhasil disinkronkan.');
+          });
+        };
+
+        renderAll();
+      }
+    }
+
+    const store = HiPortal.stores.korespondensi;
+    const inputView = new KorespondensiInputLetterView(store);
+    const masterView = new KorespondensiMasterKantorView(store);
+    const feedbackView = new KorespondensiMakerFeedbackView(store);
+    HiPortal.views.koresInput = inputView;
+    HiPortal.views.koresMaster = masterView;
+    HiPortal.views.koresFeedback = feedbackView;
+
+    global.PortalModules.register('assign-KORESPONDENSI-maker-input', function (ctx) { return inputView.mount(ctx); });
+    global.PortalModules.register('assign-KORESPONDENSI-maker-master', function (ctx) { return masterView.mount(ctx); });
+    global.PortalModules.register('assign-KORESPONDENSI-maker-feedback', function (ctx) { return feedbackView.mount(ctx); });
+  })(window);
+</script>

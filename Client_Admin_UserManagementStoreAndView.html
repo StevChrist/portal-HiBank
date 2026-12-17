@@ -1,0 +1,1044 @@
+<script>
+  /**
+   * Client_Admin_UserManagementStoreAndView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   *
+   * OOP Role: Admin User Management Store & View Controller
+   * - AdminUserStore extends BaseClientStore: caches user directory & audit logs in RAM
+   *   so revisiting User Management renders INSTANTLY (<15ms, zero spinner!)
+   * - AdminUserManagementView: renders Registration Form, Per-Assignment Role Matrix,
+   *   Registered Users Table, Audit Log & Admin CRUD Modals with write-through RAM patching
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { BaseClientStore, GasRpcClient, IconRegistry, DomHelper } = HiPortal.core;
+
+    class AdminUserStore extends BaseClientStore {
+      constructor() {
+        super('AdminUserStore', 10 * 60 * 1000);
+        this.filters = { search: '', accessFilter: 'ALL', assignmentFilter: 'ALL' };
+      }
+
+      async fetchFromServer(token) {
+        return GasRpcClient.call('apiAdminListUsers', token);
+      }
+
+      upsertLocalUser(user) {
+        if (!this.data || !user) return;
+        const list = this.data.users || [];
+        const idx = list.findIndex(function (u) { return u.userId === user.userId; });
+        if (idx !== -1) list[idx] = user;
+        else list.push(user);
+        this.notify();
+      }
+
+      removeLocalUser(userId) {
+        if (!this.data) return;
+        this.data.users = (this.data.users || []).filter(function (u) { return u.userId !== userId; });
+        this.notify();
+      }
+      /** Re-reads only the newest audit page (cheap tail read on the server), keeping users untouched. */
+      async refreshAudit(token) {
+        const res = await GasRpcClient.call('apiAdminListAuditLogs', token, 0, 0);
+        if (res && res.ok && this.data) {
+          this.data.auditLogs = res.auditLogs || [];
+          this.data.auditMeta = res.auditMeta || null;
+          this.data.auditRefreshedAt = Date.now();
+        }
+        return res;
+      }
+
+      /** Appends the next older page (rows above the oldest loaded sheet row). */
+      async loadOlderAudit(token) {
+        const meta = (this.data && this.data.auditMeta) || {};
+        if (!meta.nextBeforeRow) return { ok: true, added: 0 };
+        const res = await GasRpcClient.call('apiAdminListAuditLogs', token, meta.nextBeforeRow, 0);
+        if (res && res.ok && this.data) {
+          const seen = new Set((this.data.auditLogs || []).map(function (l) { return l.row + '|' + l.timestamp; }));
+          const fresh = (res.auditLogs || []).filter(function (l) { return !seen.has(l.row + '|' + l.timestamp); });
+          this.data.auditLogs = (this.data.auditLogs || []).concat(fresh);
+          const nextMeta = res.auditMeta || {};
+          this.data.auditMeta = Object.assign({}, meta, nextMeta, { total: Math.max(meta.total || 0, nextMeta.total || 0) });
+          return { ok: true, added: fresh.length };
+        }
+        return res;
+      }
+    }
+
+    /**
+     * AuditLogPanel — "Recent Access & User Audit Log"
+     * - Ringkasan hari ini (pengguna aktif, login, gagal/ditolak, total event)
+     * - Akses terakhir per pengguna (siapa terakhir aktif & melakukan apa)
+     * - Filter cepat di browser: cari, kategori, pengguna, periode (tanpa memanggil server)
+     * - Paginasi 15 baris, "Muat event lebih lama" (paging server), refresh, dan unduh CSV
+     */
+    class AuditLogPanel {
+      static EVENT_LABELS = {
+        LOGIN_SUCCESS: 'Login berhasil', LOGIN_SSO_SUCCESS: 'Login SSO berhasil', LOGIN_FAILED: 'Login gagal',
+        LOGIN_SSO_FAILED: 'Login SSO gagal', LOGIN_BLOCKED: 'Login diblokir', LOGIN_SSO_BLOCKED: 'Login SSO diblokir',
+        LOGIN_SSO_CONFLICT: 'Konflik email SSO', SESSION_RESUMED: 'Membuka kembali portal', SESSION_SSO_MISMATCH: 'Sesi SSO tidak cocok',
+        LOGOUT: 'Logout', ACCESS_DENIED: 'Akses ditolak', ADMIN_ACCESS_DENIED: 'Akses admin ditolak',
+        PASSWORD_CHANGED: 'Ganti password', PASSWORD_CHANGE_FAILED: 'Ganti password gagal', PASSWORD_RESET: 'Reset password oleh admin',
+        USER_CREATED: 'Pengguna didaftarkan', USER_DELETED: 'Pengguna dihapus', ACCESS_UPDATED: 'Hak akses diubah', STATUS_UPDATED: 'Status akun diubah',
+        MODULE_OPENED: 'Membuka modul',
+        KORES_CREATED: 'Surat dibuat', KORES_UPDATED: 'Surat diperbarui', KORES_DELIVERED: 'Surat dikirim', KORES_APPROVED: 'Review disetujui',
+        KORES_REVISION_REQUESTED: 'Minta revisi', MASTER_KANTOR_ADDED: 'Master kantor ditambah', MASTER_KANTOR_DELETED: 'Master kantor dihapus',
+        PENGKINIAN_CALL_LOGGED: 'Hasil telepon dicatat', PENGKINIAN_STATUS_EDITED: 'Status nasabah diubah', PENGKINIAN_ADHOC_CREATED: 'Target ad-hoc dibuat',
+        PENGKINIAN_SEEDED: 'Data contoh dibuat',
+        TUNDA_AUTOBA_CONFIG: 'Atur Auto BA', TUNDA_DWH_LOOKUP: 'Lookup DWH', TUNDA_KK_ADDED: 'Kertas kerja ditambah',
+        TUNDA_REPORT_GENERATED: 'Laporan dibuat', TUNDA_RENAME_BA: 'Rename BA', TUNDA_REVISI_CREATED: 'Revisi dibuat',
+        TUNDA_REVISI_DONE: 'Revisi selesai', TUNDA_XML_GENERATED: 'XML goAML dibuat',
+        DB_RESET: 'Database di-reset', AUDIT_ARCHIVED: 'Arsip audit'
+      };
+
+      static CATEGORIES = [
+        { id: 'ALL', label: 'Semua Aktivitas' },
+        { id: 'AUTH', label: 'Login & Sesi' },
+        { id: 'SECURITY', label: 'Gagal / Ditolak' },
+        { id: 'MODULE', label: 'Buka Modul / Dashboard' },
+        { id: 'ADMIN', label: 'Manajemen Pengguna' },
+        { id: 'KORESPONDENSI', label: 'Korespondensi' },
+        { id: 'PENGKINIAN', label: 'Pengkinian Data' },
+        { id: 'TUNDA', label: 'Tunda (IASC)' },
+        { id: 'SYSTEM', label: 'Sistem' }
+      ];
+
+      static classify(evt) {
+        const e = String(evt || '').toUpperCase();
+        const isBad = /(FAILED|BLOCKED|DENIED|MISMATCH|CONFLICT)/.test(e);
+        let cat = 'SYSTEM';
+        if (/^(LOGIN|LOGOUT|SESSION)/.test(e) || /ACCESS_DENIED$/.test(e)) cat = 'AUTH';
+        else if (e === 'MODULE_OPENED') cat = 'MODULE';
+        else if (/^(USER_|ACCESS_UPDATED|STATUS_UPDATED|PASSWORD_)/.test(e)) cat = 'ADMIN';
+        else if (/^(KORES_|MASTER_KANTOR)/.test(e)) cat = 'KORESPONDENSI';
+        else if (/^PENGKINIAN_/.test(e)) cat = 'PENGKINIAN';
+        else if (/^TUNDA_/.test(e)) cat = 'TUNDA';
+        let tone = 'info';
+        if (isBad) tone = 'danger';
+        else if (e === 'LOGOUT' || e === 'SESSION_RESUMED' || e === 'MODULE_OPENED') tone = 'neutral';
+        else if (/(SUCCESS|APPROVED|DELIVERED|CREATED|GENERATED|DONE|ADDED)$/.test(e)) tone = 'success';
+        else if (/(DELETED|RESET|REVISION|EDITED|UPDATED|CHANGED|ARCHIVED)/.test(e)) tone = 'warn';
+        return { cat: cat, tone: tone, isBad: isBad, isLogin: /^LOGIN(_SSO)?_SUCCESS$/.test(e) };
+      }
+
+      static label(evt) {
+        const e = String(evt || '');
+        if (AuditLogPanel.EVENT_LABELS[e]) return AuditLogPanel.EVENT_LABELS[e];
+        const t = e.toLowerCase().replace(/_/g, ' ');
+        return t.charAt(0).toUpperCase() + t.slice(1);
+      }
+
+      static wibToday() {
+        try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+        catch (e) { return new Date().toISOString().slice(0, 10); }
+      }
+
+      static parseWib(ts) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(ts || ''));
+        if (!m) return null;
+        const d = new Date(m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + (m[6] || '00') + '+07:00');
+        return isNaN(d.getTime()) ? null : d;
+      }
+
+      static relative(ts) {
+        const d = AuditLogPanel.parseWib(ts);
+        if (!d) return '';
+        const sec = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000));
+        if (sec < 60) return 'baru saja';
+        const min = Math.round(sec / 60);
+        if (min < 60) return min + ' mnt lalu';
+        const hr = Math.round(min / 60);
+        if (hr < 24) return hr + ' jam lalu';
+        const day = Math.round(hr / 24);
+        if (day < 30) return day + ' hari lalu';
+        return Math.round(day / 30) + ' bln lalu';
+      }
+
+      /** WIB date (yyyy-MM-dd) N days before today. */
+      static wibDaysAgo(n) {
+        const base = new Date(AuditLogPanel.wibToday() + 'T00:00:00Z');
+        base.setUTCDate(base.getUTCDate() - n);
+        return base.toISOString().slice(0, 10);
+      }
+
+      constructor(view) {
+        this.view = view;
+        this.store = view.store;
+        this.filters = { search: '', cat: 'ALL', actor: 'ALL', period: 'ALL' };
+        this.page = 1;
+        this.pageSize = 15;
+        this.busy = false;
+        this.refreshTimer = null;
+        this.lastFiltered = null;
+      }
+
+      buildShellHtml() {
+        const iconSvg = IconRegistry.svg, esc = DomHelper.escapeHtml;
+        return '<section class="slot-card audit-card" id="umAuditCard">' +
+          '<div class="slot-card-header audit-head">' +
+          '<div class="slot-card-title">' + iconSvg('history') + '<span>Recent Access &amp; User Audit Log</span></div>' +
+          '<div class="audit-head-actions">' +
+          '<span class="slot-tag" id="umAuditTotalTag">—</span>' +
+          '<button type="button" id="umAuditCsvBtn" class="btn-secondary audit-btn" title="Unduh event yang sedang difilter (.csv)">' + iconSvg('download', 'icon-sm') + '<span>CSV</span></button>' +
+          '<button type="button" id="umAuditRefreshBtn" class="topbar-icon-btn audit-icon-btn" title="Muat ulang audit log terbaru">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+          '</div></div>' +
+          '<div class="audit-body">' +
+          '<div class="audit-kpis" id="umAuditKpis"></div>' +
+          '<div class="audit-recent-wrap"><div class="audit-subtitle">' + iconSvg('users', 'icon-sm') + '<span>Akses Terakhir per Pengguna</span><span class="audit-subtitle-hint">Klik untuk memfilter</span></div><div class="audit-recent" id="umAuditRecent"></div></div>' +
+          '<div class="um-toolbar audit-toolbar">' +
+          '<div class="um-search-wrap"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="umAuditSearch" type="text" class="form-input with-left-icon" placeholder="Cari pengguna, aktivitas, detail…" value="' + esc(this.filters.search) + '" /></div>' +
+          '<select id="umAuditCat" class="form-select">' + AuditLogPanel.CATEGORIES.map(function (c) { return '<option value="' + c.id + '">' + esc(c.label) + '</option>'; }).join('') + '</select>' +
+          '<select id="umAuditActor" class="form-select"><option value="ALL">Semua Pengguna</option></select>' +
+          '<select id="umAuditPeriod" class="form-select"><option value="ALL">Semua (yang dimuat)</option><option value="TODAY">Hari ini</option><option value="7D">7 hari terakhir</option><option value="30D">30 hari terakhir</option></select>' +
+          '<button type="button" id="umAuditResetBtn" class="btn-secondary audit-btn" title="Reset filter">' + iconSvg('rotate-ccw', 'icon-sm') + '<span>Reset</span></button>' +
+          '</div>' +
+          '<div class="shell-table-wrap audit-table-wrap"><table class="shell-table audit-table"><thead><tr><th>Waktu</th><th>Pengguna</th><th>Aktivitas</th><th>Modul / Akses</th><th>Detail</th></tr></thead><tbody id="umAuditBody"></tbody></table></div>' +
+          '</div>' +
+          '<div class="exec-pager-bar audit-pager"><span id="umAuditInfo">—</span><div class="audit-pager-actions">' +
+          '<button type="button" id="umAuditOlderBtn" class="btn-secondary audit-btn">' + iconSvg('history', 'icon-sm') + '<span>Muat event lebih lama</span></button>' +
+          '<button type="button" id="umAuditPrev" class="btn-secondary audit-btn">Previous</button>' +
+          '<button type="button" id="umAuditNext" class="btn-secondary audit-btn">Next</button>' +
+          '</div></div></section>';
+      }
+
+      bind(container, ctx) {
+        this.container = container;
+        this.ctx = ctx;
+        const q = (sel) => container.querySelector(sel);
+        const onFilter = () => { this.page = 1; this.render(); };
+        let searchTimer = null;
+        q('#umAuditSearch').addEventListener('input', (e) => {
+          this.filters.search = e.target.value;
+          clearTimeout(searchTimer);
+          searchTimer = setTimeout(onFilter, 120);
+        });
+        q('#umAuditCat').addEventListener('change', (e) => { this.filters.cat = e.target.value; onFilter(); });
+        q('#umAuditActor').addEventListener('change', (e) => { this.filters.actor = e.target.value; onFilter(); });
+        q('#umAuditPeriod').addEventListener('change', (e) => { this.filters.period = e.target.value; onFilter(); });
+        q('#umAuditResetBtn').addEventListener('click', () => {
+          this.filters = { search: '', cat: 'ALL', actor: 'ALL', period: 'ALL' };
+          q('#umAuditSearch').value = '';
+          onFilter();
+        });
+        q('#umAuditPrev').addEventListener('click', () => { if (this.page > 1) { this.page--; this.render(); } });
+        q('#umAuditNext').addEventListener('click', () => { this.page++; this.render(); });
+        q('#umAuditRefreshBtn').addEventListener('click', () => this.refresh(false));
+        q('#umAuditOlderBtn').addEventListener('click', () => this.loadOlder());
+        q('#umAuditCsvBtn').addEventListener('click', () => this.downloadCsv());
+        q('#umAuditRecent').addEventListener('click', (e) => {
+          const chip = e.target.closest && e.target.closest('[data-actor]');
+          if (!chip) return;
+          const actor = chip.getAttribute('data-actor');
+          this.filters.actor = this.filters.actor === actor ? 'ALL' : actor;
+          onFilter();
+        });
+
+        // Data older than 60 s (e.g. revisiting the page from RAM cache): quietly fetch the newest page.
+        const age = Date.now() - ((this.store.data && this.store.data.auditRefreshedAt) || this.store.loadedAt || 0);
+        if (age > 60 * 1000) this.refresh(true);
+      }
+
+      /** Called after admin mutations (register, edit access, reset password, delete…). */
+      refreshSoon() {
+        clearTimeout(this.refreshTimer);
+        this.refreshTimer = setTimeout(() => this.refresh(true), 400);
+      }
+
+      async refresh(silent) {
+        if (this.busy || !this.ctx) return;
+        this.busy = true;
+        const btn = this.container && this.container.querySelector('#umAuditRefreshBtn');
+        if (btn) btn.classList.add('is-spinning');
+        try {
+          const res = await this.store.refreshAudit(this.ctx.token);
+          if (!res || !res.ok) { if (!silent) this.ctx.showToast((res && res.message) || 'Gagal memuat audit log.', 'error'); }
+          else if (!silent) this.ctx.showToast('Audit log diperbarui.');
+        } catch (err) {
+          if (!silent) this.ctx.showToast(err.message || 'Gagal memuat audit log.', 'error');
+        } finally {
+          this.busy = false;
+          if (btn) btn.classList.remove('is-spinning');
+          if (this.container && this.container.isConnected) this.render();
+        }
+      }
+
+      async loadOlder() {
+        if (this.busy || !this.ctx) return;
+        this.busy = true;
+        const btn = this.container.querySelector('#umAuditOlderBtn');
+        if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner spinner-sm"></span><span>Memuat…</span>'; }
+        try {
+          const res = await this.store.loadOlderAudit(this.ctx.token);
+          if (!res || !res.ok) this.ctx.showToast((res && res.message) || 'Gagal memuat event lama.', 'error');
+          else this.ctx.showToast(res.added + ' event lama dimuat.');
+        } catch (err) {
+          this.ctx.showToast(err.message || 'Gagal memuat event lama.', 'error');
+        } finally {
+          this.busy = false;
+          if (btn) btn.innerHTML = IconRegistry.svg('history', 'icon-sm') + '<span>Muat event lebih lama</span>';
+          if (this.container.isConnected) this.render();
+        }
+      }
+
+      getLogs() { return (this.store.data && this.store.data.auditLogs) || []; }
+
+      userIndex() {
+        const idx = {};
+        ((this.store.data && this.store.data.users) || []).forEach(function (u) {
+          idx[String(u.username || '').toLowerCase()] = u;
+          if (u.email) idx[String(u.email).toLowerCase()] = u;
+        });
+        return idx;
+      }
+
+      applyFilters(logs) {
+        const f = this.filters;
+        const q = String(f.search || '').trim().toLowerCase();
+        let minDate = '';
+        if (f.period === 'TODAY') minDate = AuditLogPanel.wibToday();
+        else if (f.period === '7D') minDate = AuditLogPanel.wibDaysAgo(6);
+        else if (f.period === '30D') minDate = AuditLogPanel.wibDaysAgo(29);
+        return logs.filter(function (l) {
+          const c = AuditLogPanel.classify(l.event);
+          if (f.cat === 'SECURITY') { if (!c.isBad) return false; }
+          else if (f.cat !== 'ALL' && c.cat !== f.cat) return false;
+          if (f.actor !== 'ALL' && l.actor !== f.actor) return false;
+          if (minDate && String(l.timestamp).slice(0, 10) < minDate) return false;
+          if (q && (l.actor + ' ' + l.event + ' ' + AuditLogPanel.label(l.event) + ' ' + l.scope + ' ' + l.detail).toLowerCase().indexOf(q) === -1) return false;
+          return true;
+        });
+      }
+
+      render() {
+        const container = this.container;
+        if (!container || !container.querySelector('#umAuditBody')) return;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const self = this;
+        const logs = this.getLogs();
+        const meta = (this.store.data && this.store.data.auditMeta) || {};
+        const users = this.userIndex();
+        const today = AuditLogPanel.wibToday();
+        const fmt = function (n) { return Number(n || 0).toLocaleString('id-ID'); };
+
+        // ---- KPI hari ini (dihitung dari event yang sudah dimuat)
+        const todayLogs = logs.filter(function (l) { return String(l.timestamp).slice(0, 10) === today; });
+        const activeToday = new Set();
+        let loginsToday = 0, badToday = 0;
+        todayLogs.forEach(function (l) {
+          const c = AuditLogPanel.classify(l.event);
+          if (c.isLogin) loginsToday++;
+          if (c.isBad) badToday++;
+          else if (l.actor && l.actor !== '-' && l.actor !== 'system') activeToday.add(l.actor);
+        });
+        const oldestLoaded = logs.length ? String(logs[logs.length - 1].timestamp).slice(0, 10) : '';
+        const partialToday = Boolean(meta.nextBeforeRow) && oldestLoaded === today;
+        const plus = partialToday ? '+' : '';
+        const kpi = function (cls, icon, label, val, sub) {
+          return '<div class="audit-kpi ' + cls + '"><div class="audit-kpi-top"><span>' + esc(label) + '</span>' + iconSvg(icon, 'icon-sm') + '</div><div class="audit-kpi-val">' + val + '</div><div class="audit-kpi-sub">' + esc(sub) + '</div></div>';
+        };
+        container.querySelector('#umAuditKpis').innerHTML =
+          kpi('tone-teal', 'users', 'Pengguna Aktif Hari Ini', fmt(activeToday.size) + plus, 'Akun berbeda yang beraktivitas') +
+          kpi('tone-green', 'shield-check', 'Login Berhasil Hari Ini', fmt(loginsToday) + plus, 'Password + SSO') +
+          kpi(badToday ? 'tone-red' : 'tone-muted', 'alert-circle', 'Gagal / Ditolak Hari Ini', fmt(badToday) + plus, badToday ? 'Perlu dicek' : 'Tidak ada percobaan gagal') +
+          kpi('tone-brown', 'history', 'Event Hari Ini', fmt(todayLogs.length) + plus, partialToday ? 'Muat event lama untuk angka penuh' : 'Semua aktivitas tercatat');
+
+        // ---- Akses terakhir per pengguna
+        const lastByActor = [];
+        const seenActor = {};
+        logs.forEach(function (l) {
+          const a = l.actor;
+          if (!a || a === '-' || a === 'system' || seenActor[a]) return;
+          if (!users[String(a).toLowerCase()]) return; // hanya akun terdaftar (bukan percobaan login liar)
+          seenActor[a] = true;
+          lastByActor.push(l);
+        });
+        container.querySelector('#umAuditRecent').innerHTML = !lastByActor.length
+          ? '<div class="audit-empty-inline">Belum ada aktivitas pengguna terdaftar pada event yang dimuat.</div>'
+          : lastByActor.slice(0, 16).map(function (l) {
+              const u = users[String(l.actor).toLowerCase()];
+              const name = u.fullName || u.username;
+              const avCls = DomHelper.getAvatarColorClass(u.username || u.fullName);
+              const isToday = String(l.timestamp).slice(0, 10) === today;
+              return '<button type="button" class="audit-recent-chip' + (self.filters.actor === l.actor ? ' active' : '') + '" data-actor="' + esc(l.actor) + '" title="' + esc(l.timestamp + ' WIB · ' + AuditLogPanel.label(l.event) + (l.detail ? ' · ' + l.detail : '')) + '">' +
+                '<span class="audit-avatar avatar-circle sm ' + avCls + '">' + esc(u.initials || String(name).slice(0, 2).toUpperCase()) + '<span class="audit-presence' + (isToday ? ' on' : '') + '"></span></span>' +
+                '<span class="audit-recent-text"><span class="audit-recent-name">' + esc(name) + '</span><span class="audit-recent-sub">' + esc(AuditLogPanel.relative(l.timestamp)) + ' · ' + esc(AuditLogPanel.label(l.event)) + '</span></span></button>';
+            }).join('');
+
+        // ---- Opsi filter pengguna (dari event yang dimuat)
+        const actorSel = container.querySelector('#umAuditActor');
+        const actorMap = {};
+        logs.forEach(function (l) { if (l.actor && l.actor !== '-') actorMap[l.actor] = 1; });
+        const actors = Object.keys(actorMap).sort(function (a, b) { return a.localeCompare(b); });
+        if (this.filters.actor !== 'ALL' && actors.indexOf(this.filters.actor) === -1) actors.unshift(this.filters.actor);
+        const actorKey = actors.join('|');
+        if (actorSel.getAttribute('data-key') !== actorKey) {
+          actorSel.innerHTML = '<option value="ALL">Semua Pengguna</option>' + actors.map(function (a) { return '<option value="' + esc(a) + '">' + esc(a) + '</option>'; }).join('');
+          actorSel.setAttribute('data-key', actorKey);
+        }
+        actorSel.value = this.filters.actor;
+        container.querySelector('#umAuditCat').value = this.filters.cat;
+        container.querySelector('#umAuditPeriod').value = this.filters.period;
+
+        // ---- Tabel
+        const filtered = this.applyFilters(logs);
+        this.lastFiltered = filtered;
+        const totalPages = Math.max(1, Math.ceil(filtered.length / this.pageSize));
+        if (this.page > totalPages) this.page = totalPages;
+        if (this.page < 1) this.page = 1;
+        const start = (this.page - 1) * this.pageSize;
+        const slice = filtered.slice(start, start + this.pageSize);
+        const isFiltered = Boolean(this.filters.search) || this.filters.cat !== 'ALL' || this.filters.actor !== 'ALL' || this.filters.period !== 'ALL';
+
+        container.querySelector('#umAuditBody').innerHTML = !slice.length
+          ? '<tr><td colspan="5" class="shell-table-empty">' + (logs.length ? 'Tidak ada event yang cocok dengan filter.' + (meta.nextBeforeRow ? ' Coba "Muat event lebih lama".' : '') : 'Belum ada event audit yang tercatat.') + '</td></tr>'
+          : slice.map(function (l) {
+              const c = AuditLogPanel.classify(l.event);
+              const u = users[String(l.actor).toLowerCase()];
+              const name = u ? (u.fullName || u.username) : (l.actor || '-');
+              const sub = u ? (u.fullName && u.fullName !== u.username ? u.username : (u.accessType || '')) : (c.isBad ? 'Tidak terdaftar' : '');
+              return '<tr class="audit-row tone-' + c.tone + '">' +
+                '<td class="audit-time"><span class="audit-ts">' + esc(l.timestamp) + '</span><span class="audit-rel">' + esc(AuditLogPanel.relative(l.timestamp)) + '</span></td>' +
+                '<td><div class="audit-user"><span class="audit-user-name">' + esc(name) + '</span>' + (sub ? '<span class="audit-user-sub">' + esc(sub) + '</span>' : '') + '</div></td>' +
+                '<td><span class="audit-evt tone-' + c.tone + '" title="' + esc(l.event) + '"><span class="audit-evt-dot"></span>' + esc(AuditLogPanel.label(l.event)) + '</span></td>' +
+                '<td><span class="audit-scope">' + esc(l.scope && l.scope !== '-' ? l.scope : '—') + '</span></td>' +
+                '<td class="audit-detail" title="' + esc(l.detail) + '">' + esc(l.detail || '—') + '</td></tr>';
+            }).join('');
+
+        // ---- Header & pager
+        const total = Number(meta.total || 0);
+        container.querySelector('#umAuditTotalTag').textContent = total
+          ? fmt(logs.length) + ' dari ' + fmt(total) + ' event dimuat'
+          : (logs.length ? fmt(logs.length) + ' event' : 'Kosong');
+        container.querySelector('#umAuditInfo').textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + this.pageSize) +
+          ' dari ' + fmt(filtered.length) + ' event' + (isFiltered ? ' (difilter)' : '') + ' · Halaman ' + this.page + '/' + totalPages;
+        container.querySelector('#umAuditPrev').disabled = this.page <= 1;
+        container.querySelector('#umAuditNext').disabled = this.page >= totalPages;
+        const olderBtn = container.querySelector('#umAuditOlderBtn');
+        olderBtn.disabled = this.busy || !meta.nextBeforeRow;
+        olderBtn.classList.toggle('hidden', !meta.nextBeforeRow);
+      }
+
+      downloadCsv() {
+        const rows = this.lastFiltered || this.getLogs();
+        if (!rows.length) { this.ctx.showToast('Tidak ada event untuk diunduh.', 'error'); return; }
+        const cell = function (v) {
+          let s = String(v == null ? '' : v);
+          if (/^[=+\-@]/.test(s)) s = "'" + s; // cegah formula injection saat dibuka di Excel/Sheets
+          return '"' + s.replace(/"/g, '""') + '"';
+        };
+        const lines = [['Timestamp (WIB)', 'Event', 'Aktivitas', 'Kategori', 'Pengguna', 'Modul / Akses', 'Detail'].map(cell).join(',')];
+        rows.forEach(function (l) {
+          const c = AuditLogPanel.classify(l.event);
+          lines.push([l.timestamp, l.event, AuditLogPanel.label(l.event), c.cat, l.actor, l.scope, l.detail].map(cell).join(','));
+        });
+        const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'HiPortal_AuditLog_' + AuditLogPanel.wibToday() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      }
+    }
+
+    class AdminUserManagementView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      buildAccessConfiguratorHtml(prefix, initialAccessType, initialAssignments, lockPrimaryAdmin, catalog, initialBranchScope, branchesList) {
+        const accessType = initialAccessType || 'STAFF';
+        const assignments = initialAssignments || {};
+        const branchScope = initialBranchScope || '';
+        const branches = branchesList || (this.store.data && this.store.data.branchesList) || [];
+        const esc = DomHelper.escapeHtml;
+        const hasAnyCabang = Boolean((assignments.PENGKINIAN_DATA || []).indexOf('KANTOR_CABANG') !== -1 || branchScope);
+
+        const rowsHtml = (catalog || []).map(function (def) {
+          const roles = assignments[def.id] || [];
+          const isChecked = roles.length > 0;
+          const isMaker = roles.indexOf('MAKER') !== -1;
+          const isReviewer = roles.indexOf('REVIEWER') !== -1;
+          const isCabang = roles.indexOf('KANTOR_CABANG') !== -1;
+          const isView = roles.indexOf('VIEW') !== -1 || roles.indexOf('DASHBOARD') !== -1;
+
+          const roleCellHtml = def.dashboardOnly
+            ? '<span class="role-pill role-pill-VIEW">View Only · Dashboard</span><span style="font-size:11px;color:var(--hibank-ink-subtle);margin-left:6px;">Read-only dashboard</span>'
+            : def.branchMakerMode
+            ? '<div class="matrix-role-toggles">' +
+              '<label class="role-toggle-pill' + (isReviewer ? ' active-reviewer' : '') + '"><input type="checkbox" data-role-check="REVIEWER" data-assign="' + esc(def.id) + '"' + (isReviewer ? ' checked' : '') + ' /><span>Review</span></label>' +
+              '<label class="role-toggle-pill' + (isCabang ? ' active-cabang' : '') + '"><input type="checkbox" data-role-check="KANTOR_CABANG" data-assign="' + esc(def.id) + '"' + (isCabang ? ' checked' : '') + ' /><span>Kantor Cabang</span></label>' +
+              '<label class="role-toggle-pill' + (isView ? ' active-view' : '') + '"><input type="checkbox" data-role-check="VIEW" data-assign="' + esc(def.id) + '"' + (isView ? ' checked' : '') + ' /><span>View Only</span></label>' +
+              '</div>'
+            : '<div class="matrix-role-toggles">' +
+              '<label class="role-toggle-pill' + (isMaker ? ' active-maker' : '') + '"><input type="checkbox" data-role-check="MAKER" data-assign="' + esc(def.id) + '"' + (isMaker ? ' checked' : '') + ' /><span>Maker</span></label>' +
+              '<label class="role-toggle-pill' + (isReviewer ? ' active-reviewer' : '') + '"><input type="checkbox" data-role-check="REVIEWER" data-assign="' + esc(def.id) + '"' + (isReviewer ? ' checked' : '') + ' /><span>Reviewer</span></label>' +
+              '<label class="role-toggle-pill' + (isView ? ' active-view' : '') + '"><input type="checkbox" data-role-check="VIEW" data-assign="' + esc(def.id) + '"' + (isView ? ' checked' : '') + ' /><span>View Only</span></label>' +
+              '</div>';
+
+          return '<tr class="' + (isChecked ? 'row-enabled' : '') + '" data-matrix-row="' + esc(def.id) + '">' +
+            '<td><label class="matrix-assign-label"><input type="checkbox" data-assign-enable="' + esc(def.id) + '"' + (isChecked ? ' checked' : '') + ' /><span>' + esc(def.name) + '</span></label></td>' +
+            '<td>' + roleCellHtml + '</td></tr>';
+        }).join('');
+
+        const branchOpts = '<option value="">Semua Cabang (Unrestricted / HQ)</option>' +
+          branches.map(function (b) {
+            return '<option value="' + esc(b) + '"' + (branchScope === b ? ' selected' : '') + '>' + esc(b) + '</option>';
+          }).join('');
+
+        return '<div data-access-config="' + esc(prefix) + '">' +
+          '<div class="form-label">1. Access Type</div>' +
+          '<div class="access-type-grid">' +
+          '<label class="access-type-card' + (accessType === 'STAFF' ? ' selected' : '') + '"><input type="radio" name="' + esc(prefix) + '_accessType" value="STAFF"' + (accessType === 'STAFF' ? ' checked' : '') + (lockPrimaryAdmin ? ' disabled' : '') + ' /><div><div class="role-check-title"><span class="nav-section-dot dot-maker"></span><span>Operational Staff</span></div><div class="role-check-desc">Set Maker / Reviewer / Kantor Cabang / View Only per assignment.</div></div></label>' +
+          '<label class="access-type-card' + (accessType === 'EXECUTIVE' ? ' selected' : '') + '"><input type="radio" name="' + esc(prefix) + '_accessType" value="EXECUTIVE"' + (accessType === 'EXECUTIVE' ? ' checked' : '') + (lockPrimaryAdmin ? ' disabled' : '') + ' /><div><div class="role-check-title"><span class="nav-section-dot dot-executive"></span><span>Executive (Exclusive)</span></div><div class="role-check-desc">Dashboard-only unified scrollable page across all 7 assignments.</div></div></label>' +
+          '<label class="access-type-card' + (accessType === 'ADMIN' ? ' selected' : '') + '"><input type="radio" name="' + esc(prefix) + '_accessType" value="ADMIN"' + (accessType === 'ADMIN' ? ' checked' : '') + ' /><div><div class="role-check-title"><span class="nav-section-dot dot-admin"></span><span>Admin (Full Access)</span></div><div class="role-check-desc">User Management + Executive Dashboards + all 7 operational assignments.</div></div></label>' +
+          '</div>' +
+          '<div class="matrix-box' + (accessType !== 'STAFF' ? ' hidden' : '') + '" data-staff-matrix="' + esc(prefix) + '">' +
+          '<div class="matrix-box-header"><span class="matrix-box-title">2. Pilih Assignment &amp; Role pada Masing-Masing Assignment</span>' +
+          '<div class="matrix-quick-links">' +
+          '<button type="button" class="matrix-quick-btn maker" data-matrix-select-role="MAKER" title="Klik untuk pilih semua Maker, klik lagi untuk batal">Select All Maker</button>' +
+          '<button type="button" class="matrix-quick-btn reviewer" data-matrix-select-role="REVIEWER" title="Klik untuk pilih semua Reviewer, klik lagi untuk batal">Select All Reviewer</button>' +
+          '<button type="button" class="matrix-quick-btn view" data-matrix-select-role="VIEW" title="Klik untuk pilih semua View, klik lagi untuk batal">Select All View</button>' +
+          '<button type="button" class="matrix-quick-btn" data-matrix-select-role="ALL" title="Klik untuk pilih semua role, klik lagi untuk kosongkan semua">Select All</button>' +
+          '</div></div>' +
+          '<table class="matrix-table"><thead><tr><th style="width:42%;">Assignment</th><th>Role pada Assignment Ini</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+          '<div class="branch-scope-bar' + (hasAnyCabang ? '' : ' hidden') + '" data-branch-bar="' + esc(prefix) + '">' +
+          '<label for="' + esc(prefix) + '_branchScope">' + IconRegistry.svg('building', 'icon-sm') + '<span>Kunci Scope Kantor Cabang (Pengkinian Data):</span></label>' +
+          '<select id="' + esc(prefix) + '_branchScope" data-branch-select="' + esc(prefix) + '" class="form-select" style="width:auto;min-width:220px;max-width:100%;height:34px;line-height:32px;font-size:12px;">' + branchOpts + '</select>' +
+          '</div>' +
+          '</div>' +
+          '<div class="info-callout' + (accessType !== 'EXECUTIVE' ? ' hidden' : '') + '" style="margin-top:14px;" data-exec-note="' + esc(prefix) + '"><strong>Executive Mode (Exclusive):</strong> User receives read-only access strictly to the 1-page scrollable <strong>Executive Dashboard</strong> covering all 7 assignments.</div>' +
+          '<div class="info-callout' + (accessType !== 'ADMIN' ? ' hidden' : '') + '" style="margin-top:14px;" data-admin-note="' + esc(prefix) + '"><strong>Admin Full Access:</strong> Grants access to <strong>User Management</strong>, <strong>Executive Dashboard</strong>, and full Maker, Reviewer &amp; View access across all 7 assignments.</div>' +
+          '</div>';
+      }
+
+      bindAccessConfigurator(container, prefix, catalog) {
+        const root = container.querySelector('[data-access-config="' + prefix + '"]');
+        if (!root) return { getValue: function () { return { accessType: 'STAFF', assignments: {}, branchScope: '' }; }, reset: function () {} };
+
+        const staffMatrix = root.querySelector('[data-staff-matrix="' + prefix + '"]');
+        const execNote = root.querySelector('[data-exec-note="' + prefix + '"]');
+        const adminNote = root.querySelector('[data-admin-note="' + prefix + '"]');
+        const branchBar = root.querySelector('[data-branch-bar="' + prefix + '"]');
+        const branchSel = root.querySelector('[data-branch-select="' + prefix + '"]');
+
+        const syncBranchBar = function () {
+          if (!branchBar) return;
+          const cabCb = root.querySelector('[data-role-check="KANTOR_CABANG"]');
+          const show = Boolean(cabCb && cabCb.checked);
+          branchBar.classList.toggle('hidden', !show);
+        };
+
+        const syncAccessUI = function () {
+          const checked = root.querySelector('input[name="' + prefix + '_accessType"]:checked');
+          const val = checked ? checked.value : 'STAFF';
+          root.querySelectorAll('.access-type-card').forEach(function (card) {
+            const radio = card.querySelector('input[type="radio"]');
+            card.classList.toggle('selected', Boolean(radio && radio.checked));
+          });
+          staffMatrix.classList.toggle('hidden', val !== 'STAFF');
+          execNote.classList.toggle('hidden', val !== 'EXECUTIVE');
+          adminNote.classList.toggle('hidden', val !== 'ADMIN');
+          syncBranchBar();
+        };
+
+        const syncQuickButtons = function () {
+          const getCbs = function (mode) {
+            if (mode === 'ALL') return Array.prototype.slice.call(root.querySelectorAll('[data-assign-enable], [data-role-check]'));
+            if (mode === 'VIEW') {
+              const list = Array.prototype.slice.call(root.querySelectorAll('[data-role-check="VIEW"]'));
+              (catalog || []).forEach(function (def) {
+                if (def.dashboardOnly) {
+                  const en = root.querySelector('[data-assign-enable="' + def.id + '"]');
+                  if (en) list.push(en);
+                }
+              });
+              return list;
+            }
+            return Array.prototype.slice.call(root.querySelectorAll('[data-role-check="' + mode + '"]'));
+          };
+          root.querySelectorAll('[data-matrix-select-role]').forEach(function (btn) {
+            const mode = btn.getAttribute('data-matrix-select-role');
+            const cbs = getCbs(mode);
+            const allChecked = cbs.length > 0 && cbs.every(function (c) { return c.checked; });
+            btn.classList.toggle('is-active', allChecked);
+            btn.setAttribute('aria-pressed', allChecked ? 'true' : 'false');
+          });
+        };
+
+        const syncRowUI = function (assignId) {
+          const row = root.querySelector('[data-matrix-row="' + assignId + '"]');
+          if (!row) return;
+          const enableCb = row.querySelector('[data-assign-enable="' + assignId + '"]');
+          const makerCb = row.querySelector('[data-role-check="MAKER"]');
+          const revCb = row.querySelector('[data-role-check="REVIEWER"]');
+          const cabCb = row.querySelector('[data-role-check="KANTOR_CABANG"]');
+          const viewCb = row.querySelector('[data-role-check="VIEW"]');
+          if (makerCb) makerCb.closest('.role-toggle-pill').classList.toggle('active-maker', makerCb.checked);
+          if (revCb) revCb.closest('.role-toggle-pill').classList.toggle('active-reviewer', revCb.checked);
+          if (cabCb) cabCb.closest('.role-toggle-pill').classList.toggle('active-cabang', cabCb.checked);
+          if (viewCb) viewCb.closest('.role-toggle-pill').classList.toggle('active-view', viewCb.checked);
+          row.classList.toggle('row-enabled', Boolean(enableCb && enableCb.checked));
+          if (assignId === 'PENGKINIAN_DATA') syncBranchBar();
+          syncQuickButtons();
+        };
+
+        root.querySelectorAll('input[name="' + prefix + '_accessType"]').forEach(function (r) { r.addEventListener('change', syncAccessUI); });
+        root.querySelectorAll('[data-assign-enable]').forEach(function (cb) {
+          cb.addEventListener('change', function () {
+            const id = cb.getAttribute('data-assign-enable');
+            const row = root.querySelector('[data-matrix-row="' + id + '"]');
+            const roleCbs = Array.prototype.slice.call(row.querySelectorAll('[data-role-check]'));
+            if (roleCbs.length) {
+              if (cb.checked && !roleCbs.some(function (x) { return x.checked; })) roleCbs[0].checked = true;
+              else if (!cb.checked) roleCbs.forEach(function (x) { x.checked = false; });
+            }
+            syncRowUI(id);
+          });
+        });
+        root.querySelectorAll('[data-role-check]').forEach(function (cb) {
+          cb.addEventListener('change', function () {
+            const id = cb.getAttribute('data-assign');
+            const row = root.querySelector('[data-matrix-row="' + id + '"]');
+            const en = row.querySelector('[data-assign-enable="' + id + '"]');
+            const roleCbs = Array.prototype.slice.call(row.querySelectorAll('[data-role-check]'));
+            if (en) en.checked = roleCbs.some(function (x) { return x.checked; });
+            syncRowUI(id);
+          });
+        });
+        root.querySelectorAll('[data-matrix-select-role]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const mode = btn.getAttribute('data-matrix-select-role');
+            const isCurrentlyAllOn = btn.classList.contains('is-active');
+            const nextState = !isCurrentlyAllOn;
+
+            (catalog || []).forEach(function (def) {
+              const row = root.querySelector('[data-matrix-row="' + def.id + '"]');
+              if (!row) return;
+              const en = row.querySelector('[data-assign-enable="' + def.id + '"]');
+              const roleCbs = Array.prototype.slice.call(row.querySelectorAll('[data-role-check]'));
+              if (mode === 'ALL') {
+                if (en) en.checked = nextState;
+                roleCbs.forEach(function (c) { c.checked = nextState; });
+                if (!nextState && branchSel) branchSel.value = '';
+              } else if (mode === 'MAKER' || mode === 'REVIEWER') {
+                const targetCb = row.querySelector('[data-role-check="' + mode + '"]');
+                if (targetCb) {
+                  targetCb.checked = nextState;
+                  if (en) en.checked = roleCbs.some(function (x) { return x.checked; });
+                }
+              } else if (mode === 'VIEW') {
+                const vCb = row.querySelector('[data-role-check="VIEW"]');
+                if (vCb) {
+                  vCb.checked = nextState;
+                  if (en) en.checked = roleCbs.some(function (x) { return x.checked; });
+                } else if (def.dashboardOnly && en) {
+                  en.checked = nextState;
+                }
+              }
+              syncRowUI(def.id);
+            });
+            syncQuickButtons();
+          });
+        });
+        syncQuickButtons();
+
+        return {
+          getValue: function () {
+            const checked = root.querySelector('input[name="' + prefix + '_accessType"]:checked');
+            const accessType = checked ? checked.value : 'STAFF';
+            const assignments = {};
+            let branchScope = '';
+            if (accessType === 'STAFF') {
+              (catalog || []).forEach(function (def) {
+                const row = root.querySelector('[data-matrix-row="' + def.id + '"]');
+                if (!row) return;
+                const en = row.querySelector('[data-assign-enable="' + def.id + '"]');
+                if (!en || !en.checked) return;
+                if (def.dashboardOnly) { assignments[def.id] = ['VIEW']; return; }
+                const roles = [];
+                if (row.querySelector('[data-role-check="MAKER"]')?.checked) roles.push('MAKER');
+                if (row.querySelector('[data-role-check="REVIEWER"]')?.checked) roles.push('REVIEWER');
+                if (row.querySelector('[data-role-check="KANTOR_CABANG"]')?.checked) roles.push('KANTOR_CABANG');
+                if (row.querySelector('[data-role-check="VIEW"]')?.checked) roles.push('VIEW');
+                if (roles.length) assignments[def.id] = roles;
+              });
+              if (branchSel && (assignments.PENGKINIAN_DATA || []).indexOf('KANTOR_CABANG') !== -1) {
+                branchScope = branchSel.value || '';
+              }
+            }
+            return { accessType: accessType, assignments: assignments, branchScope: branchScope };
+          },
+          reset: function () {
+            const staffRadio = root.querySelector('input[name="' + prefix + '_accessType"][value="STAFF"]');
+            if (staffRadio) staffRadio.checked = true;
+            root.querySelectorAll('[data-assign-enable], [data-role-check]').forEach(function (cb) { cb.checked = false; });
+            if (branchSel) branchSel.value = '';
+            (catalog || []).forEach(function (def) { syncRowUI(def.id); });
+            syncAccessUI();
+          }
+        };
+      }
+
+      async mount(ctx, forceRefresh) {
+        const self = this;
+        const container = ctx.container;
+        const esc = DomHelper.escapeHtml;
+        const iconSvg = IconRegistry.svg;
+
+        if (!this.store.isFresh() || forceRefresh) {
+          container.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Loading User Management…</span></div>';
+        }
+
+        const dataRes = await this.store.ensureLoaded(ctx.token, Boolean(forceRefresh));
+        if (!dataRes || !dataRes.ok) {
+          container.innerHTML = '<div class="shell-card" style="border-left:4px solid var(--hibank-orange);">' + esc((dataRes && dataRes.message) || 'Unable to load User Management.') + '</div>';
+          return;
+        }
+
+        const users = dataRes.users || [];
+        const catalog = dataRes.assignmentsCatalog || ctx.assignmentsCatalog || [];
+        const pwdHint = dataRes.defaultPasswordHint || 'Hibank@2026';
+        if (!this.auditPanel) this.auditPanel = new AuditLogPanel(this);
+
+        container.innerHTML =
+          '<div class="page-header-row">' +
+          '<div class="page-title-block"><h1>User Management</h1><p>Register users, configure per-assignment roles (Maker / Reviewer / Dashboard Only) or exclusive Executive access, reset passwords, and audit account changes.</p></div>' +
+          '<div class="page-meta-stamp">' + iconSvg('clock', 'icon-sm') + '<span>' + esc(ctx.serverTimestamp) + '</span></div></div>' +
+          '<div class="kpi-grid">' +
+          '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Registered Users</span>' + iconSvg('users') + '</div><div class="kpi-val" id="umKpiTotal">' + users.length + '</div><div class="kpi-sub">Total accounts in directory</div></div>' +
+          '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Active Accounts</span>' + iconSvg('check-circle') + '</div><div class="kpi-val" id="umKpiActive">' + users.filter(function (u) { return u.status === 'ACTIVE'; }).length + '</div><div class="kpi-sub">Permitted to sign in</div></div>' +
+          '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Pending Assignment</span>' + iconSvg('shield-check') + '</div><div class="kpi-val" id="umKpiUnassigned">' + users.filter(function (u) { return u.isUnassigned; }).length + '</div><div class="kpi-sub">Users awaiting Admin setup</div></div>' +
+          '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Admin &amp; Executive</span>' + iconSvg('key') + '</div><div class="kpi-val" id="umKpiPriv">' + users.filter(function (u) { return u.isAdmin || u.isExecutive; }).length + '</div><div class="kpi-sub">Admin + Exclusive Executive accounts</div></div>' +
+          '</div>' +
+          '<section id="regUserCard" class="slot-card um-collapsible-card">' +
+          '<div id="regUserHeader" class="slot-card-header um-collapsible-header" role="button" tabindex="0" aria-expanded="false">' +
+          '<div class="slot-card-title">' + iconSvg('user-plus') + '<span>Register Pengguna Baru</span></div>' +
+          '<div style="display:flex;align-items:center;gap:10px;">' +
+          '<span class="slot-tag">Default: ' + esc(pwdHint) + '</span>' +
+          '<button type="button" id="regToggleBtn" class="btn-primary" style="height:30px;padding:0 11px;font-size:11.5px;">' + iconSvg('user-plus', 'icon-sm') + '<span id="regToggleLbl">Tambah Pengguna</span><span class="um-collapse-chevron">' + iconSvg('chevron-down', 'icon-sm') + '</span></button>' +
+          '</div></div>' +
+          '<div id="regUserBody" class="slot-card-body hidden"><div id="regUserAlert" class="form-alert hidden" role="alert"></div>' +
+          '<form id="registerUserForm" novalidate>' +
+          '<div class="um-form-grid">' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="regUsername" class="form-label">Username *</label><input id="regUsername" type="text" class="form-input" placeholder="e.g. Budi Hartono" required /></div>' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="regEmail" class="form-label">Email SSO (optional)</label><input id="regEmail" type="email" class="form-input" placeholder="Auto-generated @hibank.co.id" /></div>' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="regDivision" class="form-label">Division / Unit</label><input id="regDivision" type="text" class="form-input" placeholder="PT Bank Hibank Indonesia" /></div></div>' +
+          '<div class="um-form-grid cols-2" style="margin-top:12px;">' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="regFullName" class="form-label">Full Name (optional)</label><input id="regFullName" type="text" class="form-input" placeholder="Defaults to Username if left blank" /></div>' +
+          '<div class="form-group" style="margin-bottom:0;"><label for="regPassword" class="form-label">Initial Password (optional)</label><div class="input-wrap"><input id="regPassword" type="password" class="form-input with-right-action" placeholder="Leave blank for default (' + esc(pwdHint) + ')" /><button type="button" id="regPwdEyeBtn" class="input-action-btn" aria-label="Toggle password">' + iconSvg('eye', 'icon-sm') + '</button></div></div></div>' +
+          '<div style="margin-top:18px;">' + this.buildAccessConfiguratorHtml('reg', 'STAFF', {}, false, catalog, '', dataRes.branchesList) + '</div>' +
+          '<div class="um-form-footer"><span class="form-hint" style="margin:0;">Passwords are stored using salted SHA-256 hashing.</span><div style="display:flex;gap:10px;"><button type="button" id="regResetBtn" class="btn-secondary">Clear Form</button><button type="submit" id="regSubmitBtn" class="btn-primary">' + iconSvg('user-plus', 'icon-sm') + '<span>Register User</span></button></div></div>' +
+          '</form></div></section>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('users') + '<span>Daftar Pengguna Terdaftar</span></div>' +
+          '<div class="um-toolbar">' +
+          '<div class="um-search-wrap"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="umSearchInput" type="text" class="form-input with-left-icon" placeholder="Search username, email…" value="' + esc(this.store.filters.search) + '" /></div>' +
+          '<select id="umAccessFilter" class="form-select"><option value="ALL">All Access</option><option value="UNASSIGNED">Unassigned Only</option><option value="ADMIN">Admin</option><option value="EXECUTIVE">Executive</option><option value="HAS_MAKER">Has Maker</option><option value="HAS_REVIEWER">Has Reviewer</option><option value="HAS_CABANG">Kantor Cabang (14 KC/KCP)</option><option value="HAS_VIEW">Has View Only</option></select>' +
+          '<select id="umAssignFilter" class="form-select"><option value="ALL">All Assignments</option>' + catalog.map(function (d) { return '<option value="' + esc(d.id) + '">' + esc(d.name) + '</option>'; }).join('') + '</select>' +
+          '<button type="button" id="umRefreshBtn" class="topbar-icon-btn" title="Refresh user directory">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+          '</div></div>' +
+          '<div class="shell-table-wrap"><table class="shell-table um-users-table"><colgroup><col class="um-col-user"><col class="um-col-access"><col class="um-col-status"><col class="um-col-actions"></colgroup><thead><tr><th>User &amp; Unit</th><th>Access &amp; Assignments</th><th>Status</th><th>Actions</th></tr></thead><tbody id="umTableBody"></tbody></table></div>' +
+          '<div class="exec-pager-bar"><span id="umUsersInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="umUsersPrev" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="umUsersNext" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>' +
+          this.auditPanel.buildShellHtml();
+
+        this.usersPage = 1;
+        this.auditPanel.bind(container, ctx);
+        const regCard = container.querySelector('#regUserCard');
+        const regBody = container.querySelector('#regUserBody');
+        const regHeader = container.querySelector('#regUserHeader');
+        const regToggleLbl = container.querySelector('#regToggleLbl');
+        const toggleRegisterPanel = function () {
+          const willOpen = regBody.classList.contains('hidden');
+          regBody.classList.toggle('hidden', !willOpen);
+          regCard.classList.toggle('open', willOpen);
+          regHeader.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+          regToggleLbl.textContent = willOpen ? 'Tutup Form' : 'Tambah Pengguna';
+        };
+        regHeader.addEventListener('click', toggleRegisterPanel);
+        regHeader.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRegisterPanel(); } });
+
+        container.querySelector('#umUsersPrev').addEventListener('click', () => {
+          if (this.usersPage > 1) { this.usersPage--; this.renderTables(container, ctx, catalog); }
+        });
+        container.querySelector('#umUsersNext').addEventListener('click', () => {
+          this.usersPage++;
+          this.renderTables(container, ctx, catalog);
+        });
+        const regConfig = this.bindAccessConfigurator(container, 'reg', catalog);
+        const pwdInput = container.querySelector('#regPassword');
+        const pwdEye = container.querySelector('#regPwdEyeBtn');
+        pwdEye.addEventListener('click', function () {
+          const isText = pwdInput.type === 'text';
+          pwdInput.type = isText ? 'password' : 'text';
+          pwdEye.innerHTML = iconSvg(isText ? 'eye' : 'eye-off', 'icon-sm');
+        });
+        container.querySelector('#regResetBtn').addEventListener('click', function () {
+          container.querySelector('#registerUserForm').reset();
+          container.querySelector('#regUserAlert').classList.add('hidden');
+          regConfig.reset();
+        });
+
+        container.querySelector('#registerUserForm').addEventListener('submit', async function (evt) {
+          evt.preventDefault();
+          const alertEl = container.querySelector('#regUserAlert');
+          const submitBtn = container.querySelector('#regSubmitBtn');
+          alertEl.classList.add('hidden');
+          const username = container.querySelector('#regUsername').value.trim();
+          if (!username) { alertEl.textContent = 'Username is required.'; alertEl.classList.remove('hidden'); return; }
+          const cfg = regConfig.getValue();
+          submitBtn.disabled = true; submitBtn.innerHTML = '<span class="spinner spinner-sm"></span><span>Registering…</span>';
+          try {
+            const res = await GasRpcClient.call('apiAdminRegisterUser', ctx.token, {
+              username: username, fullName: container.querySelector('#regFullName').value.trim(),
+              email: container.querySelector('#regEmail').value.trim(), division: container.querySelector('#regDivision').value.trim(),
+              password: pwdInput.value, accessType: cfg.accessType, assignments: cfg.assignments, branchScope: cfg.branchScope || ''
+            });
+            if (!res || !res.ok) {
+              alertEl.textContent = (res && res.message) || 'Failed to register user.'; alertEl.classList.remove('hidden');
+              submitBtn.disabled = false; submitBtn.innerHTML = iconSvg('user-plus', 'icon-sm') + '<span>Register User</span>';
+              return;
+            }
+            self.store.upsertLocalUser(res.user);
+            self.auditPanel && self.auditPanel.refreshSoon();
+            ctx.showToast(res.message);
+            container.querySelector('#registerUserForm').reset();
+            regConfig.reset();
+            submitBtn.disabled = false; submitBtn.innerHTML = iconSvg('user-plus', 'icon-sm') + '<span>Register User</span>';
+            self.renderTables(container, ctx, catalog);
+          } catch (err) {
+            alertEl.textContent = err.message || 'Server error.'; alertEl.classList.remove('hidden');
+            submitBtn.disabled = false; submitBtn.innerHTML = iconSvg('user-plus', 'icon-sm') + '<span>Register User</span>';
+          }
+        });
+
+        const searchEl = container.querySelector('#umSearchInput');
+        const accessEl = container.querySelector('#umAccessFilter');
+        const assignEl = container.querySelector('#umAssignFilter');
+        accessEl.value = this.store.filters.accessFilter;
+        assignEl.value = this.store.filters.assignmentFilter;
+
+        searchEl.addEventListener('input', () => { this.store.filters.search = searchEl.value; this.usersPage = 1; this.renderTables(container, ctx, catalog); });
+        accessEl.addEventListener('change', () => { this.store.filters.accessFilter = accessEl.value; this.usersPage = 1; this.renderTables(container, ctx, catalog); });
+        assignEl.addEventListener('change', () => { this.store.filters.assignmentFilter = assignEl.value; this.usersPage = 1; this.renderTables(container, ctx, catalog); });
+        container.querySelector('#umRefreshBtn').addEventListener('click', () => this.mount(ctx, true));
+
+        this.renderTables(container, ctx, catalog);
+      }
+
+      renderTables(container, ctx, catalog) {
+        const self = this;
+        const esc = DomHelper.escapeHtml;
+        const iconSvg = IconRegistry.svg;
+        const users = (this.store.data && this.store.data.users) || [];
+        const kpiT = container.querySelector('#umKpiTotal');
+        if (kpiT) {
+          kpiT.textContent = users.length;
+          container.querySelector('#umKpiActive').textContent = users.filter(function (u) { return u.status === 'ACTIVE'; }).length;
+          container.querySelector('#umKpiUnassigned').textContent = users.filter(function (u) { return u.isUnassigned; }).length;
+          container.querySelector('#umKpiPriv').textContent = users.filter(function (u) { return u.isAdmin || u.isExecutive; }).length;
+        }
+
+        const q = String(this.store.filters.search || '').trim().toLowerCase();
+        const af = this.store.filters.accessFilter, asf = this.store.filters.assignmentFilter;
+
+        // 14 default branch accounts (KC / KCP) always listed last, so newly registered users
+        // appear at the end of the regular list but above the branch block. Stable within each group.
+        const isBranchAccount = function (u) {
+          if (u.isAdmin || u.isExecutive || u.isPrimaryAdmin || u.accessType === 'ADMIN' || u.accessType === 'EXECUTIVE') return false;
+          return Boolean(u.branchScope) || /^kcp?\./i.test(String(u.username || ''));
+        };
+        const ordered = users.map(function (u, idx) { return { u: u, idx: idx, br: isBranchAccount(u) ? 1 : 0 }; })
+          .sort(function (a, b) { return (a.br - b.br) || (a.idx - b.idx); })
+          .map(function (x) { return x.u; });
+
+        const filtered = ordered.filter(function (u) {
+          if (q && (u.username + ' ' + u.fullName + ' ' + u.email + ' ' + u.division).toLowerCase().indexOf(q) === -1) return false;
+          if (af === 'UNASSIGNED' && !u.isUnassigned) return false;
+          if (af === 'ADMIN' && u.accessType !== 'ADMIN') return false;
+          if (af === 'EXECUTIVE' && u.accessType !== 'EXECUTIVE') return false;
+          if (af === 'HAS_MAKER' && !DomHelper.userHasRoleAnywhere(u, 'MAKER')) return false;
+          if (af === 'HAS_REVIEWER' && !DomHelper.userHasRoleAnywhere(u, 'REVIEWER')) return false;
+          if (af === 'HAS_CABANG' && !DomHelper.userHasRoleAnywhere(u, 'KANTOR_CABANG')) return false;
+          if (af === 'HAS_VIEW' && !DomHelper.userHasRoleAnywhere(u, 'VIEW')) return false;
+          if (asf !== 'ALL' && u.accessType === 'STAFF' && !(u.assignments && u.assignments[asf] && u.assignments[asf].length)) return false;
+          return true;
+        });
+
+        const usersPageSize = 10;
+        const usersTotalPages = Math.max(1, Math.ceil(filtered.length / usersPageSize));
+        if (!this.usersPage || this.usersPage > usersTotalPages) this.usersPage = usersTotalPages;
+        if (this.usersPage < 1) this.usersPage = 1;
+        const uStart = (this.usersPage - 1) * usersPageSize;
+        const pagedUsers = filtered.slice(uStart, uStart + usersPageSize);
+
+        const tbody = container.querySelector('#umTableBody');
+        tbody.innerHTML = !pagedUsers.length
+          ? '<tr><td colspan="4" class="shell-table-empty">No users match the current search or filter criteria.</td></tr>' + new Array(usersPageSize - 1).fill('<tr class="um-filler-row" aria-hidden="true"><td colspan="4"></td></tr>').join('')
+          : pagedUsers.map(function (u) {
+              const isProt = u.isPrimaryAdmin || u.userId === ctx.user.userId;
+              const nextSt = u.status === 'ACTIVE' ? 'Deactivate' : 'Activate';
+              const avCls = DomHelper.getAvatarColorClass(u.username || u.fullName);
+              return '<tr>' +
+                '<td><div class="user-cell"><span class="avatar-circle sm ' + avCls + '">' + esc(u.initials) + '</span><div><div class="user-cell-name"><span>' + esc(u.username) + '</span>' + (u.isPrimaryAdmin ? '<span class="primary-tag">Primary</span>' : '') + '</div><div class="user-cell-sub">' + esc(u.email) + ' · ' + esc(u.division) + '</div></div></div></td>' +
+                '<td><div class="role-pills-wrap">' + DomHelper.renderUserAccessPills(u, catalog) + '</div></td>' +
+                '<td><span class="status-pill status-pill-' + esc(u.status) + '">' + (u.status === 'ACTIVE' ? 'Active' : 'Inactive') + '</span></td>' +
+                '<td><div class="row-actions">' +
+                '<button type="button" class="row-action-btn" data-action="access" data-uid="' + esc(u.userId) + '">' + iconSvg('sliders', 'icon-sm') + '<span>Access</span></button>' +
+                '<button type="button" class="row-action-btn warn" data-action="password" data-uid="' + esc(u.userId) + '">' + iconSvg('key', 'icon-sm') + '<span>Password</span></button>' +
+                '<button type="button" class="row-action-btn" data-action="status" data-uid="' + esc(u.userId) + '"' + (isProt ? ' disabled' : '') + '>' + iconSvg('power', 'icon-sm') + '<span>' + nextSt + '</span></button>' +
+                '<button type="button" class="row-action-btn danger" data-action="delete" data-uid="' + esc(u.userId) + '"' + (isProt ? ' disabled' : '') + '>' + iconSvg('trash-2', 'icon-sm') + '<span>Delete</span></button>' +
+                '</div></td></tr>';
+            }).join('') +
+            // Filler rows keep the card height identical on every page (no jumping on Next / Previous)
+            new Array(Math.max(0, usersPageSize - pagedUsers.length)).fill('<tr class="um-filler-row" aria-hidden="true"><td colspan="4"></td></tr>').join('');
+
+        // Keep every row the same height: pills beyond 2 lines collapse into a "+N" pill (full list in tooltip / Access modal)
+        tbody.querySelectorAll('.role-pills-wrap').forEach(function (wrap) {
+          if (wrap.scrollHeight <= wrap.clientHeight + 1) return;
+          const pills = Array.prototype.slice.call(wrap.children);
+          const allTxt = pills.map(function (p) { return p.textContent; }).join(', ');
+          const more = document.createElement('span');
+          more.className = 'role-pill um-more-pill';
+          more.title = allTxt;
+          wrap.appendChild(more);
+          let hidden = 0;
+          for (let i = pills.length - 1; i > 0 && wrap.scrollHeight > wrap.clientHeight + 1; i--) {
+            pills[i].style.display = 'none';
+            hidden++;
+            more.textContent = '+' + hidden + ' lainnya';
+          }
+        });
+
+        tbody.querySelectorAll('.row-action-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const target = users.find(function (u) { return u.userId === btn.getAttribute('data-uid'); });
+            if (!target) return;
+            const action = btn.getAttribute('data-action');
+            if (action === 'access') self.openEditAccessModal(target, container, ctx, catalog);
+            else if (action === 'password') self.openPasswordModal(target, ctx);
+            else if (action === 'status') self.handleToggleStatus(target, container, ctx, catalog);
+            else if (action === 'delete') self.openDeleteModal(target, container, ctx, catalog);
+          });
+        });
+
+        const uInfoEl = container.querySelector('#umUsersInfo');
+        const uPrevBtn = container.querySelector('#umUsersPrev');
+        const uNextBtn = container.querySelector('#umUsersNext');
+        if (uInfoEl) uInfoEl.textContent = 'Menampilkan ' + (filtered.length ? uStart + 1 : 0) + '–' + Math.min(filtered.length, uStart + usersPageSize) + ' dari ' + filtered.length + ' pengguna · Halaman ' + this.usersPage + '/' + usersTotalPages;
+        if (uPrevBtn) uPrevBtn.disabled = this.usersPage <= 1;
+        if (uNextBtn) uNextBtn.disabled = this.usersPage >= usersTotalPages;
+
+        this.auditPanel.render();
+      }
+
+      openEditAccessModal(user, container, ctx, catalog) {
+        const self = this;
+        ctx.openModal({
+          icon: 'sliders', title: 'Edit Access & Assignments · ' + user.username, wide: true, scrollable: true,
+          bodyHtml: '<div id="editAccessAlert" class="form-alert hidden" role="alert"></div>' +
+            '<div class="form-group" style="margin-bottom:14px;"><label for="editUserEmail" class="form-label">Email SSO (@hibank.co.id) — Harus Sama dengan Akun Google Workspace User</label>' +
+            '<input id="editUserEmail" type="email" class="form-input mono-input" value="' + DomHelper.escapeHtml(user.email || '') + '" placeholder="nama.user@hibank.co.id" /></div>' +
+            this.buildAccessConfiguratorHtml('edit', user.accessType, user.assignments, user.isPrimaryAdmin, catalog, user.branchScope || '', this.store.data && this.store.data.branchesList),
+          footerHtml: '<button type="button" id="eaCancelBtn" class="btn-secondary">Cancel</button><button type="button" id="eaSaveBtn" class="btn-primary">Save Assignments &amp; Roles</button>',
+          onMount: function (body, footer) {
+            const alertEl = body.querySelector('#editAccessAlert'), saveBtn = footer.querySelector('#eaSaveBtn');
+            const emailEl = body.querySelector('#editUserEmail');
+            footer.querySelector('#eaCancelBtn').addEventListener('click', ctx.closeModal);
+            const editConfig = self.bindAccessConfigurator(body, 'edit', catalog);
+            saveBtn.addEventListener('click', async function () {
+              alertEl.classList.add('hidden');
+              const cfg = editConfig.getValue();
+              const nextEmail = emailEl ? emailEl.value.trim() : '';
+              saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+              try {
+                const res = await GasRpcClient.call('apiAdminUpdateUserAccess', ctx.token, user.userId, cfg.accessType, cfg.assignments, cfg.branchScope || '', nextEmail);
+                if (!res || !res.ok) { alertEl.textContent = (res && res.message) || 'Failed to update access.'; alertEl.classList.remove('hidden'); saveBtn.disabled = false; saveBtn.textContent = 'Save Assignments & Roles'; return; }
+                self.store.upsertLocalUser(res.user);
+                self.auditPanel && self.auditPanel.refreshSoon();
+                ctx.closeModal(); ctx.showToast(res.message);
+                self.renderTables(container, ctx, catalog);
+              } catch (err) { alertEl.textContent = err.message; alertEl.classList.remove('hidden'); saveBtn.disabled = false; saveBtn.textContent = 'Save Assignments & Roles'; }
+            });
+          }
+        });
+      }
+
+      openPasswordModal(user, ctx) {
+        const view = this;
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const defHint = user.isPrimaryAdmin ? 'Admin@2026' : ((this.store.data && this.store.data.defaultPasswordHint) || 'Hibank@2026');
+        ctx.openModal({
+          icon: 'key', title: 'Password Management · ' + user.username,
+          bodyHtml:
+            '<div id="apAlert" class="form-alert hidden" role="alert"></div>' +
+            '<div class="mode-tabs"><button type="button" id="apTabDefault" class="mode-tab-btn active">Reset to Default</button><button type="button" id="apTabCustom" class="mode-tab-btn">Set Custom Password</button></div>' +
+            '<div id="apDefaultPanel"><div class="info-callout">Resetting will replace the password for <strong>' + esc(user.username) + '</strong> with default password <code>' + esc(defHint) + '</code>.</div></div>' +
+            '<div id="apCustomPanel" class="hidden"><div class="form-group" style="margin-bottom:0;"><label for="apCustomInput" class="form-label">New Custom Password</label><div class="input-wrap"><input id="apCustomInput" type="password" class="form-input with-right-action" placeholder="Minimum 6 characters" /><button type="button" id="apEyeBtn" class="input-action-btn">' + iconSvg('eye', 'icon-sm') + '</button></div></div></div>',
+          footerHtml: '<button type="button" id="apCancelBtn" class="btn-secondary">Cancel</button><button type="button" id="apSaveBtn" class="btn-primary">Reset to Default</button>',
+          onMount: function (body, footer) {
+            let mode = 'DEFAULT';
+            const alertEl = body.querySelector('#apAlert'), tabDef = body.querySelector('#apTabDefault'), tabCus = body.querySelector('#apTabCustom');
+            const defP = body.querySelector('#apDefaultPanel'), cusP = body.querySelector('#apCustomPanel'), cusIn = body.querySelector('#apCustomInput'), saveBtn = footer.querySelector('#apSaveBtn');
+            footer.querySelector('#apCancelBtn').addEventListener('click', ctx.closeModal);
+            tabDef.addEventListener('click', function () { mode = 'DEFAULT'; tabDef.classList.add('active'); tabCus.classList.remove('active'); defP.classList.remove('hidden'); cusP.classList.add('hidden'); saveBtn.textContent = 'Reset to Default'; alertEl.classList.add('hidden'); });
+            tabCus.addEventListener('click', function () { mode = 'CUSTOM'; tabCus.classList.add('active'); tabDef.classList.remove('active'); cusP.classList.remove('hidden'); defP.classList.add('hidden'); saveBtn.textContent = 'Set New Password'; alertEl.classList.add('hidden'); cusIn.focus(); });
+            body.querySelector('#apEyeBtn').addEventListener('click', function () { const t = cusIn.type === 'text'; cusIn.type = t ? 'password' : 'text'; this.innerHTML = iconSvg(t ? 'eye' : 'eye-off', 'icon-sm'); });
+            saveBtn.addEventListener('click', async function () {
+              alertEl.classList.add('hidden');
+              if (mode === 'CUSTOM' && cusIn.value.length < 6) { alertEl.textContent = 'Custom password must be at least 6 characters.'; alertEl.classList.remove('hidden'); return; }
+              saveBtn.disabled = true; saveBtn.textContent = 'Updating…';
+              try {
+                const res = await GasRpcClient.call('apiAdminUpdateUserPassword', ctx.token, user.userId, mode, cusIn.value);
+                if (!res || !res.ok) { alertEl.textContent = (res && res.message) || 'Failed.'; alertEl.classList.remove('hidden'); saveBtn.disabled = false; saveBtn.textContent = mode === 'DEFAULT' ? 'Reset to Default' : 'Set New Password'; return; }
+                ctx.closeModal(); ctx.showToast(res.message);
+                view.auditPanel && view.auditPanel.refreshSoon();
+              } catch (err) { alertEl.textContent = err.message; alertEl.classList.remove('hidden'); saveBtn.disabled = false; saveBtn.textContent = mode === 'DEFAULT' ? 'Reset to Default' : 'Set New Password'; }
+            });
+          }
+        });
+      }
+
+      async handleToggleStatus(user, container, ctx, catalog) {
+        const nextStatus = user.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+        try {
+          const res = await GasRpcClient.call('apiAdminToggleUserStatus', ctx.token, user.userId, nextStatus);
+          if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Unable to change status.', true); return; }
+          this.store.upsertLocalUser(res.user);
+          this.auditPanel && this.auditPanel.refreshSoon();
+          ctx.showToast(res.message);
+          this.renderTables(container, ctx, catalog);
+        } catch (err) { ctx.showToast(err.message || 'Server error.', true); }
+      }
+
+      openDeleteModal(user, container, ctx, catalog) {
+        const self = this, esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        ctx.openModal({
+          icon: 'trash-2', title: 'Delete User Account',
+          bodyHtml: '<div id="delAlert" class="form-alert hidden" role="alert"></div><p style="margin:0;font-size:13.5px;color:var(--hibank-ink);line-height:1.55;">Are you sure you want to permanently remove <strong>' + esc(user.username) + '</strong> (' + esc(user.email) + ') from HiPortal?</p>',
+          footerHtml: '<button type="button" id="delCancelBtn" class="btn-secondary">Cancel</button><button type="button" id="delConfirmBtn" class="btn-danger">' + iconSvg('trash-2', 'icon-sm') + '<span>Delete User</span></button>',
+          onMount: function (body, footer) {
+            const alertEl = body.querySelector('#delAlert'), delBtn = footer.querySelector('#delConfirmBtn');
+            footer.querySelector('#delCancelBtn').addEventListener('click', ctx.closeModal);
+            delBtn.addEventListener('click', async function () {
+              delBtn.disabled = true; delBtn.textContent = 'Deleting…';
+              try {
+                const res = await GasRpcClient.call('apiAdminDeleteUser', ctx.token, user.userId);
+                if (!res || !res.ok) { alertEl.textContent = (res && res.message) || 'Failed.'; alertEl.classList.remove('hidden'); delBtn.disabled = false; delBtn.innerHTML = iconSvg('trash-2', 'icon-sm') + '<span>Delete User</span>'; return; }
+                self.store.removeLocalUser(user.userId);
+                self.auditPanel && self.auditPanel.refreshSoon();
+                ctx.closeModal(); ctx.showToast(res.message);
+                self.renderTables(container, ctx, catalog);
+              } catch (err) { alertEl.textContent = err.message; alertEl.classList.remove('hidden'); delBtn.disabled = false; delBtn.innerHTML = iconSvg('trash-2', 'icon-sm') + '<span>Delete User</span>'; }
+            });
+          }
+        });
+      }
+    }
+
+    const adminStore = new AdminUserStore();
+    HiPortal.stores.admin = adminStore;
+    HiPortal.views.adminUsers = new AdminUserManagementView(adminStore);
+  })(window);
+</script>

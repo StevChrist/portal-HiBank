@@ -1,0 +1,1307 @@
+<script>
+  /**
+   * Module_RegReports_DashboardsAndExecutiveView.html
+   * HiPortal — PT Bank Hibank Indonesia (v2.2.0 OOP Architecture)
+   *
+   * OOP Role: 1-Page Interactive Dashboards & BOD Executive Slides for 3 Dashboard-Only Modules
+   * - Risk Rating Customer (assign-RISK_RATING-dashboard, exec-slot-RISK_RATING, exec-detail-RISK_RATING)
+   * - LTKT / CTR           (assign-LTKT-dashboard,        exec-slot-LTKT,        exec-detail-LTKT)
+   * - LTKL / IFTI          (assign-LTKL-dashboard,        exec-slot-LTKL,        exec-detail-LTKL)
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const {
+      DomHelper, IconRegistry, InteractiveTooltip, RegReportsUiHelpers, events
+    } = HiPortal.core;
+    const {
+      PieChartComponent, CompactBarListComponent, DashboardVectorExporter, DashboardHtmlExporter
+    } = HiPortal.charts;
+
+    const HIBANK_EXPORT_LOGO =
+      '<rect x="28" y="11" width="90" height="44" rx="8" fill="#FFFFFF"/>' +
+      '<g transform="translate(34, 15) scale(0.152)">' +
+      '<circle cx="30.5" cy="30.5" r="29" fill="#D95829"/><circle cx="109" cy="30.5" r="29" fill="#047F8C"/>' +
+      '<circle cx="30.5" cy="106.5" r="29" fill="#D95829"/><circle cx="109" cy="106.5" r="29" fill="#D95829"/>' +
+      '<circle cx="30.5" cy="183" r="29" fill="#D95829"/><circle cx="109" cy="183" r="29" fill="#D95829"/>' +
+      '<path d="M179 139h16v28.2c3.8-5.6 9.6-8.4 16.5-8.4 10.9 0 17.5 7.4 17.5 20.2V211h-16v-29.2c0-6.2-3.1-9.8-8.7-9.8-5.7 0-9.3 3.9-9.3 10.6V211h-16V139z" fill="#047F8C"/>' +
+      '<circle cx="247.5" cy="147.5" r="9.5" fill="#047F8C"/><rect x="239.5" y="160.5" width="16" height="50.5" fill="#047F8C"/>' +
+      '<rect x="272" y="139" width="9.2" height="72" fill="#047F8C"/><circle cx="298" cy="185.5" r="21.5" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+      '<circle cx="358" cy="185.5" r="21.5" fill="none" stroke="#047F8C" stroke-width="9.2"/><rect x="374.9" y="160" width="9.2" height="51" fill="#047F8C"/>' +
+      '<rect x="398.5" y="160" width="9.2" height="51" fill="#047F8C"/><path d="M403.1 181 A17.65 17.65 0 0 1 438.4 181 V211" fill="none" stroke="#047F8C" stroke-width="9.2"/>' +
+      '<path d="M458 139h9.2v43.5L491 160h12l-25.5 24L503 211h-12.2l-23.6-25.2V211H458V139z" fill="#047F8C"/>' +
+      '<text x="179" y="242" textLength="324" lengthAdjust="spacing" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="600" fill="#444C4E">A MEMBER OF BNI GROUP</text></g>';
+
+    class RegReportsSvgCharts {
+      static renderRiskChannelBarSvg(byChannel, displayMode, widthPx, heightPx) {
+        const items = byChannel || [];
+        const isShare = displayMode === 'share';
+        const W = Math.max(300, Math.round(widthPx || 640));
+        const H = Math.max(145, Math.round(heightPx || 225));
+        const padL = isShare ? 44 : 64, padR = 18, padT = 28, padB = 28;
+        const cW = W - padL - padR, cH = H - padT - padB;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridCol = isDark ? 'rgba(132,185,191,0.16)' : 'rgba(132,185,191,0.32)';
+        const axisCol = isDark ? '#9BB6BA' : '#647B80';
+        const valCol = isDark ? '#EDF3F4' : '#12272A';
+
+        if (!items.length) {
+          return '<svg viewBox="0 0 ' + W + ' ' + H + '"><text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" font-size="12" fill="' + axisCol + '">Tidak ada data channel</text></svg>';
+        }
+
+        const maxRaw = Math.max.apply(null, items.map(function (b) { return b.total; }).concat([10]));
+        const yMax = isShare ? 100 : Math.ceil(maxRaw * 1.15);
+
+        let gridSvg = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = padT + cH - (g / 4) * cH;
+          const gv = (yMax / 4) * g;
+          const lbl = isShare ? Math.round(gv) + '%' : RegReportsUiHelpers.formatCompactInt(gv);
+          gridSvg += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="' + gridCol + '" stroke-dasharray="' + (g === 0 ? '0' : '3 3') + '"/>';
+          gridSvg += '<text x="' + (padL - 7) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="' + axisCol + '" font-family="var(--font-mono)">' + DomHelper.escapeHtml(lbl) + '</text>';
+        }
+
+        const slotW = cW / items.length;
+        const barW = Math.min(78, Math.max(30, slotW * 0.52));
+
+        const barsSvg = items.map(function (b, idx) {
+          const cx = padL + slotW * idx + slotW / 2;
+          const bx = cx - barW / 2;
+          const den = isShare ? (b.total || 1) : yMax;
+          const hLow = isShare ? (b.low / den) * cH : (b.low / den) * cH;
+          const hMed = isShare ? (b.medium / den) * cH : (b.medium / den) * cH;
+          let hHigh = isShare ? (b.high / den) * cH : (b.high / den) * cH;
+          if (b.high > 0 && hHigh < 3) hHigh = 3;
+
+          const totalH = Math.min(cH, hLow + hMed + hHigh);
+          const yLow = padT + cH - hLow;
+          const yMed = Math.max(padT, yLow - hMed);
+          const yHigh = Math.max(padT, yMed - hHigh);
+          const topY = Math.max(padT, padT + cH - totalH);
+
+          const topLabel = isShare
+            ? ('HR ' + b.highPct.toFixed(2).replace('.', ',') + '%')
+            : RegReportsUiHelpers.formatCompactInt(b.total);
+          const ttVal = RegReportsUiHelpers.formatInt(b.total) + ' Nasabah';
+          const ttSub = 'Low: ' + RegReportsUiHelpers.formatInt(b.low) +
+            ' · Med: ' + RegReportsUiHelpers.formatInt(b.medium) +
+            ' · High: ' + RegReportsUiHelpers.formatInt(b.high) + ' (' + b.highPct.toFixed(2).replace('.', ',') + '%) · Klik filter channel';
+
+          return '<g class="hp-interactive" data-rr-channel="' + DomHelper.escapeHtml(b.channel) + '" data-tt-title="Channel ' + DomHelper.escapeHtml(b.channel) + '" data-tt-val="' + DomHelper.escapeHtml(ttVal) + '" data-tt-sub="' + DomHelper.escapeHtml(ttSub) + '">' +
+            '<rect x="' + (bx - 4).toFixed(1) + '" y="' + padT + '" width="' + (barW + 8).toFixed(1) + '" height="' + cH + '" fill="transparent"/>' +
+            (hLow > 0 ? '<rect x="' + bx.toFixed(1) + '" y="' + yLow.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + hLow.toFixed(1) + '" fill="#047F8C"/>' : '') +
+            (hMed > 0 ? '<rect x="' + bx.toFixed(1) + '" y="' + yMed.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(0, yLow - yMed).toFixed(1) + '" fill="#BF7154"/>' : '') +
+            (b.high > 0 ? '<rect x="' + bx.toFixed(1) + '" y="' + yHigh.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(3, yMed - yHigh).toFixed(1) + '" rx="2" fill="#D95829"/>' : '') +
+            '<text x="' + cx.toFixed(1) + '" y="' + Math.max(14, topY - 7).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="800" fill="' + (isShare && b.highPct >= 1 ? '#D95829' : valCol) + '" font-family="var(--font-mono)">' + DomHelper.escapeHtml(topLabel) + '</text>' +
+            '<text x="' + cx.toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="11" font-weight="700" fill="' + axisCol + '">' + DomHelper.escapeHtml(b.channel) + '</text>' +
+            '</g>';
+        }).join('');
+
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Distribusi Risiko per Channel">' + gridSvg + barsSvg + '</svg>';
+      }
+
+      static mountRiskChannelResponsive(hostEl, byChannel, displayMode, onSelectChannel) {
+        if (!hostEl) return function () {};
+        let lastW = 0, lastH = 0, rafId = 0;
+        const draw = function (force) {
+          const w = Math.round(hostEl.clientWidth || 0), h = Math.round(hostEl.clientHeight || 0);
+          if (!w || !h) return;
+          if (!force && Math.abs(w - lastW) <= 2 && Math.abs(h - lastH) <= 2) return;
+          lastW = w; lastH = h;
+          hostEl.innerHTML = RegReportsSvgCharts.renderRiskChannelBarSvg(byChannel, displayMode, w, h);
+          if (typeof onSelectChannel === 'function') {
+            hostEl.querySelectorAll('[data-rr-channel]').forEach(function (g) {
+              g.addEventListener('click', function () {
+                onSelectChannel(g.getAttribute('data-rr-channel'));
+              });
+            });
+          }
+        };
+        draw(true);
+        let obs = null;
+        if (typeof global.ResizeObserver === 'function') {
+          obs = new global.ResizeObserver(function () {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(function () { draw(false); });
+          });
+          obs.observe(hostEl);
+        }
+        const offTheme = events.on('theme:changed', function () { if (document.body.contains(hostEl)) draw(true); });
+        return function cleanup() {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (obs) obs.disconnect();
+          offTheme();
+        };
+      }
+
+      static renderCtrIftiTrendSvg(monthly, mode, gradId, widthPx, heightPx) {
+        const isAmt = monthly.metricMode === 'amount';
+        const labels = monthly.labels || RegReportsUiHelpers.MONTHS_ID;
+        const values = isAmt ? (monthly.amounts || []) : (monthly.counts || []);
+        const maxVal = Math.max.apply(null, values.concat([isAmt ? 1e8 : 4]));
+        const yMax = isAmt ? maxVal * 1.18 : Math.max(maxVal + Math.max(1, Math.ceil(maxVal * 0.16)), 4);
+
+        const W = Math.max(300, Math.round(widthPx || 680));
+        const H = Math.max(130, Math.round(heightPx || 215));
+        const padL = isAmt ? 58 : 30, padR = 18, padT = 24, padB = 22;
+        const cW = W - padL - padR, cH = H - padT - padB;
+        const stepX = labels.length > 1 ? cW / (labels.length - 1) : cW;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridCol = isDark ? 'rgba(132,185,191,0.16)' : 'rgba(132,185,191,0.34)';
+        const axisCol = isDark ? '#9BB6BA' : '#647B80';
+        const valCol = isDark ? '#EDF3F4' : '#12272A';
+        const dotStroke = isDark ? '#112124' : '#FFFFFF';
+        const strokeCol = monthly.color || '#047F8C';
+        const focusIdx = monthly.focusIdx != null ? Number(monthly.focusIdx) : -1;
+
+        const pts = values.map(function (v, i) {
+          return {
+            x: padL + i * stepX,
+            y: padT + cH - (v / yMax) * cH,
+            v: v,
+            cnt: monthly.counts[i] || 0,
+            amt: monthly.amounts[i] || 0,
+            trx: monthly.trx[i] || 0,
+            m: labels[i],
+            peak: monthly.maxVal > 0 && v === monthly.maxVal
+          };
+        });
+
+        let gridSvg = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = padT + cH - (g / 4) * cH;
+          const gv = (yMax / 4) * g;
+          const gLbl = isAmt ? RegReportsUiHelpers.formatCompactRp(gv).replace('Rp ', '') : String(Math.round(gv));
+          gridSvg += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="' + gridCol + '" stroke-dasharray="' + (g === 0 ? '0' : '3 3') + '"/>';
+          gridSvg += '<text x="' + (padL - 7) + '" y="' + (gy + 3.5).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + axisCol + '" font-family="var(--font-mono)">' + DomHelper.escapeHtml(gLbl) + '</text>';
+        }
+
+        let focusSvg = '';
+        if (focusIdx >= 0 && focusIdx < pts.length) {
+          const bandW = Math.max(18, Math.min(46, stepX * 0.62));
+          focusSvg = '<rect x="' + (pts[focusIdx].x - bandW / 2).toFixed(1) + '" y="' + (padT - 6) + '" width="' + bandW.toFixed(1) + '" height="' + (cH + 6) + '" rx="6" fill="' + strokeCol + '" fill-opacity="' + (isDark ? '0.18' : '0.10') + '"/>';
+        }
+
+        const linePoints = pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+        const areaPath = 'M ' + pts[0].x.toFixed(1) + ' ' + (padT + cH) + ' ' +
+          pts.map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ') +
+          ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (padT + cH) + ' Z';
+
+        const dotsSvg = pts.map(function (p, idx) {
+          const isFocus = idx === focusIdx;
+          const fill = p.peak ? '#D95829' : strokeCol;
+          const ptLbl = isAmt ? (p.v > 0 ? RegReportsUiHelpers.formatCompactRp(p.v).replace('Rp ', '') : '0') : String(p.v);
+          const ttVal = p.cnt + ' Laporan (' + p.trx + ' Trx)';
+          const ttSub = 'Nominal: ' + RegReportsUiHelpers.formatRp(p.amt) + (monthly.focusIdx != null ? ' · Klik untuk analisis mendalam bulan ini' : ' · Klik untuk filter bulan');
+          return '<g class="hp-interactive" data-ci-month="' + idx + '" data-tt-title="' + mode + ' · Bulan ' + DomHelper.escapeHtml(p.m) + '" data-tt-val="' + DomHelper.escapeHtml(ttVal) + '" data-tt-sub="' + DomHelper.escapeHtml(ttSub) + '">' +
+            (p.peak ? '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="8.5" fill="rgba(217,88,41,0.22)"/>' : '') +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="13" fill="transparent"/>' +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (p.peak ? 4.8 : 3.8) + '" fill="' + fill + '" stroke="' + dotStroke + '" stroke-width="1.8"/>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 9.5).toFixed(1) + '" text-anchor="middle" font-size="' + (isAmt ? '9' : '10.5') + '" font-weight="700" fill="' + (p.peak ? '#D95829' : valCol) + '" font-family="var(--font-mono)">' + DomHelper.escapeHtml(ptLbl) + '</text>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="10.5" font-weight="' + (p.peak || isFocus ? '800' : '600') + '" fill="' + (isFocus ? strokeCol : (p.peak ? '#D95829' : axisCol)) + '">' + DomHelper.escapeHtml(p.m) + '</text>' +
+            '</g>';
+        }).join('');
+
+        return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Tren Bulanan ' + mode + '">' +
+          '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="' + strokeCol + '" stop-opacity="' + (isDark ? '0.34' : '0.26') + '"/>' +
+          '<stop offset="100%" stop-color="' + strokeCol + '" stop-opacity="0.02"/>' +
+          '</linearGradient></defs>' +
+          gridSvg + focusSvg +
+          '<path d="' + areaPath + '" fill="url(#' + gradId + ')"/>' +
+          '<polyline fill="none" stroke="' + strokeCol + '" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="' + linePoints + '"/>' +
+          dotsSvg + '</svg>';
+      }
+
+      /**
+       * Same geometry, colours and hover behaviour as the shared PieChartComponent used by
+       * Korespondensi / Pengkinian / Tunda, but with custom tooltip text (Rupiah, nasabah, ...).
+       * items: [{ key, label, value, pct, color, ttVal, ttSub }]  — slices carry data-pie-key (click-to-filter).
+       */
+      static renderPieSvg(items, ariaLabel) {
+        const esc = DomHelper.escapeHtml;
+        const cx = 110, cy = 110, r = 102;
+        const active = (items || []).filter(function (it) { return (Number(it.value) || 0) > 0; });
+        const total = active.reduce(function (sum, it) { return sum + Number(it.value); }, 0);
+        const attrs = function (it) {
+          return ' class="hp-interactive" data-pie-key="' + esc(it.key) + '" data-tt-title="' + esc(it.label) + '" data-tt-val="' + esc(it.ttVal || '') + '" data-tt-sub="' + esc(it.ttSub || 'Klik untuk filter') + '"';
+        };
+        if (!total) {
+          return '<svg class="kd-pie-svg" viewBox="0 0 220 220"><circle cx="110" cy="110" r="100" fill="var(--hibank-chart-track)"/></svg>';
+        }
+        if (active.length === 1) {
+          return '<svg class="kd-pie-svg" viewBox="0 0 220 220" role="img" aria-label="' + esc(ariaLabel || '') + '">' +
+            '<circle' + attrs(active[0]) + ' cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + active[0].color + '"/>' +
+            '<text x="' + cx + '" y="' + (cy + 5) + '" text-anchor="middle" font-size="16" font-weight="800" fill="#FFFFFF" font-family="var(--font-mono)" pointer-events="none">100%</text></svg>';
+        }
+        let startAngle = -Math.PI / 2;
+        const slices = active.map(function (it) {
+          const share = Number(it.value) / total;
+          const pctLbl = Math.round(share * 1000) / 10;
+          const sliceAngle = share * Math.PI * 2;
+          const endAngle = startAngle + sliceAngle;
+          const x1 = cx + r * Math.cos(startAngle), y1 = cy + r * Math.sin(startAngle);
+          const x2 = cx + r * Math.cos(endAngle), y2 = cy + r * Math.sin(endAngle);
+          const midAngle = startAngle + sliceAngle / 2;
+          const lr = pctLbl < 12 ? r * 0.72 : r * 0.60;
+          const lx = cx + lr * Math.cos(midAngle), ly = cy + lr * Math.sin(midAngle);
+          startAngle = endAngle;
+          const d = 'M ' + cx + ' ' + cy + ' L ' + x1.toFixed(2) + ' ' + y1.toFixed(2) + ' A ' + r + ' ' + r + ' 0 ' + (sliceAngle > Math.PI ? 1 : 0) + ' 1 ' + x2.toFixed(2) + ' ' + y2.toFixed(2) + ' Z';
+          const lbl = pctLbl >= 6
+            ? '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4.5).toFixed(1) + '" text-anchor="middle" font-size="12" font-weight="800" fill="#FFFFFF" font-family="var(--font-mono)" pointer-events="none">' + String(pctLbl).replace('.', ',') + '%</text>'
+            : '';
+          return '<path' + attrs(it) + ' d="' + d + '" fill="' + it.color + '" stroke="var(--hibank-surface)" stroke-width="2.2"/>' + lbl;
+        }).join('');
+        return '<svg class="kd-pie-svg" viewBox="0 0 220 220" role="img" aria-label="' + esc(ariaLabel || '') + '">' + slices + '</svg>';
+      }
+
+      static mountCtrIftiTrendResponsive(hostEl, monthly, mode, gradId, onSelectMonth) {
+        if (!hostEl) return function () {};
+        let lastW = 0, lastH = 0, rafId = 0;
+        const draw = function (force) {
+          const w = Math.round(hostEl.clientWidth || 0), h = Math.round(hostEl.clientHeight || 0);
+          if (!w || !h) return;
+          if (!force && Math.abs(w - lastW) <= 2 && Math.abs(h - lastH) <= 2) return;
+          lastW = w; lastH = h;
+          hostEl.innerHTML = RegReportsSvgCharts.renderCtrIftiTrendSvg(monthly, mode, gradId, w, h);
+          if (typeof onSelectMonth === 'function') {
+            hostEl.querySelectorAll('[data-ci-month]').forEach(function (g) {
+              g.addEventListener('click', function () {
+                onSelectMonth(Number(g.getAttribute('data-ci-month')));
+              });
+            });
+          }
+        };
+        draw(true);
+        let obs = null;
+        if (typeof global.ResizeObserver === 'function') {
+          obs = new global.ResizeObserver(function () {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(function () { draw(false); });
+          });
+          obs.observe(hostEl);
+        }
+        const offTheme = events.on('theme:changed', function () { if (document.body.contains(hostEl)) draw(true); });
+        return function cleanup() {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (obs) obs.disconnect();
+          offTheme();
+        };
+      }
+    }
+
+    class RegReportsVectorExporter {
+      static exportSvgString(fmt, svgStr, baseName, docTitle, showToast) {
+        const stamp = DomHelper.formatFileTimestamp();
+        const file = baseName + '_' + stamp;
+        if (fmt === 'svg') {
+          DashboardVectorExporter.triggerBlob(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }), file + '.svg');
+          showToast(docTitle + ' berhasil diunduh sebagai SVG.');
+          return;
+        }
+        if (fmt === 'png') {
+          const url = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }));
+          const img = new Image();
+          img.onload = function () {
+            const canvas = document.createElement('canvas');
+            canvas.width = 3200; canvas.height = 1840;
+            const c = canvas.getContext('2d');
+            c.scale(2, 2); c.drawImage(img, 0, 0);
+            URL.revokeObjectURL(url);
+            canvas.toBlob(function (pngBlob) {
+              if (pngBlob) {
+                DashboardVectorExporter.triggerBlob(pngBlob, file + '.png');
+                showToast(docTitle + ' berhasil diunduh sebagai PNG HD.');
+              }
+            }, 'image/png');
+          };
+          img.src = url;
+          return;
+        }
+        if (fmt === 'pdf') {
+          const w = global.open('', '_blank', 'width=1200,height=780');
+          if (!w) { showToast('Izinkan popup browser untuk mencetak/simpan PDF.', true); return; }
+          w.document.write(
+            '<!DOCTYPE html><html><head><title>HiPortal — ' + DomHelper.escapeHtml(docTitle) + '</title>' +
+            '<style>@page{size:A4 landscape;margin:8mm;}body{margin:0;background:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;}svg{width:100%;height:auto;max-height:100vh;}</style>' +
+            '</head><body>' + svgStr + '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>'
+          );
+          w.document.close();
+          showToast('Jendela PDF Landscape dibuka — pilih Save as PDF.');
+        }
+      }
+
+      static exportTheme() {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        return {
+          isDark: isDark,
+          bg: isDark ? '#0B1618' : '#F0F1F2', card: isDark ? '#112124' : '#FFFFFF', alt: isDark ? '#162B2F' : '#F6F8F8',
+          border: isDark ? '#24454B' : '#CBE0E3', ink: isDark ? '#EDF3F4' : '#12272A', muted: isDark ? '#9BB6BA' : '#4A6266',
+          track: isDark ? '#1B3136' : '#E8ECEE'
+        };
+      }
+
+      static exportFrame(title, cutOffDate, bodySvg, defs) {
+        const W = 1600, H = 920, xml = DomHelper.xmlEsc;
+        const th = RegReportsVectorExporter.exportTheme();
+        return '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' +
+          (defs ? '<defs>' + defs + '</defs>' : '') +
+          '<rect width="' + W + '" height="' + H + '" fill="' + th.bg + '"/>' +
+          '<rect x="0" y="0" width="' + W + '" height="66" fill="#02545D"/>' + HIBANK_EXPORT_LOGO +
+          '<text x="132" y="38" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="22" font-weight="800" fill="#D95829">Hi<tspan fill="#FFFFFF">Portal</tspan></text>' +
+          '<text x="230" y="38" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#84B9BF">|  ' + xml(title) + ' — PT Bank Hibank Indonesia</text>' +
+          '<text x="1570" y="39" text-anchor="end" font-family="Plus Jakarta Sans, Segoe UI, sans-serif" font-size="13" fill="#F0F1F2">Cut-Off: ' + xml(cutOffDate) + '  ·  ' + xml(DomHelper.formatExportTimestamp()) + '</text>' +
+          '<g font-family="Plus Jakarta Sans, Segoe UI, sans-serif">' + bodySvg + '</g></svg>';
+      }
+
+      static exportKpiRow(cards) {
+        const xml = DomHelper.xmlEsc, th = RegReportsVectorExporter.exportTheme();
+        return cards.map(function (c, idx) {
+          const cx = 30 + idx * 389;
+          return '<rect x="' + cx + '" y="86" width="372" height="94" rx="10" fill="' + th.card + '" stroke="' + th.border + '"/><rect x="' + cx + '" y="86" width="5" height="94" rx="2" fill="' + c.col + '"/>' +
+            '<text x="' + (cx + 20) + '" y="114" font-size="13.5" font-weight="600" fill="' + th.muted + '">' + xml(c.lbl) + '</text>' +
+            '<text x="' + (cx + 20) + '" y="158" font-size="30" font-weight="800" fill="' + th.ink + '">' + xml(c.val) + '</text>' +
+            '<text x="' + (cx + 358) + '" y="156" text-anchor="end" font-size="12" font-weight="700" fill="' + c.col + '">' + xml(c.sub) + '</text>';
+        }).join('');
+      }
+
+      static exportCard(x, y, w, h, title, rightTxt, rightCol) {
+        const xml = DomHelper.xmlEsc, th = RegReportsVectorExporter.exportTheme();
+        return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10" fill="' + th.card + '" stroke="' + th.border + '"/>' +
+          '<text x="' + (x + 22) + '" y="' + (y + 32) + '" font-size="16" font-weight="700" fill="' + th.ink + '">' + xml(title) + '</text>' +
+          (rightTxt ? '<text x="' + (x + w - 22) + '" y="' + (y + 32) + '" text-anchor="end" font-size="12.5" font-weight="700" fill="' + (rightCol || th.muted) + '">' + xml(rightTxt) + '</text>' : '');
+      }
+
+      static exportPie(cx, cy, r, items) {
+        const th = RegReportsVectorExporter.exportTheme();
+        const active = items.filter(function (it) { return (Number(it.value) || 0) > 0; });
+        const total = active.reduce(function (sum, it) { return sum + Number(it.value); }, 0);
+        if (!total) return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + th.track + '"/>';
+        if (active.length === 1) {
+          return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + active[0].color + '"/>' +
+            '<text x="' + cx + '" y="' + (cy + 6) + '" text-anchor="middle" font-size="' + Math.max(12, Math.round(r * 0.16)) + '" font-weight="800" fill="#FFFFFF">100%</text>';
+        }
+        let ang = -Math.PI / 2;
+        return active.map(function (it) {
+          const share = Number(it.value) / total;
+          const a = share * Math.PI * 2;
+          const x1 = cx + r * Math.cos(ang), y1 = cy + r * Math.sin(ang);
+          const x2 = cx + r * Math.cos(ang + a), y2 = cy + r * Math.sin(ang + a);
+          const mid = ang + a / 2;
+          ang += a;
+          const pct = Math.round(share * 1000) / 10;
+          return '<path d="M ' + cx + ' ' + cy + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' A ' + r + ' ' + r + ' 0 ' + (a > Math.PI ? 1 : 0) + ' 1 ' + x2.toFixed(1) + ' ' + y2.toFixed(1) + ' Z" fill="' + it.color + '" stroke="' + th.card + '" stroke-width="2.5"/>' +
+            (pct >= 6 ? '<text x="' + (cx + r * 0.6 * Math.cos(mid)).toFixed(1) + '" y="' + (cy + r * 0.6 * Math.sin(mid) + 5).toFixed(1) + '" text-anchor="middle" font-size="' + Math.max(11, Math.round(r * 0.14)) + '" font-weight="800" fill="#FFFFFF">' + String(pct).replace('.', ',') + '%</text>' : '');
+        }).join('');
+      }
+
+      static exportLine(x, y, w, h, labels, vals, color, isAmt, focusIdx, gradId) {
+        const xml = DomHelper.xmlEsc, th = RegReportsVectorExporter.exportTheme();
+        const n = labels.length;
+        const maxV = Math.max.apply(null, vals.concat([isAmt ? 1e8 : 4]));
+        const yMax = isAmt ? maxV * 1.18 : Math.max(maxV + Math.max(1, Math.ceil(maxV * 0.16)), 4);
+        const step = n > 1 ? w / (n - 1) : w;
+        const fmt = function (v) { return isAmt ? RegReportsUiHelpers.formatCompactRp(v).replace('Rp ', '') : String(Math.round(v)); };
+        let out = '';
+        for (let g = 0; g <= 4; g++) {
+          const gy = y + h - (g / 4) * h;
+          out += '<line x1="' + x + '" y1="' + gy.toFixed(1) + '" x2="' + (x + w) + '" y2="' + gy.toFixed(1) + '" stroke="' + th.border + '" stroke-dasharray="4 4"/>' +
+            '<text x="' + (x - 10) + '" y="' + (gy + 4).toFixed(1) + '" text-anchor="end" font-size="11.5" fill="' + th.muted + '">' + xml(fmt((yMax / 4) * g)) + '</text>';
+        }
+        const pts = vals.map(function (v, i) { return { x: x + step * i, y: y + h - (v / yMax) * h, v: v }; });
+        if (focusIdx >= 0 && focusIdx < n) {
+          out += '<rect x="' + (pts[focusIdx].x - 22).toFixed(1) + '" y="' + (y - 8) + '" width="44" height="' + (h + 8) + '" rx="7" fill="' + color + '" fill-opacity="0.10"/>';
+        }
+        const area = 'M ' + pts[0].x.toFixed(1) + ' ' + (y + h) + ' ' + pts.map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ') + ' L ' + pts[n - 1].x.toFixed(1) + ' ' + (y + h) + ' Z';
+        out += '<path d="' + area + '" fill="url(#' + gradId + ')"/>' +
+          '<polyline fill="none" stroke="' + color + '" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="' + pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ') + '"/>';
+        out += pts.map(function (p, i) {
+          const peak = maxV > 0 && p.v === Math.max.apply(null, vals);
+          const isF = i === focusIdx;
+          return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (peak ? 6 : 4.6) + '" fill="' + (peak ? '#D95829' : color) + '" stroke="' + th.card + '" stroke-width="2"/>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 12).toFixed(1) + '" text-anchor="middle" font-size="' + (isAmt ? 11 : 12.5) + '" font-weight="700" fill="' + (peak ? '#D95829' : th.ink) + '">' + xml(fmt(p.v)) + '</text>' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (y + h + 24) + '" text-anchor="middle" font-size="12.5" font-weight="' + (isF ? 800 : 600) + '" fill="' + (isF ? color : th.muted) + '">' + xml(labels[i]) + '</text>';
+        }).join('');
+        return out;
+      }
+
+      static buildRiskRatingSvg(data) {
+        const xml = DomHelper.xmlEsc, th = RegReportsVectorExporter.exportTheme();
+        const t = data.totals, F = RegReportsUiHelpers;
+        const pct1 = function (v) { const n = Number(v) || 0; return (n > 0 && n < 0.1 ? n.toFixed(2) : n.toFixed(1)).replace('.', ',') + '%'; };
+        const TIER_COL = { LOW: '#047F8C', MEDIUM: '#BF7154', HIGH: '#D95829' };
+
+        const row1 = RegReportsVectorExporter.exportKpiRow([
+          { lbl: 'Total Nasabah Dinilai', val: F.formatInt(t.all), sub: 'Cut-Off: ' + data.cutOffDate, col: '#047F8C' },
+          { lbl: 'Low Risk', val: F.formatInt(t.unfilteredLow), sub: t.lowPct.toFixed(1).replace('.', ',') + '% Portfolio', col: '#047F8C' },
+          { lbl: 'Medium Risk', val: F.formatInt(t.unfilteredMed), sub: t.medPct.toFixed(1).replace('.', ',') + '% Portfolio', col: '#BF7154' },
+          { lbl: 'High Risk', val: F.formatInt(t.unfilteredHigh), sub: t.highPct.toFixed(2).replace('.', ',') + '% · PEP: ' + t.pepCount, col: '#D95829' }
+        ]);
+
+        // Row 2 left: channel breakdown table
+        const cols = [{ x: 52, a: 'start', h: 'CHANNEL' }, { x: 190, a: 'start', h: 'KATEGORI' }, { x: 470, a: 'end', h: 'LOW' }, { x: 625, a: 'end', h: 'MEDIUM' }, { x: 770, a: 'end', h: 'HIGH' }, { x: 935, a: 'end', h: 'TOTAL' }];
+        let tbl = '<rect x="44" y="246" width="900" height="28" rx="5" fill="' + th.alt + '"/>' + cols.map(function (c) {
+          return '<text x="' + c.x + '" y="265" text-anchor="' + c.a + '" font-size="11.5" font-weight="700" fill="' + th.muted + '">' + c.h + '</text>';
+        }).join('');
+        const cell = function (x, cnt, pct, col) {
+          return '<text x="' + x + '" y="0" text-anchor="end" font-size="13" font-weight="700" fill="' + col + '">' + xml(F.formatInt(cnt)) + ' <tspan font-size="11" font-weight="600" fill="' + th.muted + '">(' + xml(pct1(pct)) + ')</tspan></text>';
+        };
+        const rowsArr = data.channelTable.slice(0, 7);
+        rowsArr.concat([Object.assign({ channel: 'TOTAL', category: '' }, data.channelTableTotal)]).forEach(function (r, idx) {
+          const ry = 300 + idx * 33;
+          const isTot = r.channel === 'TOTAL' && idx === rowsArr.length;
+          tbl += (isTot ? '<rect x="44" y="' + (ry - 21) + '" width="900" height="31" rx="5" fill="' + th.alt + '" stroke="' + th.border + '"/>' : '<line x1="44" y1="' + (ry + 11) + '" x2="944" y2="' + (ry + 11) + '" stroke="' + th.border + '" stroke-opacity="0.6"/>') +
+            '<g transform="translate(0,' + ry + ')">' +
+            '<text x="52" y="0" font-size="13" font-weight="800" fill="' + th.ink + '">' + xml(r.channel) + '</text>' +
+            '<text x="190" y="0" font-size="12.5" font-weight="600" fill="' + th.muted + '">' + xml(r.category) + '</text>' +
+            cell(470, r.low, r.lowPct, '#047F8C') + cell(625, r.medium, r.medPct, '#BF7154') + cell(770, r.high, r.highPct, '#D95829') +
+            cell(935, r.total, r.sharePct, th.ink) + '</g>';
+        });
+        tbl += '<text x="52" y="515" font-size="11" fill="' + th.muted + '">% Low · Medium · High = proporsi di dalam baris  |  % Total = porsi dari seluruh nasabah</text>';
+
+        // Row 2 right: per-category donut trio
+        const trio = data.categoryProfile.map(function (g, idx) {
+          const cx = 1077 + idx * 198, cy = 335;
+          const tiers = [['LOW', 'Low', g.low, g.lowPct], ['MEDIUM', 'Medium', g.medium, g.medPct], ['HIGH', 'High', g.high, g.highPct]];
+          return '<text x="' + cx + '" y="258" text-anchor="middle" font-size="14" font-weight="800" fill="' + th.ink + '">' + xml(g.label) + ' <tspan font-size="11.5" font-weight="600" fill="' + th.muted + '">· ' + xml(F.formatCompactInt(g.total)) + '</tspan></text>' +
+            RegReportsVectorExporter.exportPie(cx, cy, 62, tiers.map(function (x) { return { value: x[2], color: TIER_COL[x[0]] }; })) +
+            tiers.map(function (x, i) {
+              const ry = 428 + i * 26;
+              return '<circle cx="' + (cx - 82) + '" cy="' + (ry - 4) + '" r="5" fill="' + TIER_COL[x[0]] + '"/>' +
+                '<text x="' + (cx - 72) + '" y="' + ry + '" font-size="12" font-weight="700" fill="' + th.muted + '">' + x[1] + '</text>' +
+                '<text x="' + (cx + 88) + '" y="' + ry + '" text-anchor="end" font-size="12" font-weight="700" fill="' + th.ink + '">' + xml(F.formatInt(x[2])) + ' <tspan font-size="10.5" fill="' + th.muted + '">' + xml(pct1(x[3])) + '</tspan></text>';
+            }).join('');
+        }).join('');
+
+        // Row 3: high-risk concentration
+        const maxHr = Math.max.apply(null, data.highRiskByChannel.map(function (x) { return x.count; }).concat([1]));
+        const hrBars = data.highRiskByChannel.slice(0, 5).map(function (h, idx) {
+          const hy = 626 + idx * 54;
+          const w = Math.max(10, Math.round((h.count / maxHr) * 510));
+          return '<text x="52" y="' + hy + '" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(h.label) + '</text>' +
+            '<text x="562" y="' + hy + '" text-anchor="end" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(F.formatInt(h.count)) + ' <tspan fill="' + th.muted + '">(' + h.pct + '%)</tspan></text>' +
+            '<rect x="52" y="' + (hy + 10) + '" width="510" height="9" rx="4.5" fill="' + th.track + '"/>' +
+            '<rect x="52" y="' + (hy + 10) + '" width="' + w + '" height="9" rx="4.5" fill="#D95829"/>';
+        }).join('');
+
+        // Row 3: risk tier composition donut
+        const tierDonut = RegReportsVectorExporter.exportPie(735, 730, 110, data.pieItems.map(function (it) { return { value: it.count, color: it.color }; }));
+        const tierLeg = data.pieItems.map(function (it, idx) {
+          const ry = 668 + idx * 62;
+          return '<rect x="862" y="' + (ry - 24) + '" width="256" height="48" rx="7" fill="' + th.alt + '"/>' +
+            '<circle cx="880" cy="' + ry + '" r="6" fill="' + it.color + '"/>' +
+            '<text x="894" y="' + (ry + 5) + '" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(it.label) + '</text>' +
+            '<text x="1106" y="' + (ry + 5) + '" text-anchor="end" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(F.formatCompactInt(it.count)) + ' <tspan fill="' + th.muted + '">(' + it.pct + '%)</tspan></text>';
+        }).join('');
+
+        // Row 3: special segmentation tiles
+        const spTiles = data.specialIndicators.slice(0, 4).map(function (sp, idx) {
+          const col = idx % 2, row = Math.floor(idx / 2);
+          const sx = 1170 + col * 195, sy = 604 + row * 134;
+          const accent = sp.count > 0 ? '#D95829' : '#047F8C';
+          return '<rect x="' + sx + '" y="' + sy + '" width="185" height="122" rx="8" fill="' + th.alt + '" stroke="' + th.border + '"/>' +
+            '<rect x="' + sx + '" y="' + sy + '" width="5" height="122" rx="2" fill="' + accent + '"/>' +
+            '<text x="' + (sx + 16) + '" y="' + (sy + 30) + '" font-size="12" font-weight="700" fill="' + th.muted + '">' + xml(sp.key === 'PEP' ? 'PEP' : sp.label.slice(0, 22)) + '</text>' +
+            '<text x="' + (sx + 16) + '" y="' + (sy + 80) + '" font-size="32" font-weight="800" fill="' + (sp.count > 0 ? '#D95829' : th.ink) + '">' + xml(sp.raw) + '</text>' +
+            '<text x="' + (sx + 16) + '" y="' + (sy + 106) + '" font-size="11" fill="' + th.muted + '">' + xml(sp.count > 0 ? F.formatPct(sp.count, t.portfolioAll, 3) + ' dari total · EDD' : 'Zero Exposure · 0%') + '</text>';
+        }).join('');
+
+        const C = RegReportsVectorExporter.exportCard;
+        return RegReportsVectorExporter.exportFrame('Dashboard Risk Rating Customer', data.cutOffDate,
+          row1 +
+          C(30, 200, 930, 330, 'Breakdown Risk Rating per Channel', 'Channel × Kategori') + tbl +
+          C(980, 200, 590, 330, 'Profil Risiko per Kategori Nasabah', 'Low · Med · High') + trio +
+          C(30, 550, 560, 340, 'Konsentrasi High Risk per Channel', '') + hrBars +
+          C(610, 550, 528, 340, 'Komposisi Risk Tier Portfolio', '') + tierDonut + tierLeg +
+          C(1150, 550, 420, 340, 'Segmentasi Risiko Khusus', 'Watchlist') + spTiles);
+      }
+
+      static buildCtrIftiSvg(data) {
+        const xml = DomHelper.xmlEsc, th = RegReportsVectorExporter.exportTheme();
+        const isLtkl = data.isLtkl, F = RegReportsUiHelpers;
+        const k = data.kpis, fc = data.focus, tr = data.trend;
+        const modTitle = isLtkl ? 'Dashboard LTKL (IFTI — Transaksi Luar Negeri)' : 'Dashboard LTKT (CTR — Transaksi Tunai)';
+        const L = isLtkl
+          ? { inTitle: 'Top 5 Incoming (TKLIB)', outTitle: 'Top 5 Outgoing (TKLOB)', inShort: 'Incoming', outShort: 'Outgoing', flow: 'Porsi Arus Dana' }
+          : { inTitle: 'Top 5 Kas Masuk (LTKTM)', outTitle: 'Top 5 Kas Keluar (LTKTK)', inShort: 'Kas Masuk', outShort: 'Kas Keluar', flow: 'Porsi Arus Kas' };
+
+        const row1 = RegReportsVectorExporter.exportKpiRow([
+          { lbl: 'Total Laporan ' + data.mode, val: String(k.totalLaporan), sub: k.totalTransaksi + ' Transaksi', col: '#047F8C' },
+          { lbl: 'Total Nominal Pelaporan', val: F.formatCompactRp(k.totalAmount), sub: 'Avg: ' + F.formatCompactRp(k.avgAmount), col: '#D95829' },
+          { lbl: isLtkl ? 'Outgoing vs Incoming' : 'Incoming vs Outgoing', val: isLtkl ? (k.outCount + ' / ' + k.inCount) : (k.inCount + ' / ' + k.outCount), sub: isLtkl ? 'TKLOB vs TKLIB' : 'LTKTM vs LTKTK', col: '#84B9BF' },
+          { lbl: 'Processed Rate goAML', val: k.processedPct.toFixed(1).replace('.', ',') + '%', sub: 'Ditolak: ' + k.totalRejectedTrx + ' Trx', col: '#BF7154' }
+        ]);
+
+        const n = tr.lastIdx >= 1 ? tr.lastIdx + 1 : 12;
+        const labels = data.monthly.labels.slice(0, n), counts = data.monthly.counts.slice(0, n), amounts = data.monthly.amounts.slice(0, n);
+        const sumC = counts.reduce(function (a, b) { return a + b; }, 0), sumA = amounts.reduce(function (a, b) { return a + b; }, 0);
+        const defs = '<linearGradient id="ciExpVol" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#047F8C" stop-opacity="0.28"/><stop offset="100%" stop-color="#047F8C" stop-opacity="0.02"/></linearGradient>' +
+          '<linearGradient id="ciExpAmt" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#047F8C" stop-opacity="0.28"/><stop offset="100%" stop-color="#047F8C" stop-opacity="0.02"/></linearGradient>';
+
+        // Row 3: cash-flow donut
+        const flowItems = [
+          { label: L.inShort, side: fc.incoming, color: '#047F8C' },
+          { label: L.outShort, side: fc.outgoing, color: '#D95829' }
+        ];
+        const donut = RegReportsVectorExporter.exportPie(150, 730, 104, flowItems.map(function (it) { return { value: it.side.amount, color: it.color }; }));
+        const flowLeg = flowItems.map(function (it, idx) {
+          const by = 618 + idx * 132;
+          return '<rect x="268" y="' + by + '" width="196" height="116" rx="9" fill="' + th.alt + '" stroke="' + th.border + '"/>' +
+            '<circle cx="286" cy="' + (by + 24) + '" r="6" fill="' + it.color + '"/>' +
+            '<text x="298" y="' + (by + 29) + '" font-size="13.5" font-weight="700" fill="' + th.ink + '">' + xml(it.label) + '</text>' +
+            '<text x="452" y="' + (by + 29) + '" text-anchor="end" font-size="13.5" font-weight="800" fill="' + it.color + '">' + xml(F.formatPct(it.side.amount, fc.totalAmount, 1)) + '</text>' +
+            '<text x="284" y="' + (by + 66) + '" font-size="21" font-weight="800" fill="' + th.ink + '">' + xml(F.formatCompactRp(it.side.amount)) + '</text>' +
+            '<text x="284" y="' + (by + 96) + '" font-size="12" fill="' + th.muted + '">' + it.side.count + ' laporan · ' + it.side.cifCount + ' CIF · ' + it.side.trx + ' trx</text>';
+        }).join('');
+
+        // Row 3: Top 5 In / Out tables (aggregated per CIF)
+        const topTable = function (x, side, color) {
+          const head = '<rect x="' + (x + 16) + '" y="598" width="493" height="26" rx="5" fill="' + th.alt + '"/>' +
+            '<text x="' + (x + 26) + '" y="615" font-size="11" font-weight="700" fill="' + th.muted + '">#</text>' +
+            '<text x="' + (x + 50) + '" y="615" font-size="11" font-weight="700" fill="' + th.muted + '">CIF &amp; NAMA</text>' +
+            '<text x="' + (x + 365) + '" y="615" text-anchor="end" font-size="11" font-weight="700" fill="' + th.muted + '">TOTAL NOMINAL</text>' +
+            '<text x="' + (x + 430) + '" y="615" text-anchor="end" font-size="11" font-weight="700" fill="' + th.muted + '">LAP.</text>' +
+            '<text x="' + (x + 500) + '" y="615" text-anchor="end" font-size="11" font-weight="700" fill="' + th.muted + '">FREK.</text>';
+          if (!side.top.length) {
+            return head + '<text x="' + (x + 262) + '" y="740" text-anchor="middle" font-size="13" fill="' + th.muted + '">Tidak ada laporan pada ' + xml(fc.label) + '</text>';
+          }
+          const maxAmt = side.top[0].amount || 1;
+          return head + side.top.map(function (r, idx) {
+            const ry = 652 + idx * 47;
+            const bw = Math.max(6, Math.round((r.amount / maxAmt) * 110));
+            return '<text x="' + (x + 26) + '" y="' + ry + '" font-size="12.5" font-weight="700" fill="' + th.muted + '">' + (idx + 1) + '</text>' +
+              '<text x="' + (x + 50) + '" y="' + ry + '" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(String(r.displayName).slice(0, 30)) + '</text>' +
+              '<text x="' + (x + 50) + '" y="' + (ry + 17) + '" font-size="11" fill="' + th.muted + '">CIF ' + xml(r.cif) + '</text>' +
+              '<text x="' + (x + 365) + '" y="' + ry + '" text-anchor="end" font-size="13" font-weight="800" fill="' + th.ink + '">' + xml(F.formatCompactRp(r.amount)) + '</text>' +
+              '<rect x="' + (x + 255) + '" y="' + (ry + 8) + '" width="110" height="5" rx="2.5" fill="' + th.track + '"/>' +
+              '<rect x="' + (x + 365 - bw) + '" y="' + (ry + 8) + '" width="' + bw + '" height="5" rx="2.5" fill="' + color + '"/>' +
+              '<text x="' + (x + 430) + '" y="' + ry + '" text-anchor="end" font-size="13" font-weight="700" fill="' + th.ink + '">' + r.reports + '</text>' +
+              '<text x="' + (x + 500) + '" y="' + ry + '" text-anchor="end" font-size="13" font-weight="700" fill="' + th.ink + '">' + r.frequency + '</text>' +
+              (idx < side.top.length - 1 ? '<line x1="' + (x + 16) + '" y1="' + (ry + 25) + '" x2="' + (x + 509) + '" y2="' + (ry + 25) + '" stroke="' + th.border + '" stroke-opacity="0.6"/>' : '');
+          }).join('');
+        };
+        const badge = function (x, side, color) {
+          const txt = side.count + ' Laporan';
+          const bw = 18 + txt.length * 7.2;
+          return '<rect x="' + (x + 525 - 20 - bw) + '" y="562" width="' + bw + '" height="24" rx="12" fill="' + color + '"/>' +
+            '<text x="' + (x + 525 - 20 - bw / 2) + '" y="578" text-anchor="middle" font-size="12" font-weight="800" fill="#FFFFFF">' + xml(txt) + '</text>';
+        };
+
+        const C = RegReportsVectorExporter.exportCard;
+        const LN = RegReportsVectorExporter.exportLine;
+        return RegReportsVectorExporter.exportFrame(modTitle, data.cutOffDate,
+          row1 +
+          C(30, 200, 760, 330, 'Tren Volume Laporan ' + data.mode, sumC + ' laporan · ' + labels[0] + '–' + labels[n - 1], '#047F8C') +
+          LN(98, 262, 660, 210, labels, counts, '#047F8C', false, fc.monthIdx, 'ciExpVol') +
+          C(810, 200, 760, 330, 'Tren Nominal ' + data.mode + ' (IDR)', F.formatCompactRp(sumA) + ' · ' + labels[0] + '–' + labels[n - 1], '#047F8C') +
+          LN(892, 262, 646, 210, labels, amounts, '#047F8C', true, fc.monthIdx, 'ciExpAmt') +
+          C(30, 550, 450, 340, L.flow + ' · ' + fc.label, '') + donut + flowLeg +
+          C(500, 550, 525, 340, L.inTitle + ' · ' + fc.label, '') + badge(500, fc.incoming, '#047F8C') + topTable(500, fc.incoming, '#047F8C') +
+          C(1045, 550, 525, 340, L.outTitle + ' · ' + fc.label, '') + badge(1045, fc.outgoing, '#D95829') + topTable(1045, fc.outgoing, '#D95829'),
+          defs);
+      }
+    }
+
+    /* ========================================================================
+       1. RISK RATING CUSTOMER — 1-PAGE DASHBOARD & EXECUTIVE SLIDE 01 / 01B
+       ======================================================================== */
+    class RiskRatingDashboardView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const filters = { channel: 'ALL', category: 'ALL', tier: 'ALL' };
+        let barMode = 'table'; // 'table' | 'volume' | 'share'
+        let cleanupBar = null, docClick = null;
+        InteractiveTooltip.bindContainer(targetEl);
+
+        const dispose = function () {
+          if (cleanupBar) { cleanupBar(); cleanupBar = null; }
+          if (docClick) { document.removeEventListener('click', docClick); docClick = null; }
+        };
+        if (typeof ctx.registerCleanup === 'function') ctx.registerCleanup(dispose);
+
+        const hasFilter = function () {
+          return filters.channel !== 'ALL' || filters.category !== 'ALL' || filters.tier !== 'ALL';
+        };
+
+        const renderFromStore = () => {
+          dispose();
+          const data = this.store.getRiskRatingAnalytics(filters);
+          const t = data.totals;
+
+          const chOpts = data.channelList.map(function (c) {
+            return '<option value="' + esc(c) + '"' + (filters.channel === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+          }).join('');
+          const catOpts = data.categoryList.map(function (c) {
+            return '<option value="' + esc(c) + '"' + (filters.category === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+          }).join('');
+
+          // High-risk concentration bars
+          const maxHr = Math.max.apply(null, data.highRiskByChannel.map(function (x) { return x.count; }).concat([1]));
+          const hrBarsHtml = '<div class="kd-compact-bars">' + data.highRiskByChannel.map(function (h) {
+            const w = Math.max(h.count > 0 ? 5 : 0, Math.round((h.count / maxHr) * 100));
+            return '<div class="kores-hbar-item interactive hp-interactive" data-rr-bar-ch="' + esc(h.key) + '" data-tt-title="High Risk · ' + esc(h.label) + '" data-tt-val="' + RegReportsUiHelpers.formatInt(h.count) + ' Nasabah (' + h.pct + '% dari High Risk)" data-tt-sub="' + esc(h.sub) + '">' +
+              '<div class="kores-hbar-top"><span class="kores-hbar-label">' + esc(h.label) + ' <span class="kd-pct">(' + h.pctRate.toFixed(2).replace('.', ',') + '% rate)</span></span>' +
+              '<span class="kores-hbar-val">' + RegReportsUiHelpers.formatInt(h.count) + ' <span class="kd-pct">(' + h.pct + '%)</span></span></div>' +
+              '<div class="kores-hbar-track"><div class="kores-hbar-fill orange" style="width:' + w + '%;"></div></div></div>';
+          }).join('') + '</div>';
+
+          // ---- hiPRISM "AML Risk Profile": channel breakdown table + per-category donuts ----
+          const F = RegReportsUiHelpers;
+          const pct1 = function (v) {
+            const n = Number(v) || 0;
+            return (n > 0 && n < 0.1 ? n.toFixed(2) : n.toFixed(1)).replace('.', ',') + '%';
+          };
+          const TIER_COL = { LOW: '#047F8C', MEDIUM: '#BF7154', HIGH: '#D95829' };
+          const maxHighPct = Math.max.apply(null, data.channelTable.map(function (r) { return r.highPct; }).concat([0.0001]));
+          const tierCell = function (cnt, pct, cls, tier, extraStyle) {
+            return '<td class="rr-num ' + cls + '"' + (extraStyle ? ' style="' + extraStyle + '"' : '') + '><div class="aml-cell-num">' + F.formatInt(cnt) + '</div><div class="aml-cell-pct">' + pct1(pct) + '</div></td>';
+          };
+          const tot = data.channelTableTotal;
+          const channelTableHtml = data.channelTable.length
+            ? '<div class="rr-mini-scroll"><table class="rr-mini-table aml-channel-table"><thead><tr><th>Channel</th><th>Kategori</th><th class="rr-num">Low</th><th class="rr-num">Medium</th><th class="rr-num">High</th><th class="rr-num">Total</th></tr></thead><tbody>' +
+              data.channelTable.map(function (r) {
+                const heat = Math.round((r.highPct / maxHighPct) * 100) / 100;
+                return '<tr class="hp-interactive" data-rr-row-ch="' + esc(r.channel) + '" data-tt-title="' + esc(r.channel + ' · ' + r.category) + '" data-tt-val="' + F.formatInt(r.total) + ' Nasabah (' + pct1(r.sharePct) + ' dari total)" data-tt-sub="Low ' + pct1(r.lowPct) + ' · Medium ' + pct1(r.medPct) + ' · High ' + pct1(r.highPct) + ' · Klik untuk filter channel">' +
+                  '<td><strong>' + esc(r.channel) + '</strong></td>' +
+                  '<td><span class="aml-cat-chip">' + esc(r.category) + '</span></td>' +
+                  tierCell(r.low, r.lowPct, 'rr-col-low', 'LOW') +
+                  tierCell(r.medium, r.medPct, 'rr-col-med', 'MEDIUM') +
+                  tierCell(r.high, r.highPct, 'rr-col-high', 'HIGH', r.high > 0 ? 'background:rgba(217,88,41,' + (0.04 + heat * 0.14).toFixed(3) + ');' : '') +
+                  '<td class="rr-num"><div class="aml-cell-num"><strong>' + F.formatInt(r.total) + '</strong></div><div class="aml-cell-pct">' + pct1(r.sharePct) + '</div></td></tr>';
+              }).join('') +
+              '</tbody><tfoot><tr><td colspan="2">TOTAL</td>' +
+              tierCell(tot.low, tot.lowPct, 'rr-col-low', 'LOW') +
+              tierCell(tot.medium, tot.medPct, 'rr-col-med', 'MEDIUM') +
+              tierCell(tot.high, tot.highPct, 'rr-col-high', 'HIGH') +
+              '<td class="rr-num"><div class="aml-cell-num">' + F.formatInt(tot.total) + '</div><div class="aml-cell-pct">' + pct1(tot.sharePct) + '</div></td></tr></tfoot></table></div>' +
+              '<div class="aml-table-note">% Low · Medium · High = proporsi di dalam baris &nbsp;|&nbsp; % Total = porsi dari seluruh nasabah</div>'
+            : '<div class="aml-empty">' + iconSvg('inbox', 'icon-sm') + '<span>Tidak ada segmen yang cocok dengan filter.</span></div>';
+
+          const donutTrioHtml = '<div class="aml-donut-trio">' + data.categoryProfile.map(function (g) {
+            const tiers = [
+              { key: 'LOW', label: 'Low', full: 'Low', count: g.low, pct: g.lowPct },
+              { key: 'MEDIUM', label: 'Med', full: 'Medium', count: g.medium, pct: g.medPct },
+              { key: 'HIGH', label: 'High', full: 'High', count: g.high, pct: g.highPct }
+            ];
+            const pie = RegReportsSvgCharts.renderPieSvg(tiers.map(function (x) {
+              return {
+                key: x.key, label: g.label + ' · ' + x.full + ' Risk', value: x.count, color: TIER_COL[x.key],
+                ttVal: F.formatInt(x.count) + ' Nasabah (' + pct1(x.pct) + ')',
+                ttSub: 'Dari ' + F.formatInt(g.total) + ' nasabah aktif ' + g.label + ' · Klik untuk filter tier'
+              };
+            }), 'Profil risiko ' + g.label);
+            const rows = tiers.map(function (x) {
+              return '<div class="kd-pie-row interactive hp-interactive aml-trio-row' + (filters.tier === x.key ? ' active-filter' : '') + '" data-pie-key="' + x.key + '" data-tt-title="' + esc(g.label + ' · ' + x.full + ' Risk') + '" data-tt-val="' + F.formatInt(x.count) + ' Nasabah" data-tt-sub="' + pct1(x.pct) + ' dari ' + esc(g.label) + ' · Klik untuk filter tier">' +
+                '<span class="aml-trio-lbl"><span class="kores-legend-dot" style="background:' + TIER_COL[x.key] + ';"></span>' + x.label + '</span>' +
+                '<span class="aml-trio-val">' + F.formatInt(x.count) + '<span class="kd-pct">' + pct1(x.pct) + '</span></span></div>';
+            }).join('');
+            return '<div class="aml-trio-item' + (g.total > 0 ? '' : ' empty') + '">' +
+              '<div class="aml-trio-name">' + esc(g.label) + '<span>' + esc(F.formatCompactInt(g.total)) + ' nasabah</span></div>' +
+              '<div class="aml-trio-donut">' + pie + '</div>' +
+              '<div class="aml-trio-rows">' + rows + '</div></div>';
+          }).join('') + '</div>';
+
+          const specialHtml = '<div class="rr-special-grid">' + data.specialIndicators.map(function (sp) {
+            const isAlert = sp.count > 0;
+            const isNa = sp.raw === '-';
+            const cls = isAlert ? 'alert' : (isNa ? 'neutral' : '');
+            const pctPortfolio = RegReportsUiHelpers.formatPct(sp.count, t.portfolioAll, 3);
+            const sub = isAlert
+              ? pctPortfolio + ' dari total'
+              : (isNa ? 'Belum tercatat' : 'Zero Exposure · 0%');
+            const ttSub = isAlert
+              ? pctPortfolio + ' dari ' + RegReportsUiHelpers.formatInt(t.portfolioAll) + ' nasabah aktif' + (t.unfilteredHigh > 0 ? ' · setara ' + ((sp.count / t.unfilteredHigh) * 100).toFixed(1).replace('.', ',') + '% dari High Risk' : '') + ' · Wajib EDD'
+              : sub;
+            const shortLbl = sp.key === 'PEP' ? 'PEP' : sp.label;
+            return '<div class="rr-special-tile ' + cls + ' hp-interactive" data-tt-title="' + esc(sp.label) + '" data-tt-val="' + esc(sp.raw) + ' Nasabah" data-tt-sub="' + esc(ttSub) + '">' +
+              '<div class="rr-special-lbl">' + esc(shortLbl) + '</div>' +
+              '<div class="rr-special-val">' + esc(sp.raw) + '</div>' +
+              '<div class="rr-special-sub">' + esc(sub) + '</div></div>';
+          }).join('') + '</div>';
+
+          targetEl.innerHTML =
+            '<div class="kd-shell">' +
+            '<div class="kd-topstrip">' +
+            '<div class="kd-topstrip-left">' +
+            '<select class="form-select kd-select-compact rr-f-channel" aria-label="Filter Channel"><option value="ALL">Semua Channel</option>' + chOpts + '</select>' +
+            '<select class="form-select kd-select-compact rr-f-category" aria-label="Filter Kategori"><option value="ALL">Semua Kategori</option>' + catOpts + '</select>' +
+            '<select class="form-select kd-select-compact rr-f-tier" aria-label="Filter Tier Risiko">' +
+            '<option value="ALL"' + (filters.tier === 'ALL' ? ' selected' : '') + '>Semua Risk Tier</option>' +
+            '<option value="LOW"' + (filters.tier === 'LOW' ? ' selected' : '') + '>Low Risk</option>' +
+            '<option value="MEDIUM"' + (filters.tier === 'MEDIUM' ? ' selected' : '') + '>Medium Risk</option>' +
+            '<option value="HIGH"' + (filters.tier === 'HIGH' ? ' selected' : '') + '>High Risk</option></select>' +
+            (hasFilter() ? '<button type="button" class="kd-filter-chip rr-f-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
+            '<span class="rr-cutoff-pill">' + iconSvg('clock', 'icon-sm') + '<span>Cut-Off:</span><strong>' + esc(data.cutOffDate) + '</strong></span>' +
+            '<button type="button" class="topbar-icon-btn rr-refresh" title="Sinkron ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '</div>' +
+            '<div class="kd-topstrip-right">' +
+            '<button type="button" class="btn-secondary rr-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('download', 'icon-sm') + '<span>CSV</span></button>' +
+            '<button type="button" class="kd-export-btn rr-export-trigger" aria-haspopup="true" aria-expanded="false">' + iconSvg('download', 'icon-sm') + '<span>Unduh Dashboard</span>' + iconSvg('chevron-down', 'icon-sm') + '</button>' +
+            '<div class="kd-export-menu hidden rr-export-menu">' +
+            '<button type="button" class="kd-export-item" data-export-fmt="png"><span>Unduh Gambar HD</span><span class="kd-export-ext">.PNG</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="pdf"><span>Unduh Dokumen Cetak</span><span class="kd-export-ext">.PDF</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="svg"><span>Unduh Vektor Grafis</span><span class="kd-export-ext">.SVG</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="html"><span>Unduh Dashboard Interaktif</span><span class="kd-export-ext">.HTML</span></button>' +
+            '</div></div></div>' +
+
+            '<div class="kd-row1">' +
+            '<div class="kd-kpi-card accent-teal hp-interactive" data-rr-kpi-tier="ALL" data-tt-title="Total Nasabah Dinilai" data-tt-val="' + RegReportsUiHelpers.formatInt(t.all) + ' Nasabah" data-tt-sub="Cut-Off ' + esc(data.cutOffDate) + ' · Klik untuk reset filter tier"><div><div class="kd-kpi-label">Total Nasabah Dinilai</div><div class="kd-kpi-num">' + RegReportsUiHelpers.formatInt(t.all) + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-VIEW">' + data.byChannel.length + ' Channel</span></div></div>' +
+            '<div class="kd-kpi-card accent-soft hp-interactive" data-rr-kpi-tier="LOW" data-tt-title="Low Risk Customer" data-tt-val="' + RegReportsUiHelpers.formatInt(t.unfilteredLow) + ' Nasabah" data-tt-sub="' + t.lowPct.toFixed(1).replace('.', ',') + '% dari total · Klik untuk filter Low Risk"><div><div class="kd-kpi-label">Low Risk</div><div class="kd-kpi-num">' + RegReportsUiHelpers.formatInt(t.unfilteredLow) + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-KANTOR_CABANG">' + t.lowPct.toFixed(1).replace('.', ',') + '%</span></div></div>' +
+            '<div class="kd-kpi-card accent-brown hp-interactive" data-rr-kpi-tier="MEDIUM" data-tt-title="Medium Risk Customer" data-tt-val="' + RegReportsUiHelpers.formatInt(t.unfilteredMed) + ' Nasabah" data-tt-sub="' + t.medPct.toFixed(1).replace('.', ',') + '% dari total · Klik untuk filter Medium Risk"><div><div class="kd-kpi-label">Medium Risk</div><div class="kd-kpi-num">' + RegReportsUiHelpers.formatInt(t.unfilteredMed) + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-EXECUTIVE">' + t.medPct.toFixed(1).replace('.', ',') + '%</span></div></div>' +
+            '<div class="kd-kpi-card accent-orange hp-interactive" data-rr-kpi-tier="HIGH" data-tt-title="High Risk Customer" data-tt-val="' + RegReportsUiHelpers.formatInt(t.unfilteredHigh) + ' Nasabah (' + t.highPct.toFixed(2).replace('.', ',') + '%)" data-tt-sub="Termasuk PEP: ' + t.pepCount + ' nasabah · Klik untuk filter High Risk"><div><div class="kd-kpi-label">High Risk</div><div class="kd-kpi-num">' + RegReportsUiHelpers.formatInt(t.unfilteredHigh) + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-MAKER">' + t.highPct.toFixed(2).replace('.', ',') + '%</span><span class="role-pill role-pill-REVIEWER">PEP: ' + t.pepCount + '</span></div></div>' +
+            '</div>' +
+
+            '<div class="kd-row2 aml-row2-risk">' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('layers') + '<span>Breakdown Risk Rating per Channel</span></div>' +
+            '<div class="rr-seg-toggle"><button type="button" class="rr-seg-btn' + (barMode === 'table' ? ' active' : '') + '" data-rr-barmode="table">Tabel</button><button type="button" class="rr-seg-btn' + (barMode === 'volume' ? ' active' : '') + '" data-rr-barmode="volume">Volume</button><button type="button" class="rr-seg-btn' + (barMode === 'share' ? ' active' : '') + '" data-rr-barmode="share">Komposisi %</button></div></div>' +
+            (barMode === 'table'
+              ? '<div class="kd-card-body aml-table-body">' + channelTableHtml + '</div>'
+              : '<div class="kd-card-body chart-bleed"><div class="kd-line-host" data-rr-bar-host="1"></div></div>') +
+            '</section>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('users') + '<span>Profil Risiko per Kategori Nasabah</span></div><span class="slot-tag">Low · Med · High</span></div>' +
+            '<div class="kd-card-body">' + donutTrioHtml + '</div></section>' +
+            '</div>' +
+
+            '<div class="kd-row3">' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('alert-circle') + '<span>Konsentrasi High Risk per Channel</span></div><span class="kores-peak-badge">' + (data.highRiskByChannel[0] ? esc(data.highRiskByChannel[0].label + ': ' + data.highRiskByChannel[0].pct + '%') : '—') + '</span></div>' +
+            '<div class="kd-card-body top">' + hrBarsHtml + '</div></section>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('pie-chart') + '<span>Komposisi Risk Tier</span></div><span class="slot-tag">' + F.formatCompactInt(t.unfilteredAll) + ' Nasabah</span></div>' +
+            '<div class="kd-card-body"><div class="kd-pie-layout"><div class="kd-pie-visual">' + PieChartComponent.renderSvg(data.pieItems, t.unfilteredAll) + '</div><div class="kd-pie-legend">' +
+            data.pieItems.map(function (it) {
+              return '<div class="kd-pie-row interactive hp-interactive' + (filters.tier === it.key ? ' active-filter' : '') + '" data-pie-key="' + esc(it.key) + '" data-tt-title="' + esc(it.label) + '" data-tt-val="' + RegReportsUiHelpers.formatInt(it.count) + ' Nasabah (' + it.pct + '%)" data-tt-sub="Klik untuk filter tier">' +
+                '<span style="display:inline-flex;align-items:center;gap:7px;font-weight:700;color:var(--hibank-ink);"><span class="kores-legend-dot" style="background:' + it.color + ';"></span><span>' + esc(it.label) + '</span></span>' +
+                '<span style="font-family:var(--font-mono);font-weight:700;color:var(--hibank-ink);">' + RegReportsUiHelpers.formatCompactInt(it.count) + ' <span class="kd-pct">(' + it.pct + '%)</span></span></div>';
+            }).join('') + '</div></div></div></section>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('shield-check') + '<span>Segmentasi Risiko Khusus</span></div><span class="slot-tag">Watchlist</span></div>' +
+            '<div class="kd-card-body">' + specialHtml + '</div></section>' +
+            '</div></div>';
+
+          cleanupBar = RegReportsSvgCharts.mountRiskChannelResponsive(targetEl.querySelector('[data-rr-bar-host="1"]'), data.byChannel, barMode === 'share' ? 'share' : 'volume', function (ch) {
+            filters.channel = filters.channel === ch ? 'ALL' : ch;
+            renderFromStore();
+          });
+
+          targetEl.querySelector('.rr-f-channel')?.addEventListener('change', function (e) { filters.channel = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.rr-f-category')?.addEventListener('change', function (e) { filters.category = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.rr-f-tier')?.addEventListener('change', function (e) { filters.tier = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.rr-f-reset')?.addEventListener('click', function () { filters.channel = 'ALL'; filters.category = 'ALL'; filters.tier = 'ALL'; renderFromStore(); });
+          targetEl.querySelectorAll('[data-rr-barmode]').forEach(function (btn) {
+            btn.addEventListener('click', function () { barMode = btn.getAttribute('data-rr-barmode'); renderFromStore(); });
+          });
+          targetEl.querySelectorAll('[data-pie-key], [data-rr-kpi-tier]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const k = el.getAttribute('data-pie-key') || el.getAttribute('data-rr-kpi-tier');
+              filters.tier = (k === 'ALL' || filters.tier === k) ? 'ALL' : k;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-rr-bar-ch], [data-rr-row-ch]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const ch = el.getAttribute('data-rr-bar-ch') || el.getAttribute('data-rr-row-ch');
+              filters.channel = filters.channel === ch ? 'ALL' : ch;
+              renderFromStore();
+            });
+          });
+
+          targetEl.querySelector('.rr-refresh')?.addEventListener('click', async () => {
+            const res = await this.store.ensureLoaded(ctx.token, true);
+            if (res && res.ok) { renderFromStore(); ctx.showToast('Data Risk Rating berhasil disinkronkan.'); }
+            else ctx.showToast((res && res.message) || 'Gagal sinkronisasi.', true);
+          });
+
+          targetEl.querySelector('.rr-csv-btn')?.addEventListener('click', function () {
+            const p2 = function (v) { return v.toFixed(2) + '%'; };
+            const rows = data.channelTable.map(function (r) {
+              return [data.cutOffDate, r.channel, r.category, r.low, p2(r.lowPct), r.medium, p2(r.medPct), r.high, p2(r.highPct), r.total, p2(r.sharePct)];
+            });
+            const tt = data.channelTableTotal;
+            rows.push([data.cutOffDate, 'TOTAL', '', tt.low, p2(tt.lowPct), tt.medium, p2(tt.medPct), tt.high, p2(tt.highPct), tt.total, p2(tt.sharePct)]);
+            RegReportsUiHelpers.triggerCsvDownload(['Cut-Off Date', 'Channel', 'Category', 'Low', '% Low', 'Medium', '% Medium', 'High', '% High', 'Total', '% dari Total'], rows, 'HiPortal_Risk_Rating_Customer');
+            ctx.showToast('CSV Risk Rating Customer berhasil diunduh.');
+          });
+
+          const expTrig = targetEl.querySelector('.rr-export-trigger'), expMenu = targetEl.querySelector('.rr-export-menu');
+          if (expTrig && expMenu) {
+            expTrig.addEventListener('click', function (e) {
+              e.stopPropagation();
+              const isOpen = !expMenu.classList.contains('hidden');
+              expMenu.classList.toggle('hidden', isOpen);
+              expTrig.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+            });
+            expMenu.querySelectorAll('[data-export-fmt]').forEach(function (btn) {
+              btn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                expMenu.classList.add('hidden');
+                const fmt = btn.getAttribute('data-export-fmt');
+                if (fmt === 'html') {
+                  DashboardHtmlExporter.export({ storeKey: 'regReports', routeId: 'assign-RISK_RATING-dashboard', title: 'Dashboard Risk Rating Customer', fileBase: 'HiPortal_Dashboard_RiskRating', user: ctx.user, showToast: ctx.showToast });
+                  return;
+                }
+                const svg = RegReportsVectorExporter.buildRiskRatingSvg(data);
+                RegReportsVectorExporter.exportSvgString(fmt, svg, 'HiPortal_Dashboard_RiskRating', 'Dashboard Risk Rating Customer', ctx.showToast);
+              });
+            });
+            docClick = function () { if (!expMenu.classList.contains('hidden')) expMenu.classList.add('hidden'); };
+            document.addEventListener('click', docClick);
+          }
+        };
+
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Dashboard Risk Rating Customer…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok || !loaded.riskRating) {
+          targetEl.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat Risk Rating Customer.') + '</div>';
+          return;
+        }
+        renderFromStore();
+      }
+    }
+
+    class RiskRatingExecutiveDetailsView {
+      constructor(store) {
+        this.store = store;
+      }
+
+      async mount(targetEl, ctx) {
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        if (!loaded || !loaded.ok || !loaded.riskRating) {
+          targetEl.innerHTML = '<div class="shell-card">Gagal memuat rincian tabel Risk Rating.</div>';
+          return;
+        }
+        const data = this.store.getRiskRatingAnalytics({});
+        const allRows = data.detailRows.map(function (r) {
+          return {
+            group: 'Channel Matrix',
+            channel: r.channel,
+            category: r.category,
+            low: RegReportsUiHelpers.formatInt(r.low),
+            medium: RegReportsUiHelpers.formatInt(r.medium),
+            high: RegReportsUiHelpers.formatInt(r.high),
+            total: RegReportsUiHelpers.formatInt(r.total),
+            note: 'High Risk ' + r.highPct.toFixed(2).replace('.', ',') + '%'
+          };
+        }).concat(data.specialIndicators.map(function (sp) {
+          return {
+            group: 'Special Watchlist',
+            channel: 'Indicator',
+            category: sp.label,
+            low: '—',
+            medium: '—',
+            high: sp.raw,
+            total: sp.raw,
+            note: sp.count > 0 ? 'Perlu EDD & Monitoring' : 'Zero Exposure'
+          };
+        }));
+
+        let query = '', page = 1;
+        const pageSize = 8;
+
+        targetEl.innerHTML =
+          '<div class="exec-detail-card">' +
+          '<div class="slot-card-header" style="padding:10px 14px;"><div class="slot-card-title" style="font-size:13px;">' + iconSvg('shield-check', 'icon-sm') + '<span>Matriks Risk Rating &amp; Watchlist (Cut-Off ' + esc(data.cutOffDate) + ')</span></div>' +
+          '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input type="text" class="form-input with-left-icon rr-ed-search" placeholder="Cari channel, kategori, PEP…" /></div></div></div>' +
+          '<div class="exec-detail-scroll"><table class="shell-table"><thead><tr><th>Segmen</th><th>Channel</th><th>Kategori / Indikator</th><th style="text-align:right;">Low Risk</th><th style="text-align:right;">Medium Risk</th><th style="text-align:right;">High Risk</th><th style="text-align:right;">Total</th><th>Catatan</th></tr></thead><tbody class="rr-ed-tbody"></tbody></table></div>' +
+          '<div class="exec-pager-bar"><span class="rr-ed-info">—</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary rr-ed-prev" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" class="btn-secondary rr-ed-next" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></div>';
+
+        const tbody = targetEl.querySelector('.rr-ed-tbody'), infoEl = targetEl.querySelector('.rr-ed-info');
+        const tableEl = targetEl.querySelector('.exec-detail-scroll .shell-table');
+        const prevBtn = targetEl.querySelector('.rr-ed-prev'), nextBtn = targetEl.querySelector('.rr-ed-next');
+
+        const renderPage = function () {
+          const q = query.trim().toLowerCase();
+          const filtered = allRows.filter(function (r) {
+            return !q || (r.group + ' ' + r.channel + ' ' + r.category + ' ' + r.note).toLowerCase().indexOf(q) !== -1;
+          });
+          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          if (page > totalPages) page = totalPages;
+          const start = (page - 1) * pageSize;
+          const slice = filtered.slice(start, start + pageSize);
+          if (tableEl) tableEl.classList.toggle('exec-fill-8', slice.length === pageSize);
+
+          tbody.innerHTML = slice.length
+            ? slice.map(function (r) {
+                const isSpec = r.group === 'Special Watchlist';
+                return '<tr><td><span class="role-pill ' + (isSpec ? 'role-pill-REVIEWER' : 'role-pill-VIEW') + '">' + esc(r.group) + '</span></td>' +
+                  '<td><strong>' + esc(r.channel) + '</strong></td>' +
+                  '<td>' + esc(r.category) + '</td>' +
+                  '<td class="rr-num" style="color:var(--hibank-teal);font-weight:600;">' + esc(r.low) + '</td>' +
+                  '<td class="rr-num" style="color:var(--hibank-brown);font-weight:600;">' + esc(r.medium) + '</td>' +
+                  '<td class="rr-num" style="color:var(--hibank-orange);font-weight:700;">' + esc(r.high) + '</td>' +
+                  '<td class="rr-num"><strong>' + esc(r.total) + '</strong></td>' +
+                  '<td style="font-size:11.5px;color:var(--hibank-ink-muted);">' + esc(r.note) + '</td></tr>';
+              }).join('')
+            : '<tr><td colspan="8" class="shell-table-empty">Tidak ada data yang cocok.</td></tr>';
+          infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' baris · Halaman ' + page + '/' + totalPages;
+          prevBtn.disabled = page <= 1;
+          nextBtn.disabled = page >= totalPages;
+        };
+
+        renderPage();
+        targetEl.querySelector('.rr-ed-search').addEventListener('input', function (e) { query = e.target.value; page = 1; renderPage(); });
+        prevBtn.addEventListener('click', function () { if (page > 1) { page--; renderPage(); } });
+        nextBtn.addEventListener('click', function () { page++; renderPage(); });
+      }
+    }
+
+    /* ========================================================================
+       2. LTKT (CTR) & LTKL (IFTI) — 1-PAGE DASHBOARD & EXECUTIVE SLIDES 06/07
+       ======================================================================== */
+    class CtrIftiDashboardView {
+      constructor(store, mode) {
+        this.store = store;
+        this.mode = mode; // 'LTKT' | 'LTKL'
+      }
+
+      async mount(targetEl, ctx) {
+        const isLtkl = this.mode === 'LTKL';
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const uid = 'ciGrad_' + this.mode + '_' + Math.random().toString(36).slice(2, 7);
+        const filters = { jenis: 'ALL', month: 'ALL', status: 'ALL', pic: 'ALL', metricMode: 'count', maskNames: true };
+        let cleanupLine = null, docClick = null;
+        InteractiveTooltip.bindContainer(targetEl);
+
+        const dispose = function () {
+          if (cleanupLine) { cleanupLine(); cleanupLine = null; }
+          if (docClick) { document.removeEventListener('click', docClick); docClick = null; }
+        };
+        if (typeof ctx.registerCleanup === 'function') ctx.registerCleanup(dispose);
+
+        const hasFilter = function () {
+          return filters.jenis !== 'ALL' || filters.month !== 'ALL' || filters.status !== 'ALL' || filters.pic !== 'ALL';
+        };
+
+        const renderFromStore = () => {
+          dispose();
+          const data = isLtkl ? this.store.getIftiAnalytics(filters) : this.store.getCtrAnalytics(filters);
+          const k = data.kpis;
+
+          const monthOpts = RegReportsUiHelpers.MONTHS_ID.map(function (mn, idx) {
+            return '<option value="' + idx + '"' + (String(filters.month) === String(idx) ? ' selected' : '') + '>' + mn + '</option>';
+          }).join('');
+          const picOpts = (data.picsList || []).map(function (p) {
+            return '<option value="' + esc(p) + '"' + (filters.pic === p ? ' selected' : '') + '>' + esc(p) + '</option>';
+          }).join('');
+
+          // ---- hiPRISM-style layout: Volume Trend + Amount Trend, then In-Depth Analysis of the focus month ----
+          const F = RegReportsUiHelpers;
+          const fc = data.focus, tr = data.trend;
+          const nMonths = tr.lastIdx >= 1 ? tr.lastIdx + 1 : 12;
+          const cutM = function (arr) { return arr.slice(0, nMonths); };
+          // Trend follows every filter (incl. month) exactly like the Korespondensi / Pengkinian / Tunda trend charts.
+          const mo = data.monthly;
+          const volSeries = { labels: cutM(mo.labels), counts: cutM(mo.counts), amounts: cutM(mo.amounts), trx: cutM(mo.trx), metricMode: 'count', color: '#047F8C' };
+          volSeries.maxVal = Math.max.apply(null, volSeries.counts.concat([0]));
+          const amtSeries = { labels: volSeries.labels, counts: volSeries.counts, amounts: volSeries.amounts, trx: volSeries.trx, metricMode: 'amount', color: '#047F8C' };
+          amtSeries.maxVal = Math.max.apply(null, amtSeries.amounts.concat([0]));
+          const volPeakIdx = volSeries.maxVal > 0 ? volSeries.counts.indexOf(volSeries.maxVal) : -1;
+          const amtPeakIdx = amtSeries.maxVal > 0 ? amtSeries.amounts.indexOf(amtSeries.maxVal) : -1;
+          const tieCount = function (arr, mx) { return arr.filter(function (v) { return v === mx; }).length - 1; };
+          const volTies = volPeakIdx >= 0 ? tieCount(volSeries.counts, volSeries.maxVal) : 0;
+          const volPeakTxt = volPeakIdx >= 0 ? 'Puncak: ' + volSeries.labels[volPeakIdx] + (volTies > 0 ? ' +' + volTies : '') + ' (' + volSeries.maxVal + ' lap)' : '—';
+          const amtPeakTxt = amtPeakIdx >= 0 ? 'Puncak: ' + amtSeries.labels[amtPeakIdx] + ' (' + F.formatCompactRp(amtSeries.maxVal) + ')' : '—';
+          const periodTotalCount = volSeries.counts.reduce(function (sum, v) { return sum + v; }, 0);
+          const periodTotalAmt = amtSeries.amounts.reduce(function (sum, v) { return sum + v; }, 0);
+
+          const L = isLtkl
+            ? { inTitle: 'Top 5 Incoming (TKLIB)', outTitle: 'Top 5 Outgoing (TKLOB)', inShort: 'Incoming', outShort: 'Outgoing', inCode: 'TKLIB', outCode: 'TKLOB', flowTitle: 'Porsi Arus Dana' }
+            : { inTitle: 'Top 5 Kas Masuk (LTKTM)', outTitle: 'Top 5 Kas Keluar (LTKTK)', inShort: 'Kas Masuk', outShort: 'Kas Keluar', inCode: 'LTKTM', outCode: 'LTKTK', flowTitle: 'Porsi Arus Kas' };
+          const COL_IN = '#047F8C', COL_OUT = '#D95829';
+
+          const deltaHtml = function (cur, prev) {
+            if (!fc.prevLabel) return '';
+            if (!prev) return cur > 0 ? '<span class="aml-delta up" title="Bulan sebelumnya nihil">Baru vs ' + esc(fc.prevLabel) + '</span>' : '';
+            const d = ((cur - prev) / prev) * 100;
+            const cls = d > 0.5 ? 'up' : (d < -0.5 ? 'down' : 'flat');
+            return '<span class="aml-delta ' + cls + '" title="Dibanding ' + esc(fc.prevLabel) + ': ' + esc(F.formatCompactRp(prev)) + '">' + (cls === 'up' ? '▲ ' : (cls === 'down' ? '▼ ' : '')) + Math.abs(d).toFixed(0) + '% vs ' + esc(fc.prevLabel) + '</span>';
+          };
+
+          const flowTotal = fc.totalAmount;
+          const flowItems = [
+            { key: 'Incoming', label: L.inShort, code: L.inCode, side: fc.incoming, color: COL_IN },
+            { key: 'Outgoing', label: L.outShort, code: L.outCode, side: fc.outgoing, color: COL_OUT }
+          ];
+          const flowPieSvg = RegReportsSvgCharts.renderPieSvg(flowItems.map(function (it) {
+            return {
+              key: it.key, label: it.label + ' (' + it.code + ')', value: it.side.amount, color: it.color,
+              ttVal: F.formatRp(it.side.amount) + ' (' + F.formatPct(it.side.amount, flowTotal, 1) + ')',
+              ttSub: it.side.count + ' laporan · ' + it.side.cifCount + ' CIF · Klik untuk filter'
+            };
+          }), L.flowTitle + ' ' + fc.label);
+          const flowLegend = flowItems.map(function (it) {
+            return '<div class="kd-pie-row interactive hp-interactive aml-flow-row' + (filters.jenis === it.key ? ' active-filter' : '') + '" data-pie-key="' + it.key + '" data-tt-title="' + esc(it.label + ' (' + it.code + ') · ' + fc.label) + '" data-tt-val="' + esc(F.formatRp(it.side.amount)) + '" data-tt-sub="' + esc(it.side.count + ' laporan · ' + it.side.trx + ' transaksi · ' + it.side.cifCount + ' CIF · Klik untuk filter') + '">' +
+              '<div class="aml-flow-top"><span class="aml-flow-name"><span class="kores-legend-dot" style="background:' + it.color + ';"></span>' + esc(it.label) + '</span><span class="aml-flow-pct">' + F.formatPct(it.side.amount, flowTotal, 1) + '</span></div>' +
+              '<div class="aml-flow-meta"><strong>' + esc(F.formatCompactRp(it.side.amount)) + '</strong><span>' + it.side.count + ' lap · ' + it.side.cifCount + ' CIF</span></div>' +
+              (fc.prevLabel ? '<div class="aml-flow-meta">' + deltaHtml(it.side.amount, it.side.prevAmount) + '</div>' : '') + '</div>';
+          }).join('');
+
+          const topTable = function (side, dirKey, title, color, shortLbl) {
+            const rows = side.top;
+            const maxAmt = rows.length ? (rows[0].amount || 1) : 1;
+            const body = rows.length
+              ? '<div class="rr-mini-scroll"><table class="rr-mini-table aml-top-table"><thead><tr><th>#</th><th>CIF &amp; Nama</th><th class="rr-num">Total Nominal</th><th class="rr-num" title="Jumlah laporan">Lap.</th><th class="rr-num" title="Frekuensi transaksi">Frek.</th></tr></thead><tbody>' +
+                rows.map(function (r, idx) {
+                  const share = side.amount > 0 ? (r.amount / side.amount) * 100 : 0;
+                  const ttSub = r.reports + ' laporan · ' + r.frequency + ' transaksi · ' + share.toFixed(1).replace('.', ',') + '% dari total ' + shortLbl + ' ' + fc.label + (r.refs.length ? ' · Ref: ' + r.refs.join(', ') : '');
+                  return '<tr class="hp-interactive" data-tt-title="' + esc(r.displayName) + ' · CIF ' + esc(r.cif) + '" data-tt-val="' + esc(F.formatRp(r.amount)) + '" data-tt-sub="' + esc(ttSub) + '">' +
+                    '<td class="aml-rank">' + (idx + 1) + '</td>' +
+                    '<td class="aml-top-who"><div class="aml-top-name">' + esc(r.displayName) + '</div><div class="aml-top-cif">CIF ' + esc(r.cif) + '</div></td>' +
+                    '<td class="rr-num"><div class="aml-top-amt">' + esc(F.formatCompactRp(r.amount)) + '</div><div class="aml-top-bar"><span style="width:' + Math.max(4, Math.round((r.amount / maxAmt) * 100)) + '%;background:' + color + ';"></span></div></td>' +
+                    '<td class="rr-num">' + r.reports + '</td>' +
+                    '<td class="rr-num">' + r.frequency + '</td></tr>';
+                }).join('') + '</tbody></table></div>'
+              : '<div class="aml-empty">' + iconSvg('inbox', 'icon-sm') + '<span>Tidak ada laporan ' + esc(shortLbl) + ' pada ' + esc(fc.label) + '.</span></div>';
+            return '<section class="kd-card aml-top-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg(dirKey === 'Incoming' ? 'arrow-down' : 'arrow-up') + '<span>' + esc(title) + '</span></div>' +
+              '<span class="aml-count-badge" style="--aml-badge:' + color + ';" title="Total laporan ' + esc(shortLbl) + ' pada ' + esc(fc.label) + '">' + side.count + ' Laporan</span></div>' +
+              '<div class="kd-card-body" style="padding:0;justify-content:flex-start;">' + body + '</div></section>';
+          };
+
+          const jenisOpt1 = isLtkl ? '<option value="Outgoing"' + (filters.jenis === 'Outgoing' ? ' selected' : '') + '>Outgoing (TKLOB)</option><option value="Incoming"' + (filters.jenis === 'Incoming' ? ' selected' : '') + '>Incoming (TKLIB)</option>'
+            : '<option value="Incoming"' + (filters.jenis === 'Incoming' ? ' selected' : '') + '>Incoming (LTKTM · Kas Masuk)</option><option value="Outgoing"' + (filters.jenis === 'Outgoing' ? ' selected' : '') + '>Outgoing (LTKTK · Kas Keluar)</option>';
+
+          targetEl.innerHTML =
+            '<div class="kd-shell aml-shell-indepth">' +
+            '<div class="kd-topstrip">' +
+            '<div class="kd-topstrip-left">' +
+            '<select class="form-select kd-select-compact ci-f-jenis" aria-label="Filter Jenis"><option value="ALL">Semua Jenis (' + data.allTotal + ')</option>' + jenisOpt1 + '</select>' +
+            '<select class="form-select kd-select-compact ci-f-month" aria-label="Filter Bulan"><option value="ALL">Semua Bulan</option>' + monthOpts + '</select>' +
+            '<select class="form-select kd-select-compact ci-f-status" aria-label="Filter Status"><option value="ALL">Semua Status</option><option value="PROCESSED"' + (filters.status === 'PROCESSED' ? ' selected' : '') + '>P - Processed</option><option value="SUBMITTED"' + (filters.status === 'SUBMITTED' ? ' selected' : '') + '>S - Submitted</option><option value="REJECTED"' + (filters.status === 'REJECTED' ? ' selected' : '') + '>R - Rejected</option></select>' +
+            '<select class="form-select kd-select-compact ci-f-pic" aria-label="Filter PIC"><option value="ALL">Semua PIC</option>' + picOpts + '</select>' +
+            (isLtkl ? '<button type="button" class="btn-secondary ci-mask-toggle" style="height:29px;padding:0 9px;font-size:11px;" title="Toggle Privasi Nama Nasabah">' + iconSvg(filters.maskNames ? 'eye-off' : 'eye', 'icon-sm') + '<span>' + (filters.maskNames ? 'Masked' : 'Full Nama') + '</span></button>' : '') +
+            (hasFilter() ? '<button type="button" class="kd-filter-chip ci-f-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
+            '<span class="rr-cutoff-pill">' + iconSvg('clock', 'icon-sm') + '<span>Cut-Off:</span><strong>' + esc(data.cutOffDate) + '</strong></span>' +
+            '<button type="button" class="topbar-icon-btn ci-refresh" title="Sinkron ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '</div>' +
+            '<div class="kd-topstrip-right">' +
+            '<button type="button" class="btn-secondary ci-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('download', 'icon-sm') + '<span>CSV</span></button>' +
+            '<button type="button" class="kd-export-btn ci-export-trigger" aria-haspopup="true" aria-expanded="false">' + iconSvg('download', 'icon-sm') + '<span>Unduh Dashboard</span>' + iconSvg('chevron-down', 'icon-sm') + '</button>' +
+            '<div class="kd-export-menu hidden ci-export-menu">' +
+            '<button type="button" class="kd-export-item" data-export-fmt="png"><span>Unduh Gambar HD</span><span class="kd-export-ext">.PNG</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="pdf"><span>Unduh Dokumen Cetak</span><span class="kd-export-ext">.PDF</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="svg"><span>Unduh Vektor Grafis</span><span class="kd-export-ext">.SVG</span></button>' +
+            '<button type="button" class="kd-export-item" data-export-fmt="html"><span>Unduh Dashboard Interaktif</span><span class="kd-export-ext">.HTML</span></button>' +
+            '</div></div></div>' +
+
+            '<div class="kd-row1">' +
+            '<div class="kd-kpi-card accent-teal hp-interactive" data-ci-kpi="ALL" data-tt-title="Total Laporan ' + this.mode + '" data-tt-val="' + k.totalLaporan + ' Laporan (' + k.totalTransaksi + ' Transaksi)" data-tt-sub="Dari total ' + data.allTotal + ' laporan terdaftar · Klik untuk reset jenis"><div><div class="kd-kpi-label">Total Laporan ' + this.mode + '</div><div class="kd-kpi-num">' + k.totalLaporan + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-VIEW">' + k.totalTransaksi + ' Trx</span></div></div>' +
+            '<div class="kd-kpi-card accent-orange hp-interactive" data-tt-title="Total Nominal ' + this.mode + '" data-tt-val="' + esc(RegReportsUiHelpers.formatRp(k.totalAmount)) + '" data-tt-sub="Rata-rata per laporan: ' + esc(RegReportsUiHelpers.formatRp(k.avgAmount)) + '"><div><div class="kd-kpi-label">Total Nominal</div><div class="kd-kpi-num" style="font-size:20px;">' + esc(RegReportsUiHelpers.formatCompactRp(k.totalAmount)) + '</div></div><div class="kd-kpi-pills"><span class="role-pill role-pill-EXECUTIVE">IDR</span></div></div>' +
+            '<div class="kd-kpi-card accent-soft hp-interactive" data-ci-kpi="' + (isLtkl ? 'Outgoing' : 'Incoming') + '" data-tt-title="Perbandingan Arah Transaksi" data-tt-val="' + (isLtkl ? ('Outgoing ' + k.outCount + ' vs Incoming ' + k.inCount) : ('Incoming ' + k.inCount + ' vs Outgoing ' + k.outCount)) + '" data-tt-sub="Incoming: ' + esc(RegReportsUiHelpers.formatCompactRp(k.inAmount)) + ' · Outgoing: ' + esc(RegReportsUiHelpers.formatCompactRp(k.outAmount)) + '"><div><div class="kd-kpi-label">' + (isLtkl ? 'Outgoing / Incoming' : 'Incoming / Outgoing') + '</div><div class="kd-kpi-num">' + (isLtkl ? (k.outCount + ' <span style="font-size:14px;color:var(--hibank-ink-subtle);">/ ' + k.inCount + '</span>') : (k.inCount + ' <span style="font-size:14px;color:var(--hibank-ink-subtle);">/ ' + k.outCount + '</span>')) + '</div></div><div class="kd-kpi-pills"><span class="role-pill ' + (isLtkl ? 'role-pill-MAKER' : 'role-pill-KANTOR_CABANG') + '">' + (isLtkl ? 'TKLOB/TKLIB' : 'LTKTM/LTKTK') + '</span></div></div>' +
+            '<div class="kd-kpi-card accent-brown hp-interactive" data-ci-sts-kpi="PROCESSED" data-tt-title="Status goAML Processed" data-tt-val="' + k.processedCount + ' / ' + k.totalLaporan + ' (' + k.processedPct.toFixed(1).replace('.', ',') + '%)" data-tt-sub="Submitted: ' + k.submittedCount + ' · Rejected: ' + k.rejectedCount + ' · Trns. Ditolak: ' + k.totalRejectedTrx + '"><div><div class="kd-kpi-label">Processed goAML</div><div class="kd-kpi-num">' + k.processedPct.toFixed(1).replace('.', ',') + '%</div></div><div class="kd-kpi-pills"><span class="role-pill ' + (k.totalRejectedTrx > 0 ? 'role-pill-MAKER' : 'role-pill-KANTOR_CABANG') + '">Ditolak: ' + k.totalRejectedTrx + '</span></div></div>' +
+            '</div>' +
+
+            '<div class="kd-row2 aml-row2-even">' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('trending-up') + '<span>Tren Volume Laporan ' + this.mode + '</span></div>' +
+            '<div class="aml-head-meta"><span class="aml-head-total">' + periodTotalCount + ' lap</span><span class="kores-peak-badge">' + esc(volPeakTxt) + '</span></div></div>' +
+            '<div class="kd-card-body chart-bleed"><div class="kd-line-host" data-ci-line-host="vol"></div></div></section>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('banknote') + '<span>Tren Nominal ' + this.mode + ' (IDR)</span></div>' +
+            '<div class="aml-head-meta"><span class="aml-head-total">' + esc(F.formatCompactRp(periodTotalAmt)) + '</span><span class="kores-peak-badge">' + esc(amtPeakTxt) + '</span></div></div>' +
+            '<div class="kd-card-body chart-bleed"><div class="kd-line-host" data-ci-line-host="amt"></div></div></section>' +
+            '</div>' +
+
+            '<div class="kd-row3 aml-row3-indepth">' +
+            '<section class="kd-card aml-flow-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('pie-chart') + '<span>' + L.flowTitle + '</span></div><span class="slot-tag">' + esc(fc.label) + '</span></div>' +
+            '<div class="kd-card-body"><div class="kd-pie-layout"><div class="kd-pie-visual">' + flowPieSvg + '</div><div class="kd-pie-legend">' + flowLegend + '</div></div></div></section>' +
+            topTable(fc.incoming, 'Incoming', L.inTitle, COL_IN, L.inShort) +
+            topTable(fc.outgoing, 'Outgoing', L.outTitle, COL_OUT, L.outShort) +
+            '</div></div>';
+
+          const pickMonth = function (moIdx) {
+            filters.month = String(filters.month) === String(moIdx) ? 'ALL' : String(moIdx);
+            renderFromStore();
+          };
+          const offVol = RegReportsSvgCharts.mountCtrIftiTrendResponsive(targetEl.querySelector('[data-ci-line-host="vol"]'), volSeries, this.mode, uid + 'v', pickMonth);
+          const offAmt = RegReportsSvgCharts.mountCtrIftiTrendResponsive(targetEl.querySelector('[data-ci-line-host="amt"]'), amtSeries, this.mode, uid + 'a', pickMonth);
+          cleanupLine = function () { offVol(); offAmt(); };
+
+          targetEl.querySelector('.ci-f-jenis')?.addEventListener('change', function (e) { filters.jenis = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.ci-f-month')?.addEventListener('change', function (e) { filters.month = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.ci-f-status')?.addEventListener('change', function (e) { filters.status = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.ci-f-pic')?.addEventListener('change', function (e) { filters.pic = e.target.value; renderFromStore(); });
+          targetEl.querySelector('.ci-mask-toggle')?.addEventListener('click', function () { filters.maskNames = !filters.maskNames; renderFromStore(); });
+          targetEl.querySelector('.ci-f-reset')?.addEventListener('click', function () { filters.jenis = 'ALL'; filters.month = 'ALL'; filters.status = 'ALL'; filters.pic = 'ALL'; renderFromStore(); });
+          targetEl.querySelectorAll('[data-pie-key], [data-ci-kpi]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const j = el.getAttribute('data-pie-key') || el.getAttribute('data-ci-kpi');
+              filters.jenis = (j === 'ALL' || filters.jenis === j) ? 'ALL' : j;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-bar-key]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const p = el.getAttribute('data-bar-key');
+              filters.pic = filters.pic === p ? 'ALL' : p;
+              renderFromStore();
+            });
+          });
+          targetEl.querySelectorAll('[data-ci-sts], [data-ci-sts-kpi]').forEach(function (el) {
+            el.addEventListener('click', function () {
+              const s = el.getAttribute('data-ci-sts') || el.getAttribute('data-ci-sts-kpi');
+              filters.status = filters.status === s ? 'ALL' : s;
+              renderFromStore();
+            });
+          });
+
+          targetEl.querySelector('.ci-refresh')?.addEventListener('click', async () => {
+            const res = await this.store.ensureLoaded(ctx.token, true);
+            if (res && res.ok) { renderFromStore(); ctx.showToast('Data ' + this.mode + ' berhasil disinkronkan.'); }
+            else ctx.showToast((res && res.message) || 'Gagal sinkronisasi.', true);
+          });
+
+          targetEl.querySelector('.ci-csv-btn')?.addEventListener('click', () => {
+            const headers = isLtkl
+              ? ['Key Laporan', 'Jenis Laporan', 'Jenis TKL', 'Nama File', 'CIF', 'Nama', 'Masked Name', 'Amount', 'PIC', 'Transaksi', 'Entity Ref', 'Trns. Ditolak', 'Status', 'Terkirim Pada']
+              : ['Key Laporan', 'Jenis Laporan', 'Jenis TKT', 'Nama File', 'CIF', 'Name', 'Amount', 'PIC', 'Transaksi', 'Entity Ref', 'Trns. Ditolak', 'Status', 'Terkirim Pada'];
+            const rows = data.topRecords.map(function (r) {
+              return isLtkl
+                ? [r.keyLaporan, r.jenisLaporan, r.direction, r.namaFile, r.cif, filters.maskNames ? r.maskedName : r.fullName, r.maskedName, r.amount, r.updatedBy, r.transaksi, r.entityRef, r.trnsDitolak, r.status, r.terkirimPada]
+                : [r.keyLaporan, r.jenisLaporan, r.direction, r.namaFile, r.cif, r.displayName, r.amount, r.updatedBy, r.transaksi, r.entityRef, r.trnsDitolak, r.status, r.terkirimPada];
+            });
+            RegReportsUiHelpers.triggerCsvDownload(headers, rows, 'HiPortal_' + this.mode + '_' + (isLtkl ? 'IFTI' : 'CTR'));
+            ctx.showToast('CSV ' + this.mode + ' berhasil diunduh.');
+          });
+
+          const expTrig = targetEl.querySelector('.ci-export-trigger'), expMenu = targetEl.querySelector('.ci-export-menu');
+          if (expTrig && expMenu) {
+            expTrig.addEventListener('click', function (e) {
+              e.stopPropagation();
+              const isOpen = !expMenu.classList.contains('hidden');
+              expMenu.classList.toggle('hidden', isOpen);
+              expTrig.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+            });
+            expMenu.querySelectorAll('[data-export-fmt]').forEach((btn) => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                expMenu.classList.add('hidden');
+                const fmt = btn.getAttribute('data-export-fmt');
+                const routeId = isLtkl ? 'assign-LTKL-dashboard' : 'assign-LTKT-dashboard';
+                const title = isLtkl ? 'Dashboard LTKL (IFTI)' : 'Dashboard LTKT (CTR)';
+                if (fmt === 'html') {
+                  DashboardHtmlExporter.export({ storeKey: 'regReports', routeId: routeId, title: title, fileBase: 'HiPortal_Dashboard_' + this.mode, user: ctx.user, showToast: ctx.showToast });
+                  return;
+                }
+                const svg = RegReportsVectorExporter.buildCtrIftiSvg(data);
+                RegReportsVectorExporter.exportSvgString(fmt, svg, 'HiPortal_Dashboard_' + this.mode, title, ctx.showToast);
+              });
+            });
+            docClick = function () { if (!expMenu.classList.contains('hidden')) expMenu.classList.add('hidden'); };
+            document.addEventListener('click', docClick);
+          }
+        };
+
+        if (!this.store.isFresh()) {
+          targetEl.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;color:var(--hibank-ink-muted);"><div class="spinner"></div><span>Memuat Dashboard ' + this.mode + '…</span></div>';
+        }
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        const dataset = isLtkl ? (loaded && loaded.ifti) : (loaded && loaded.ctr);
+        if (!loaded || !loaded.ok || !dataset) {
+          targetEl.innerHTML = '<div class="shell-card">' + esc((loaded && loaded.message) || 'Gagal memuat data ' + this.mode + '.') + '</div>';
+          return;
+        }
+        renderFromStore();
+      }
+    }
+
+    class CtrIftiExecutiveDetailsView {
+      constructor(store, mode) {
+        this.store = store;
+        this.mode = mode; // 'LTKT' | 'LTKL'
+      }
+
+      async mount(targetEl, ctx) {
+        const isLtkl = this.mode === 'LTKL';
+        const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
+        const loaded = await this.store.ensureLoaded(ctx.token, false);
+        const dataset = isLtkl ? (loaded && loaded.ifti) : (loaded && loaded.ctr);
+        if (!loaded || !loaded.ok || !dataset) {
+          targetEl.innerHTML = '<div class="shell-card">Gagal memuat detail tabel ' + this.mode + '.</div>';
+          return;
+        }
+        const analytics = isLtkl ? this.store.getIftiAnalytics({ maskNames: true }) : this.store.getCtrAnalytics({});
+        const rows = analytics.topRecords;
+        let query = '', dirF = 'ALL', page = 1;
+        const pageSize = 8;
+
+        targetEl.innerHTML =
+          '<div class="exec-detail-card">' +
+          '<div class="slot-card-header" style="padding:10px 14px;"><div class="slot-card-title" style="font-size:13px;">' + iconSvg(isLtkl ? 'globe' : 'banknote', 'icon-sm') + '<span>Daftar Laporan ' + this.mode + ' / ' + (isLtkl ? 'IFTI' : 'CTR') + ' (' + rows.length + ')</span></div>' +
+          '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input type="text" class="form-input with-left-icon ci-ed-search" placeholder="Cari Key, CIF, Nasabah, PIC…" /></div>' +
+          '<select class="form-select ci-ed-dir"><option value="ALL">Semua Jenis</option><option value="Incoming">Incoming</option><option value="Outgoing">Outgoing</option></select></div></div>' +
+          '<div class="exec-detail-scroll"><table class="shell-table"><thead><tr><th>Key Laporan</th><th>Terkirim</th><th>Jenis Laporan</th><th>CIF &amp; Nasabah</th><th style="text-align:right;">Nominal (Rp)</th><th style="text-align:right;">Trx / Rej</th><th>PIC Pelapor</th><th>Status</th></tr></thead><tbody class="ci-ed-tbody"></tbody></table></div>' +
+          '<div class="exec-pager-bar"><span class="ci-ed-info">—</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary ci-ed-prev" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" class="btn-secondary ci-ed-next" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></div>';
+
+        const tbody = targetEl.querySelector('.ci-ed-tbody'), infoEl = targetEl.querySelector('.ci-ed-info');
+        const tableEl = targetEl.querySelector('.exec-detail-scroll .shell-table');
+        const prevBtn = targetEl.querySelector('.ci-ed-prev'), nextBtn = targetEl.querySelector('.ci-ed-next');
+
+        const renderPage = function () {
+          const q = query.trim().toLowerCase();
+          const filtered = rows.filter(function (r) {
+            if (dirF !== 'ALL' && r.direction !== dirF) return false;
+            if (q && (r.keyLaporan + ' ' + r.cif + ' ' + r.displayName + ' ' + r.jenisLaporan + ' ' + r.updatedBy + ' ' + r.entityRef).toLowerCase().indexOf(q) === -1) return false;
+            return true;
+          });
+          const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+          if (page > totalPages) page = totalPages;
+          const start = (page - 1) * pageSize;
+          const slice = filtered.slice(start, start + pageSize);
+          if (tableEl) tableEl.classList.toggle('exec-fill-8', slice.length === pageSize);
+
+          tbody.innerHTML = slice.length
+            ? slice.map(function (r) {
+                const stsCls = r.statusKey === 'PROCESSED' ? 'role-pill-KANTOR_CABANG' : (r.statusKey === 'REJECTED' ? 'role-pill-MAKER' : 'role-pill-EXECUTIVE');
+                const dirCls = r.direction === 'Incoming' ? 'role-pill-VIEW' : 'role-pill-MAKER';
+                return '<tr><td style="font-family:var(--font-mono);font-size:11.5px;font-weight:700;white-space:nowrap;">' + esc(r.keyLaporan) + '</td>' +
+                  '<td style="font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;">' + esc(RegReportsUiHelpers.formatDateId(r.terkirimPada)) + '</td>' +
+                  '<td><span class="role-pill ' + dirCls + '">' + esc(r.direction) + '</span><div style="font-size:10.5px;color:var(--hibank-ink-subtle);margin-top:2px;">' + esc(r.entityRef) + '</div></td>' +
+                  '<td><strong>' + esc(r.displayName) + '</strong><div style="font-size:10.5px;font-family:var(--font-mono);color:var(--hibank-ink-subtle);">CIF ' + esc(r.cif) + '</div></td>' +
+                  '<td class="rr-num" style="font-weight:700;color:var(--hibank-teal);">' + esc(RegReportsUiHelpers.formatRp(r.amount)) + '</td>' +
+                  '<td class="rr-num">' + r.transaksi + ' / <span style="color:' + (r.trnsDitolak > 0 ? 'var(--hibank-orange)' : 'var(--hibank-ink-subtle)') + ';font-weight:700;">' + r.trnsDitolak + '</span></td>' +
+                  '<td style="font-size:11.5px;">' + esc(r.updatedBy) + '</td>' +
+                  '<td><span class="role-pill ' + stsCls + '">' + esc(r.status) + '</span></td></tr>';
+              }).join('')
+            : '<tr><td colspan="8" class="shell-table-empty">Tidak ada data yang cocok.</td></tr>';
+          infoEl.textContent = 'Menampilkan ' + (filtered.length ? start + 1 : 0) + '–' + Math.min(filtered.length, start + pageSize) + ' dari ' + filtered.length + ' laporan · Halaman ' + page + '/' + totalPages;
+          prevBtn.disabled = page <= 1;
+          nextBtn.disabled = page >= totalPages;
+        };
+
+        renderPage();
+        targetEl.querySelector('.ci-ed-search').addEventListener('input', function (e) { query = e.target.value; page = 1; renderPage(); });
+        targetEl.querySelector('.ci-ed-dir').addEventListener('change', function (e) { dirF = e.target.value; page = 1; renderPage(); });
+        prevBtn.addEventListener('click', function () { if (page > 1) { page--; renderPage(); } });
+        nextBtn.addEventListener('click', function () { page++; renderPage(); });
+      }
+    }
+
+    // Register all 3 Dashboard-Only Modules + Executive Slides (01/01B, 06/06B, 07/07B)
+    const store = HiPortal.stores.regReports;
+    const riskDash = new RiskRatingDashboardView(store);
+    const riskExec = new RiskRatingExecutiveDetailsView(store);
+    const ltktDash = new CtrIftiDashboardView(store, 'LTKT');
+    const ltktExec = new CtrIftiExecutiveDetailsView(store, 'LTKT');
+    const ltklDash = new CtrIftiDashboardView(store, 'LTKL');
+    const ltklExec = new CtrIftiExecutiveDetailsView(store, 'LTKL');
+
+    HiPortal.views.riskRatingDashboard = riskDash;
+    HiPortal.views.ltktDashboard = ltktDash;
+    HiPortal.views.ltklDashboard = ltklDash;
+
+    HiPortal.core.modules.register('assign-RISK_RATING-dashboard', function (ctx) { riskDash.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('exec-slot-RISK_RATING',        function (ctx) { riskDash.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('exec-detail-RISK_RATING',      function (ctx) { riskExec.mount(ctx.container, ctx); });
+
+    HiPortal.core.modules.register('assign-LTKT-dashboard',        function (ctx) { ltktDash.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('exec-slot-LTKT',               function (ctx) { ltktDash.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('exec-detail-LTKT',             function (ctx) { ltktExec.mount(ctx.container, ctx); });
+
+    HiPortal.core.modules.register('assign-LTKL-dashboard',        function (ctx) { ltklDash.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('exec-slot-LTKL',               function (ctx) { ltklDash.mount(ctx.container, ctx); });
+    HiPortal.core.modules.register('exec-detail-LTKL',             function (ctx) { ltklExec.mount(ctx.container, ctx); });
+  })(window);
+</script>
