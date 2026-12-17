@@ -2,7 +2,7 @@
 
 Repo ini berisi **48 file siap push** (`appsscript.json`, `.claspignore`, **15 `.gs`**, **31 `.html`**) yang sudah dibersihkan 100% dari seluruh data dummy operasional dan sudah lolos uji otomatis GAS V8 + uji live browser (Desktop Light/Dark & Mobile).
 
-> File panduan `MIGRATION_GUIDE.md`, `.gitignore`, dan `.gitattributes` otomatis diabaikan oleh `.claspignore` saat `clasp push -f`.
+> File panduan `MIGRATION_GUIDE.md` dan `.gitattributes` otomatis diabaikan oleh `.claspignore` saat `clasp push -f`.
 
 ---
 
@@ -27,6 +27,10 @@ Prasyarat di laptop kantor: **Git** dan **Node.js (LTS)**.
    git clone https://github.com/StevChrist/portal-HiBank.git
    cd portal-HiBank
    ```
+   **Wajib — pasang aturan pengecualian lokal** (repo ini sengaja tidak memuat `.gitignore`), agar kredensial & dokumen kerja tidak pernah ikut ter-commit:
+   ```powershell
+   Set-Content -Path .git\info\exclude -Encoding ascii -Value @('.clasprc.json','.clasp.json','.env','.env.*','*.pem','*.key','*.p12','credentials*.json','client_secret*.json','service-account*.json','token*.json','*.pdf','*.zip','*.xlsx','*.xls','*.csv','*.docx','*.doc','*.xml','preview/','_backup_*/','*.bak','*.orig','*.tmp','*~','node_modules/','package-lock.json','*.log','logs/','.vscode/','.idea/','*.swp','*.code-workspace','.claude/','.DS_Store','Thumbs.db','desktop.ini','ehthumbs.db','.gitignore')
+   ```
 2. Pasang & login `clasp` (pakai akun Google kantor yang akan memiliki project Apps Script):
    ```powershell
    npm install -g @google/clasp
@@ -39,7 +43,7 @@ Prasyarat di laptop kantor: **Git** dan **Node.js (LTS)**.
    Set-Content -Path .clasp.json -Value '{"scriptId":"<SCRIPT_ID_KANTOR>","rootDir":"."}' -Encoding utf8
    ```
    > ⚠️ **Jangan** memakai `clasp clone` di folder ini — perintah itu menarik project kantor yang masih kosong dan **menimpa `Code.gs` & `appsscript.json`** lokal.
-   > `.clasp.json` sengaja tidak ikut di GitHub (masuk `.gitignore`) karena Script ID tiap laptop/akun bisa berbeda.
+   > `.clasp.json` sengaja tidak ikut di GitHub (diabaikan lewat `.git/info/exclude`) karena Script ID tiap laptop/akun bisa berbeda.
 5. Push seluruh 48 file ke Apps Script kantor:
    ```powershell
    clasp push -f
@@ -89,5 +93,5 @@ Seluruh ID Sheet & Folder kini **terpusat di 1 tempat saja**: blok `PRODUCTION_R
 ## Alur Update Kode Selanjutnya (Laptop Rumah ⇄ Laptop Kantor via GitHub)
 - Laptop yang mengubah kode: `git add -A` → `git commit -m "keterangan"` → `git push`.
 - Laptop lain: `git pull` → `clasp push -f`.
-- File `.gitignore` menahan kredensial (`.clasprc.json`, `.env`), `.clasp.json`, serta seluruh dokumen kerja (`*.pdf`, `*.xlsx`, `*.csv`, `*.docx`, `*.zip`) agar data classified tidak pernah ikut ter-commit.
+- Aturan di `.git/info/exclude` (dipasang di Langkah 1, **di setiap laptop**) menahan kredensial (`.clasprc.json`, `.env`), `.clasp.json`, serta seluruh dokumen kerja (`*.pdf`, `*.xlsx`, `*.csv`, `*.docx`, `*.zip`) agar data classified tidak pernah ikut ter-commit. Cek sebelum commit: `git status` tidak boleh menampilkan file PDF/Excel/CSV.
 
