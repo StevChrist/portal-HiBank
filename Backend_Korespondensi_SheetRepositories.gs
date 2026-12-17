@@ -9,7 +9,7 @@
  */
 
 const KORESPONDENSI_CONFIG = Object.freeze({
-  SPREADSHEET_ID: '1C9UdqVLztORQtJvqJQvZlDLtULaBnmU5PXMHN822Lf0', // Spreadsheet khusus modul Korespondensi
+  get SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.KORESPONDENSI_SHEET_ID; },
   LOGBOOK_SHEET_NAME: 'Input & Buat Surat',
   MASTER_KANTOR_SHEET_NAME: 'Data Master Kantor',
   SLA_DAYS_LIMIT: 14,

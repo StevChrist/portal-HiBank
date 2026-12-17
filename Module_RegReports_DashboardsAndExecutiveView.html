@@ -476,14 +476,16 @@
 
         // Row 3: high-risk concentration
         const maxHr = Math.max.apply(null, data.highRiskByChannel.map(function (x) { return x.count; }).concat([1]));
-        const hrBars = data.highRiskByChannel.slice(0, 5).map(function (h, idx) {
-          const hy = 626 + idx * 54;
-          const w = Math.max(10, Math.round((h.count / maxHr) * 510));
-          return '<text x="52" y="' + hy + '" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(h.label) + '</text>' +
-            '<text x="562" y="' + hy + '" text-anchor="end" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(F.formatInt(h.count)) + ' <tspan fill="' + th.muted + '">(' + h.pct + '%)</tspan></text>' +
-            '<rect x="52" y="' + (hy + 10) + '" width="510" height="9" rx="4.5" fill="' + th.track + '"/>' +
-            '<rect x="52" y="' + (hy + 10) + '" width="' + w + '" height="9" rx="4.5" fill="#D95829"/>';
-        }).join('');
+        const hrBars = data.highRiskByChannel.length
+          ? data.highRiskByChannel.slice(0, 5).map(function (h, idx) {
+              const hy = 626 + idx * 54;
+              const w = Math.max(10, Math.round((h.count / maxHr) * 510));
+              return '<text x="52" y="' + hy + '" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(h.label) + '</text>' +
+                '<text x="562" y="' + hy + '" text-anchor="end" font-size="13" font-weight="700" fill="' + th.ink + '">' + xml(F.formatInt(h.count)) + ' <tspan fill="' + th.muted + '">(' + h.pct + '%)</tspan></text>' +
+                '<rect x="52" y="' + (hy + 10) + '" width="510" height="9" rx="4.5" fill="' + th.track + '"/>' +
+                '<rect x="52" y="' + (hy + 10) + '" width="' + w + '" height="9" rx="4.5" fill="#D95829"/>';
+            }).join('')
+          : '<text x="310" y="730" text-anchor="middle" font-size="13" fill="' + th.muted + '">Belum ada data Risk Rating pada Sheet.</text>';
 
         // Row 3: risk tier composition donut
         const tierDonut = RegReportsVectorExporter.exportPie(735, 730, 110, data.pieItems.map(function (it) { return { value: it.count, color: it.color }; }));
@@ -642,13 +644,15 @@
 
           // High-risk concentration bars
           const maxHr = Math.max.apply(null, data.highRiskByChannel.map(function (x) { return x.count; }).concat([1]));
-          const hrBarsHtml = '<div class="kd-compact-bars">' + data.highRiskByChannel.map(function (h) {
-            const w = Math.max(h.count > 0 ? 5 : 0, Math.round((h.count / maxHr) * 100));
-            return '<div class="kores-hbar-item interactive hp-interactive" data-rr-bar-ch="' + esc(h.key) + '" data-tt-title="High Risk · ' + esc(h.label) + '" data-tt-val="' + RegReportsUiHelpers.formatInt(h.count) + ' Nasabah (' + h.pct + '% dari High Risk)" data-tt-sub="' + esc(h.sub) + '">' +
-              '<div class="kores-hbar-top"><span class="kores-hbar-label">' + esc(h.label) + ' <span class="kd-pct">(' + h.pctRate.toFixed(2).replace('.', ',') + '% rate)</span></span>' +
-              '<span class="kores-hbar-val">' + RegReportsUiHelpers.formatInt(h.count) + ' <span class="kd-pct">(' + h.pct + '%)</span></span></div>' +
-              '<div class="kores-hbar-track"><div class="kores-hbar-fill orange" style="width:' + w + '%;"></div></div></div>';
-          }).join('') + '</div>';
+          const hrBarsHtml = data.highRiskByChannel.length
+            ? '<div class="kd-compact-bars">' + data.highRiskByChannel.map(function (h) {
+                const w = Math.max(h.count > 0 ? 5 : 0, Math.round((h.count / maxHr) * 100));
+                return '<div class="kores-hbar-item interactive hp-interactive" data-rr-bar-ch="' + esc(h.key) + '" data-tt-title="High Risk · ' + esc(h.label) + '" data-tt-val="' + RegReportsUiHelpers.formatInt(h.count) + ' Nasabah (' + h.pct + '% dari High Risk)" data-tt-sub="' + esc(h.sub) + '">' +
+                  '<div class="kores-hbar-top"><span class="kores-hbar-label">' + esc(h.label) + ' <span class="kd-pct">(' + h.pctRate.toFixed(2).replace('.', ',') + '% rate)</span></span>' +
+                  '<span class="kores-hbar-val">' + RegReportsUiHelpers.formatInt(h.count) + ' <span class="kd-pct">(' + h.pct + '%)</span></span></div>' +
+                  '<div class="kores-hbar-track"><div class="kores-hbar-fill orange" style="width:' + w + '%;"></div></div></div>';
+              }).join('') + '</div>'
+            : '<div class="aml-empty">' + iconSvg('inbox', 'icon-sm') + '<span>Belum ada data Risk Rating pada Sheet.</span></div>';
 
           // ---- hiPRISM "AML Risk Profile": channel breakdown table + per-category donuts ----
           const F = RegReportsUiHelpers;
@@ -680,7 +684,7 @@
               tierCell(tot.high, tot.highPct, 'rr-col-high', 'HIGH') +
               '<td class="rr-num"><div class="aml-cell-num">' + F.formatInt(tot.total) + '</div><div class="aml-cell-pct">' + pct1(tot.sharePct) + '</div></td></tr></tfoot></table></div>' +
               '<div class="aml-table-note">% Low · Medium · High = proporsi di dalam baris &nbsp;|&nbsp; % Total = porsi dari seluruh nasabah</div>'
-            : '<div class="aml-empty">' + iconSvg('inbox', 'icon-sm') + '<span>Tidak ada segmen yang cocok dengan filter.</span></div>';
+            : '<div class="aml-empty">' + iconSvg('inbox', 'icon-sm') + '<span>' + (hasFilter() ? 'Tidak ada segmen yang cocok dengan filter.' : 'Belum ada data Risk Rating pada tab Risk_Rating.') + '</span></div>';
 
           const donutTrioHtml = '<div class="aml-donut-trio">' + data.categoryProfile.map(function (g) {
             const tiers = [

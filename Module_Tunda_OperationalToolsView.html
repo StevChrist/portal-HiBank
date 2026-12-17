@@ -372,7 +372,7 @@
             '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('file-plus') + '<span>Tambah Baris Kertas Kerja Penundaan</span></div></div>' +
             '<div class="slot-card-body"><form id="kkAddForm" novalidate>' +
             '<div class="kores-grid-2">' +
-            '<div class="form-group"><label class="form-label">Nama Nasabah *</label><input id="kkNama" type="text" class="form-input" placeholder="e.g. MOCH FAZRI" required /></div>' +
+            '<div class="form-group"><label class="form-label">Nama Nasabah *</label><input id="kkNama" type="text" class="form-input" placeholder="e.g. Nama Lengkap Nasabah" required /></div>' +
             '<div class="form-group"><label class="form-label">No. Rekening *</label><input id="kkNorek" type="text" class="form-input mono-input" placeholder="e.g. 6101104500" required /></div></div>' +
             '<div class="kores-grid-3">' +
             '<div class="form-group"><label class="form-label">Tgl Tunda</label><input id="kkTgl" type="date" class="form-input" value="' + esc(DomHelper.todayIso()) + '" /></div>' +
@@ -807,7 +807,7 @@
             '<div class="module-grid-2 split-narrow-wide">' +
             '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('alert-circle') + '<span>Kirim Temuan Revisi ke Maker</span></div></div>' +
             '<div class="slot-card-body"><form id="rvAddForm" novalidate>' +
-            '<div class="form-group"><label class="form-label">Nama Nasabah / No. Berkas *</label><input id="rvNasabah" type="text" class="form-input" placeholder="e.g. MOCH FAZRI (6101104500)" required /></div>' +
+            '<div class="form-group"><label class="form-label">Nama Nasabah / No. Berkas *</label><input id="rvNasabah" type="text" class="form-input" placeholder="e.g. Nama Nasabah (No. Rekening)" required /></div>' +
             '<div class="form-group"><label class="form-label">Kategori Temuan</label><select id="rvKategori" class="form-select"><option value="Nominal Saldo">Nominal Saldo</option><option value="Jam / Tanggal Tunda">Jam / Tanggal Tunda</option><option value="Nomor Rekening / CIF">Nomor Rekening / CIF</option><option value="Kelengkapan Lampiran BA">Kelengkapan Lampiran BA</option><option value="Lainnya">Lainnya</option></select></div>' +
             '<div class="form-group"><label class="form-label">Detail Catatan Revisi *</label><textarea id="rvCatatan" class="form-textarea" rows="3" placeholder="Tuliskan perbedaan data antara Laporan & BA…" required></textarea></div>' +
             '<button type="submit" id="rvSendBtn" class="btn-danger full">' + iconSvg('send', 'icon-sm') + '<span>Kirim Catatan Revisi</span></button></form></div></section>' +

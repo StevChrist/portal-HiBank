@@ -1,29 +1,29 @@
 /**
  * Backend_Tunda_SheetRepository.gs
- * HiPortal — PT Bank Hibank Indonesia (v2.1.0 OOP Architecture)
+ * HiPortal — PT Bank Hibank Indonesia (v2.4.0 Production Migration Build)
  *
  * OOP Role: Tunda (Penundaan Transaksi / IASC) Configuration, Date/Currency Parsers,
- *           Seed Builder & Sheet Repository
- * - Dedicated Google Spreadsheet ID: 17OlP5FYIC8YFZPGZYTGCAEZe7TOuP9kvIIPq68JgENg
+ *           & Clean Sheet Repository (ZERO Dummy Data)
+ * - Uses PRODUCTION_RESOURCE_IDS from Backend_Core_PortalConfig.gs
  * - Tabs: Penundaan, Cust Onboard, Kertas Kerja Penundaan, Log_Review_Revisi, Log_Unduhan_Email
- * - Live Sheet-first loading with automatic chunk-safe ScriptProperties fallback for preview
+ * - Live Sheet-first loading with clean empty-array defaults when no operational rows exist
  */
 
 const TUNDA_CONFIG = Object.freeze({
-  SPREADSHEET_ID: '17OlP5FYIC8YFZPGZYTGCAEZe7TOuP9kvIIPq68JgENg',
+  get SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_SHEET_ID; },
   SHEET_PENUNDAAN: 'Penundaan',
   SHEET_ONBOARD: 'Cust Onboard',
   SHEET_KERTAS_KERJA: 'Kertas Kerja Penundaan',
   SHEET_REVISI: 'Log_Review_Revisi',
   SHEET_UNDUHAN: 'Log_Unduhan_Email',
-  ROOT_FOLDER_IASC_ID: '1VkLQZdt4krgi46uWI7SwtC-60UrwckR0',
-  BERITA_ACARA_FOLDER_ID: '1aYuJZQXZktjCe23Nq1IRTkrE6wUMre__',
-  AUTO_BA_DEFAULT_FOLDER_ID: '1aYuJZQXZktjCe23Nq1IRTkrE6wUMre__',
-  CABANG_BA_FOLDER_ID: '1YdMSYxCdAa8tndc8NA2VsjvyD28k-bFI',
-  DOC_TEMPLATE_ID: '13FMCgr6INSqtfBwBFsG_ndAOaOEM2uWrI8BOdgeOMqA',
-  BA_CABANG_TEMPLATE_ID: '1Cop71Y8aM8K5-fIKcSH1pCHPclGB6mPURq6nIEmKGgE',
-  REGISTER_BMKPT_SPREADSHEET_ID: '1yqDIkU03iqzqYAwuSjaytAu19aeSrw-kY0Sz5OXha_I',
-  LOG_CABANG_SPREADSHEET_ID: '1MD6aSdmKKczseJWu2NC5rhJ7h8SePMGeDZaArPe7c8U',
+  get ROOT_FOLDER_IASC_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_ROOT_FOLDER_IASC_ID; },
+  get BERITA_ACARA_FOLDER_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_BERITA_ACARA_FOLDER_ID; },
+  get AUTO_BA_DEFAULT_FOLDER_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_BERITA_ACARA_FOLDER_ID; },
+  get CABANG_BA_FOLDER_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_CABANG_BA_FOLDER_ID; },
+  get DOC_TEMPLATE_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_DOC_TEMPLATE_ID; },
+  get BA_CABANG_TEMPLATE_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_BA_CABANG_TEMPLATE_ID; },
+  get REGISTER_BMKPT_SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_REGISTER_BMKPT_SHEET_ID; },
+  get LOG_CABANG_SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_LOG_CABANG_SHEET_ID; },
   BERITA_ACARA_PROP: 'HIPORTAL_TUNDA_BA_LIST_V2',
   BERITA_ACARA_LASTSYNC_PROP: 'HIPORTAL_TUNDA_BA_LASTSYNC_V2',
   REVIEW_SESSION_PROP: 'HIPORTAL_TUNDA_REVSESS_V1',
@@ -54,72 +54,74 @@ const TUNDA_CONFIG = Object.freeze({
     '5. 1 - 2 Bulan (31-60 hari)',
     '6. > 2 Bulan (> 60 hari)'
   ]),
-  LIBRARY_LINKS: Object.freeze([
-    {
-      category: 'Database & Log',
-      title: 'Spreadsheet Utama Penundaan (hiTunda)',
-      desc: 'Database utama tab Penundaan, Cust Onboard, Kertas Kerja Penundaan, dan Log Review Revisi.',
-      url: 'https://docs.google.com/spreadsheets/d/17OlP5FYIC8YFZPGZYTGCAEZe7TOuP9kvIIPq68JgENg/edit?gid=0#gid=0',
-      icon: 'database',
-      badge: 'Sheet Utama'
-    },
-    {
-      category: 'Database & Log',
-      title: 'Sheet Register BMKPT & MIUKK',
-      desc: 'Log penomoran surat keluar otomatis BMKPT (/AML/) & MIUKK (/MI-AML/).',
-      url: 'https://docs.google.com/spreadsheets/d/1yqDIkU03iqzqYAwuSjaytAu19aeSrw-kY0Sz5OXha_I/edit?gid=0#gid=0',
-      icon: 'clipboard-list',
-      badge: 'Register Surat'
-    },
-    {
-      category: 'Database & Log',
-      title: 'Sheet Log Input Cabang (Log_Cabang)',
-      desc: 'Catatan input Berita Acara Penundaan langsung dari 14 Kantor Cabang Hibank.',
-      url: 'https://docs.google.com/spreadsheets/d/1MD6aSdmKKczseJWu2NC5rhJ7h8SePMGeDZaArPe7c8U/edit#gid=1778457710',
-      icon: 'building',
-      badge: 'Log Cabang'
-    },
-    {
-      category: 'Google Drive & Folder',
-      title: 'Folder Drive Utama Penundaan (IASC)',
-      desc: 'Direktori penyimpanan harian berkas BA, Laporan Docs, Laporan_Tunda.csv, dan XML goAML.',
-      url: 'https://drive.google.com/drive/folders/1VkLQZdt4krgi46uWI7SwtC-60UrwckR0',
-      icon: 'layers',
-      badge: 'Drive Root'
-    },
-    {
-      category: 'Google Drive & Folder',
-      title: 'Folder Penyimpanan Berita Acara (PDF)',
-      desc: 'Target penyimpanan otomatis lampiran PDF Berita Acara (termasuk hasil ekstrak ZIP) dari shared inbox Gmail.',
-      url: 'https://drive.google.com/drive/folders/1aYuJZQXZktjCe23Nq1IRTkrE6wUMre__',
-      icon: 'file-text',
-      badge: 'Berita Acara'
-    },
-    {
-      category: 'Google Drive & Folder',
-      title: 'Folder Hasil Generate BA Cabang',
-      desc: 'Arsip file Berita Acara Penundaan (PDF/DOCX) yang diterbitkan oleh KC/KCP.',
-      url: 'https://drive.google.com/drive/folders/1YdMSYxCdAa8tndc8NA2VsjvyD28k-bFI',
-      icon: 'file-text',
-      badge: 'Arsip BA'
-    },
-    {
-      category: 'Template Dokumen',
-      title: 'Master Template Surat Laporan Penundaan (Docs)',
-      desc: 'Template resmi Google Docs dengan placeholder <<NOMOR_SURAT>>, <<TANGGAL_PENUNDAAN>>, dan <<TABEL_DATA>>.',
-      url: 'https://docs.google.com/document/d/13FMCgr6INSqtfBwBFsG_ndAOaOEM2uWrI8BOdgeOMqA/edit',
-      icon: 'file-plus',
-      badge: 'Template Docs'
-    },
-    {
-      category: 'Template Dokumen',
-      title: 'Master Template Berita Acara Penundaan Cabang',
-      desc: 'Template standar Berita Acara Penundaan Transaksi untuk petugas CS & Operation Manager cabang.',
-      url: 'https://docs.google.com/document/d/1Cop71Y8aM8K5-fIKcSH1pCHPclGB6mPURq6nIEmKGgE/edit',
-      icon: 'edit-3',
-      badge: 'Template BA'
-    }
-  ])
+  get LIBRARY_LINKS() {
+    return [
+      {
+        category: 'Database & Log',
+        title: 'Spreadsheet Utama Penundaan (hiTunda)',
+        desc: 'Database utama tab Penundaan, Cust Onboard, Kertas Kerja Penundaan, dan Log Review Revisi.',
+        url: 'https://docs.google.com/spreadsheets/d/' + PRODUCTION_RESOURCE_IDS.TUNDA_SHEET_ID + '/edit?gid=0#gid=0',
+        icon: 'database',
+        badge: 'Sheet Utama'
+      },
+      {
+        category: 'Database & Log',
+        title: 'Sheet Register BMKPT & MIUKK',
+        desc: 'Log penomoran surat keluar otomatis BMKPT (/AML/) & MIUKK (/MI-AML/).',
+        url: 'https://docs.google.com/spreadsheets/d/' + PRODUCTION_RESOURCE_IDS.TUNDA_REGISTER_BMKPT_SHEET_ID + '/edit?gid=0#gid=0',
+        icon: 'clipboard-list',
+        badge: 'Register Surat'
+      },
+      {
+        category: 'Database & Log',
+        title: 'Sheet Log Input Cabang (Log_Cabang)',
+        desc: 'Catatan input Berita Acara Penundaan langsung dari 14 Kantor Cabang Hibank.',
+        url: 'https://docs.google.com/spreadsheets/d/' + PRODUCTION_RESOURCE_IDS.TUNDA_LOG_CABANG_SHEET_ID + '/edit',
+        icon: 'building',
+        badge: 'Log Cabang'
+      },
+      {
+        category: 'Google Drive & Folder',
+        title: 'Folder Drive Utama Penundaan (IASC)',
+        desc: 'Direktori penyimpanan harian berkas BA, Laporan Docs, Laporan_Tunda.csv, dan XML goAML.',
+        url: 'https://drive.google.com/drive/folders/' + PRODUCTION_RESOURCE_IDS.TUNDA_ROOT_FOLDER_IASC_ID,
+        icon: 'layers',
+        badge: 'Drive Root'
+      },
+      {
+        category: 'Google Drive & Folder',
+        title: 'Folder Penyimpanan Berita Acara (PDF)',
+        desc: 'Target penyimpanan otomatis lampiran PDF Berita Acara (termasuk hasil ekstrak ZIP) dari shared inbox Gmail.',
+        url: 'https://drive.google.com/drive/folders/' + PRODUCTION_RESOURCE_IDS.TUNDA_BERITA_ACARA_FOLDER_ID,
+        icon: 'file-text',
+        badge: 'Berita Acara'
+      },
+      {
+        category: 'Google Drive & Folder',
+        title: 'Folder Hasil Generate BA Cabang',
+        desc: 'Arsip file Berita Acara Penundaan (PDF/DOCX) yang diterbitkan oleh KC/KCP.',
+        url: 'https://drive.google.com/drive/folders/' + PRODUCTION_RESOURCE_IDS.TUNDA_CABANG_BA_FOLDER_ID,
+        icon: 'file-text',
+        badge: 'Arsip BA'
+      },
+      {
+        category: 'Template Dokumen',
+        title: 'Master Template Surat Laporan Penundaan (Docs)',
+        desc: 'Template resmi Google Docs dengan placeholder <<NOMOR_SURAT>>, <<TANGGAL_PENUNDAAN>>, dan <<TABEL_DATA>>.',
+        url: 'https://docs.google.com/document/d/' + PRODUCTION_RESOURCE_IDS.TUNDA_DOC_TEMPLATE_ID + '/edit',
+        icon: 'file-plus',
+        badge: 'Template Docs'
+      },
+      {
+        category: 'Template Dokumen',
+        title: 'Master Template Berita Acara Penundaan Cabang',
+        desc: 'Template standar Berita Acara Penundaan Transaksi untuk petugas CS & Operation Manager cabang.',
+        url: 'https://docs.google.com/document/d/' + PRODUCTION_RESOURCE_IDS.TUNDA_BA_CABANG_TEMPLATE_ID + '/edit',
+        icon: 'edit-3',
+        badge: 'Template BA'
+      }
+    ];
+  }
 });
 
 class TundaFormatter {
@@ -240,129 +242,6 @@ class TundaFormatter {
   }
 }
 
-class TundaDummySeeder {
-  static buildSeedBundle() {
-    const moduses = [
-      'Penipuan Investasi Bodong',
-      'Penipuan Transaksi Belanja Online',
-      'Penipuan Mengaku Pihak Lain (Fake Call)',
-      'Penipuan Kerja Paruh Waktu (Like/Subscribe)',
-      'Penipuan APK / Phishing Link',
-      'Penipuan Pinjaman Online Ilegal'
-    ];
-    const cabangList = [
-      'KC Tomang (KC Khusus)', 'KC A Yani Bandung', 'KC BKT Darmo Surabaya', 'KC Denpasar',
-      'KC Medan', 'KCP Bumi Serpong Damai', 'KCP Kelapa Gading', 'KCP Mangga Dua', 'KCP Jatinegara'
-    ];
-    const names = [
-      'MOCH FAZRI HIDAYAT', 'DIMAS PRASETYO', 'SITI NURHALIZA', 'ARIF BUDIMAN', 'RINA WIJAYANTI',
-      'HENDRA SAPUTRA', 'EKO SANTOSO', 'DEWI ANGGRAINI', 'FAJAR NUGROHO', 'PUTRI RAHMAWATI',
-      'BAGUS SETIAWAN', 'NANDA PERMATA', 'RIZKY RAMADHAN', 'YUNIARTI LESTARI', 'TEGUH WIBOWO',
-      'LESTARI HANDAYANI', 'BAYU KUSUMA', 'INTAN PERMATASARI', 'AGUNG PRABOWO', 'MEILANI PUTRI',
-      'WAHYU HIDAYAT', 'FITRIANI AZZAHRA', 'INDRA GUNAWAN', 'Nadia Safitri', 'RAHMAD HIDAYAT',
-      'CITRA KIRANA', 'ANDREAS WIJAYA', 'REZA PAHLEVI', 'AMELIA KARTIKA', 'GALIH PRATAMA',
-      'NOVITA SARI', 'YOGA PERDANA', 'TIARA ANDINI', 'DENI KURNIAWAN', 'MELISA SUSANTI',
-      'ROBI HERMAWAN', 'SILVIA ANANDA', 'ILHAM MAULANA', 'BUNGA CITRA', 'ADITYA NUGRAHA',
-      'KARTIKA DEWI', 'FARHAN HAKIM', 'VINA MARLINA', 'HARIS SETIAWAN', 'LISA ANGGRAENI',
-      'ZAINAL ABIDIN', 'SEKAR ARUM', 'TOMMY GUNAWAN'
-    ];
-    // Aging day offsets to produce realistic distribution across all 6 buckets (with heavy <=1 hari & 2-7 hari IASC pattern)
-    const agingOffsets = [0, 1, 0, 3, 5, 1, 10, 1, 22, 4, 0, 45, 1, 2, 12, 0, 6, 75, 1, 3, 0, 18, 1, 5, 9, 0, 35, 1, 4, 0, 2, 11, 1, 0, 25, 4, 1, 65, 0, 3, 1, 7, 15, 0, 2, 1, 4, 0];
-    const monthSlots = [
-      1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5,
-      6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8,
-      9, 9, 9, 9, 10, 10, 10, 10, 10,
-      11, 11, 11, 11, 11, 11, 12, 12, 12, 12, 12, 12
-    ];
-    const saldos = [
-      24500000, 3200000, 15750000, 890000, 42800000, 5600000, 12400000, 1850000,
-      67500000, 4100000, 19160000, 750000, 31200000, 2900000, 11350000, 920000
-    ];
-
-    const records = [];
-    for (let i = 0; i < names.length; i++) {
-      const mo = monthSlots[i];
-      const day = Math.min(26, 2 + ((i * 5) % 24));
-      const tundaDate = new Date(2026, mo - 1, day);
-      const laporDate = new Date(2026, mo - 1, Math.min(28, day + (i % 2)));
-      const bukaDate = new Date(tundaDate.getTime() - agingOffsets[i] * 86400000);
-      const aging = TundaFormatter.computeAgingBucket(bukaDate, tundaDate);
-      const cif = '60' + String(380100 + i * 137);
-      const norek = '610' + String(1104500 + i * 293);
-      const jam = ('0' + (9 + (i % 8))).slice(-2) + ':' + ('0' + ((i * 11) % 60)).slice(-2) + ' WIB';
-      records.push({
-        no: i + 1,
-        nama: names[i].toUpperCase(),
-        cif: cif,
-        norek: norek,
-        cabang: cabangList[i % cabangList.length],
-        saldo: saldos[i % saldos.length],
-        tglTundaIso: TundaFormatter.formatIso(tundaDate),
-        tglTundaDisplay: TundaFormatter.formatDmy(tundaDate),
-        jamTunda: jam,
-        tglIso: TundaFormatter.formatIso(laporDate),
-        tglDisplay: TundaFormatter.formatDmy(laporDate),
-        yearKey: '2026',
-        monthKey: '2026-' + ('0' + mo).slice(-2),
-        bukaIso: TundaFormatter.formatIso(bukaDate),
-        bukaDisplay: TundaFormatter.formatDmy(bukaDate),
-        bukaMonth: TundaFormatter.formatIso(bukaDate).slice(0, 7),
-        aging: aging,
-        modus: moduses[i % moduses.length],
-        nomorRegister: ('0' + mo).slice(-2) + '.0' + ((i % 4) + 1) + '/AML/' + ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'][mo - 1] + '/2026',
-        statusLaporan: i >= names.length - 5 ? 'In Progress' : 'Dilaporkan goAML'
-      });
-    }
-
-    const onboardDaily = [];
-    const monthlyOnboardTotals = [1420, 1510, 1680, 1590, 1740, 1820, 1910, 1860, 2040, 2150, 2290, 2410];
-    for (let m = 1; m <= 12; m++) {
-      const mKey = '2026-' + ('0' + m).slice(-2);
-      const tot = monthlyOnboardTotals[m - 1];
-      const part1 = Math.round(tot * 0.36);
-      const part2 = Math.round(tot * 0.34);
-      const part3 = tot - part1 - part2;
-      [
-        { day: 5, cnt: part1 },
-        { day: 15, cnt: part2 },
-        { day: 25, cnt: part3 }
-      ].forEach(function (pt) {
-        const d = new Date(2026, m - 1, pt.day);
-        onboardDaily.push({
-          tglIso: TundaFormatter.formatIso(d),
-          tglDisplay: TundaFormatter.formatDmy(d),
-          monthKey: mKey,
-          yearKey: '2026',
-          totalOnboard: pt.cnt
-        });
-      });
-    }
-
-    const kertasKerja = records.slice(-8).map(function (r, idx) {
-      return {
-        no: idx + 1,
-        nama: r.nama,
-        cif: r.cif,
-        norek: r.norek,
-        cabang: r.cabang,
-        tglTunda: r.tglTundaDisplay,
-        tglTundaIso: r.tglTundaIso,
-        jamTunda: r.jamTunda,
-        saldo: r.saldo,
-        nomorRegister: '12.04/AML/XII/2026',
-        modus: r.modus
-      };
-    });
-
-    const revisiList = [
-      { id: 'REV-2026-001', waktu: '14/12/2026 14:20 WIB', status: 'Perlu Revisi', nasabah: '1. SEKAR ARUM (6101118000)', kategori: 'Saldo/Nominal Beda', catatan: 'Nominal pada tabel surat berbeda Rp50.000 dengan mutasi DWH terakhir.' },
-      { id: 'REV-2026-002', waktu: '13/12/2026 11:05 WIB', status: 'Selesai', nasabah: '2. TOMMY GUNAWAN (6101118293)', kategori: 'Tanggal/Jam Salah', catatan: 'Jam penundaan disesuaikan menjadi 14:30 WIB sesuai BA Cabang.' }
-    ];
-
-    return { records: records, onboardDaily: onboardDaily, kertasKerja: kertasKerja, revisiList: revisiList };
-  }
-}
-
 class TundaDataRepository {
   getSpreadsheet() {
     try {
@@ -380,23 +259,17 @@ class TundaDataRepository {
     const ss = this.getSpreadsheet();
     if (ss) {
       const shPen = ss.getSheetByName(TUNDA_CONFIG.SHEET_PENUNDAAN) || this.findSheetCaseInsensitive(ss, 'penundaan');
-      if (shPen && shPen.getLastRow() >= 2) {
-        const records = this.parsePenundaanSheet(shPen);
-        const shOnb = ss.getSheetByName(TUNDA_CONFIG.SHEET_ONBOARD) || ss.getSheetByName('Dataset_Tunda');
-        const onboardDaily = (shOnb && shOnb.getLastRow() >= 2)
-          ? this.parseOnboardSheet(shOnb)
-          : TundaDummySeeder.buildSeedBundle().onboardDaily;
-        return { mode: 'Google Sheets', records: records, onboardDaily: onboardDaily };
-      }
+      const shOnb = ss.getSheetByName(TUNDA_CONFIG.SHEET_ONBOARD) || ss.getSheetByName('Dataset_Tunda');
+      const records = (shPen && shPen.getLastRow() >= 2) ? this.parsePenundaanSheet(shPen) : [];
+      const onboardDaily = (shOnb && shOnb.getLastRow() >= 2) ? this.parseOnboardSheet(shOnb) : [];
+      return { mode: 'Google Sheets', records: records, onboardDaily: onboardDaily };
     }
 
     const propRaw = this.readPropJson('HIPORTAL_TUNDA_RECORDS_V1');
-    if (propRaw && Array.isArray(propRaw.records) && propRaw.records.length) {
+    if (propRaw && Array.isArray(propRaw.records)) {
       return { mode: 'ScriptProperties', records: propRaw.records, onboardDaily: propRaw.onboardDaily || [] };
     }
-    const seed = TundaDummySeeder.buildSeedBundle();
-    this.writePropJson('HIPORTAL_TUNDA_RECORDS_V1', { records: seed.records, onboardDaily: seed.onboardDaily });
-    return { mode: ss ? 'Seed Fallback' : 'ScriptProperties', records: seed.records, onboardDaily: seed.onboardDaily };
+    return { mode: 'ScriptProperties', records: [], onboardDaily: [] };
   }
 
   findSheetCaseInsensitive(ss, nameLower) {
@@ -512,12 +385,10 @@ class TundaDataRepository {
         }
         return rows;
       }
+      return [];
     }
     const cached = this.readPropJson('HIPORTAL_TUNDA_KK_V1');
-    if (Array.isArray(cached) && cached.length) return cached;
-    const seed = TundaDummySeeder.buildSeedBundle().kertasKerja;
-    this.writePropJson('HIPORTAL_TUNDA_KK_V1', seed);
-    return seed;
+    return Array.isArray(cached) ? cached : [];
   }
 
   appendKertasKerjaRow(item) {
@@ -577,12 +448,10 @@ class TundaDataRepository {
         }
         return out;
       }
+      return [];
     }
     const cached = this.readPropJson('HIPORTAL_TUNDA_REVISI_V1');
-    if (Array.isArray(cached) && cached.length) return cached;
-    const seed = TundaDummySeeder.buildSeedBundle().revisiList;
-    this.writePropJson('HIPORTAL_TUNDA_REVISI_V1', seed);
-    return seed;
+    return Array.isArray(cached) ? cached : [];
   }
 
   saveNewRevisi(nasabah, kategori, catatan) {
@@ -630,97 +499,6 @@ class TundaDataRepository {
     });
     this.writePropJson('HIPORTAL_TUNDA_REVISI_V1', list);
     return true;
-  }
-
-  buildSeedBeritaAcara() {
-    const folderId = TUNDA_CONFIG.BERITA_ACARA_FOLDER_ID;
-    const baseUrl = 'https://drive.google.com/drive/folders/' + folderId;
-    return [
-      {
-        dedupKey: 'SEED-BA-01::ba_penundaan_iasc_moch_fazri.pdf',
-        namaBeritaAcara: 'BA_Penundaan_IASC_MOCH_FAZRI',
-        namaFile: 'BA_Penundaan_IASC_MOCH_FAZRI.pdf',
-        subjekEmail: '[IASC] Berita Acara Penundaan Transaksi Rekening 6101104500',
-        kategori: 'BA Penundaan IASC',
-        ukuranKb: 248,
-        waktuEmail: '16/12/2026 09:15 WIB',
-        waktuTs: 1797387300000,
-        driveFileId: '',
-        previewUrl: baseUrl,
-        downloadUrl: baseUrl,
-        sumberArsip: 'PDF Langsung'
-      },
-      {
-        dedupKey: 'SEED-BA-02::ba_penundaan_iasc_siti_nurhaliza.pdf',
-        namaBeritaAcara: 'BA_Penundaan_IASC_SITI_NURHALIZA',
-        namaFile: 'BA_Penundaan_IASC_SITI_NURHALIZA.pdf',
-        subjekEmail: '[IASC] Penundaan Transaksi KC A Yani Bandung — Batch 1',
-        kategori: 'BA Penundaan IASC',
-        ukuranKb: 312,
-        waktuEmail: '16/12/2026 10:40 WIB',
-        waktuTs: 1797392400000,
-        driveFileId: '',
-        previewUrl: baseUrl,
-        downloadUrl: baseUrl,
-        sumberArsip: 'Ekstrak ZIP: Bundel_IASC_Bandung.zip'
-      },
-      {
-        dedupKey: 'SEED-BA-03::ba_penundaan_iasc_pt_karya_logistik.pdf',
-        namaBeritaAcara: 'BA_Penundaan_IASC_PT_KARYA_LOGISTIK',
-        namaFile: 'BA_Penundaan_IASC_PT_KARYA_LOGISTIK.pdf',
-        subjekEmail: 'FW: Berita Acara Penundaan IASC KC BKT Darmo Surabaya',
-        kategori: 'BA Penundaan IASC',
-        ukuranKb: 425,
-        waktuEmail: '15/12/2026 16:22 WIB',
-        waktuTs: 1797326520000,
-        driveFileId: '',
-        previewUrl: baseUrl,
-        downloadUrl: baseUrl,
-        sumberArsip: 'PDF Langsung'
-      },
-      {
-        dedupKey: 'SEED-BA-04::ba_penundaan_eksternal_polda_metro.pdf',
-        namaBeritaAcara: 'BA_Penundaan_Eksternal_Polda_Metro',
-        namaFile: 'BA_Penundaan_Eksternal_Polda_Metro.pdf',
-        subjekEmail: 'Permintaan Penundaan Eksternal Surat APH Polda Metro Jaya',
-        kategori: 'BA Penundaan Eksternal',
-        ukuranKb: 518,
-        waktuEmail: '14/12/2026 14:05 WIB',
-        waktuTs: 1797231900000,
-        driveFileId: '',
-        previewUrl: baseUrl,
-        downloadUrl: baseUrl,
-        sumberArsip: 'PDF Langsung'
-      },
-      {
-        dedupKey: 'SEED-BA-05::ba_pemblokiran_rekening_6101188291.pdf',
-        namaBeritaAcara: 'BA_Pemblokiran_Rekening_6101188291',
-        namaFile: 'BA_Pemblokiran_Rekening_6101188291.pdf',
-        subjekEmail: 'Berita Acara Pemblokiran Rekening Nasabah KC Tomang',
-        kategori: 'BA Pemblokiran',
-        ukuranKb: 196,
-        waktuEmail: '12/12/2026 11:30 WIB',
-        waktuTs: 1797049800000,
-        driveFileId: '',
-        previewUrl: baseUrl,
-        downloadUrl: baseUrl,
-        sumberArsip: 'PDF Langsung'
-      },
-      {
-        dedupKey: 'SEED-BA-06::ba_henti_sementara_ppatk_2026.pdf',
-        namaBeritaAcara: 'BA_Henti_Sementara_PPATK_2026',
-        namaFile: 'BA_Henti_Sementara_PPATK_2026.pdf',
-        subjekEmail: 'Berita Acara Penghentian Sementara Transaksi PPATK',
-        kategori: 'BA Henti Sementara',
-        ukuranKb: 284,
-        waktuEmail: '10/12/2026 15:10 WIB',
-        waktuTs: 1796890200000,
-        driveFileId: '',
-        previewUrl: baseUrl,
-        downloadUrl: baseUrl,
-        sumberArsip: 'Ekstrak ZIP: Arsip_PPATK_Des2026.zip'
-      }
-    ];
   }
 
   ensureBeritaAcaraSheet(ss) {
@@ -779,10 +557,7 @@ class TundaDataRepository {
     }
 
     const cached = BaseSheetRepository.loadChunkedProperty(TUNDA_CONFIG.BERITA_ACARA_PROP);
-    if (Array.isArray(cached) && cached.length) return cached;
-    const seed = this.buildSeedBeritaAcara();
-    BaseSheetRepository.saveChunkedProperty(TUNDA_CONFIG.BERITA_ACARA_PROP, seed);
-    return seed;
+    return Array.isArray(cached) ? cached : [];
   }
 
   appendBeritaAcaraItems(newItems) {
@@ -832,56 +607,38 @@ class TundaDataRepository {
     } catch (e) { /* ignore quota */ }
   }
 
-  seedSpreadsheetIfEmpty() {
+  /**
+   * Ensures all 5 Tunda tabs exist with Hibank-styled headers ONLY (ZERO dummy rows).
+   * Safe to run repeatedly — never overwrites tabs that already contain operational data.
+   */
+  ensureEmptySheetStructure() {
     const ss = this.getSpreadsheet();
-    const seed = TundaDummySeeder.buildSeedBundle();
-    if (!ss) return { ok: true, mode: 'ScriptProperties', count: seed.records.length, sheetUrl: this.getSpreadsheetUrl() };
+    if (!ss) return { ok: true, mode: 'ScriptProperties', tabsReady: 0, sheetUrl: this.getSpreadsheetUrl() };
 
-    let shPen = ss.getSheetByName(TUNDA_CONFIG.SHEET_PENUNDAAN);
-    if (!shPen) shPen = ss.insertSheet(TUNDA_CONFIG.SHEET_PENUNDAAN);
-    if (shPen.getLastRow() < 2) {
-      shPen.clear();
-      const hdr = [
-        'No', 'Nama', 'CIF', 'Norek', 'Tgl Surat', 'Tanggal Tunda', 'Jam Tunda', 'Cabang',
-        'Keterangan', 'Saldo Akhir', 'Tanggal Buka', 'Tanggal Lapor goAML', 'Modus', 'Nomor Register',
-        'Col15', 'Col16', 'Col17', 'Col18', 'Col19', 'Col20', 'Kategori Aging',
-        'Col22', 'Col23', 'Col24', 'Col25', 'Col26', 'Modus Clean'
-      ];
-      shPen.getRange(1, 1, 1, hdr.length).setValues([hdr]).setBackground('#047F8C').setFontColor('#FFFFFF').setFontWeight('bold');
-      const rows = seed.records.map(function (r) {
-        return [
-          r.no, r.nama, "'" + r.cif, "'" + r.norek, r.tglTundaDisplay, r.tglTundaDisplay, r.jamTunda, r.cabang,
-          r.statusLaporan, r.saldo, r.bukaDisplay, r.tglDisplay, r.modus, r.nomorRegister,
-          '', '', '', '', '', '', r.aging, '', '', '', '', '', r.modus
-        ];
-      });
-      shPen.getRange(2, 1, rows.length, hdr.length).setValues(rows);
-      shPen.setFrozenRows(1);
-    }
+    const initTab = function (name, headers) {
+      let sh = ss.getSheetByName(name);
+      if (!sh) sh = ss.insertSheet(name);
+      if (sh.getLastRow() === 0) {
+        sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+        BaseSheetRepository.styleHeaderRow(sh, headers.length);
+      }
+      return sh;
+    };
 
-    let shOnb = ss.getSheetByName(TUNDA_CONFIG.SHEET_ONBOARD);
-    if (!shOnb) shOnb = ss.insertSheet(TUNDA_CONFIG.SHEET_ONBOARD);
-    if (shOnb.getLastRow() < 2) {
-      shOnb.clear();
-      shOnb.getRange(1, 1, 1, 2).setValues([['Tanggal', 'Total Onboard']]).setBackground('#047F8C').setFontColor('#FFFFFF').setFontWeight('bold');
-      const oRows = seed.onboardDaily.map(function (o) { return [o.tglDisplay, o.totalOnboard]; });
-      shOnb.getRange(2, 1, oRows.length, 2).setValues(oRows);
-      shOnb.setFrozenRows(1);
-    }
+    initTab(TUNDA_CONFIG.SHEET_PENUNDAAN, [
+      'No', 'Nama', 'CIF', 'Norek', 'Tgl Surat', 'Tanggal Tunda', 'Jam Tunda', 'Cabang',
+      'Keterangan', 'Saldo Akhir', 'Tanggal Buka', 'Tanggal Lapor goAML', 'Modus', 'Nomor Register',
+      'Col15', 'Col16', 'Col17', 'Col18', 'Col19', 'Col20', 'Kategori Aging',
+      'Col22', 'Col23', 'Col24', 'Col25', 'Col26', 'Modus Clean'
+    ]);
+    initTab(TUNDA_CONFIG.SHEET_ONBOARD, ['Tanggal', 'Total Onboard']);
+    initTab(TUNDA_CONFIG.SHEET_KERTAS_KERJA, [
+      'No', 'Nama', 'CIF', 'Norek', 'Tgl Surat', 'Tanggal Tunda', 'Jam Tunda', 'Cabang',
+      'Keterangan', 'Saldo', 'Tanggal Buka', 'Nomor Register', 'Modus'
+    ]);
+    initTab(TUNDA_CONFIG.SHEET_REVISI, ['ID', 'Waktu', 'Status', 'Nasabah', 'Kategori', 'Catatan']);
+    this.ensureBeritaAcaraSheet(ss);
 
-    let shKk = ss.getSheetByName(TUNDA_CONFIG.SHEET_KERTAS_KERJA);
-    if (!shKk) shKk = ss.insertSheet(TUNDA_CONFIG.SHEET_KERTAS_KERJA);
-    if (shKk.getLastRow() < 2) {
-      shKk.clear();
-      const kkHdr = ['No', 'Nama', 'CIF', 'Norek', 'Tgl Surat', 'Tanggal Tunda', 'Jam Tunda', 'Cabang', 'Keterangan', 'Saldo', 'Tanggal Buka', 'Nomor Register', 'Modus'];
-      shKk.getRange(1, 1, 1, kkHdr.length).setValues([kkHdr]).setBackground('#047F8C').setFontColor('#FFFFFF').setFontWeight('bold');
-      const kkRows = seed.kertasKerja.map(function (k) {
-        return [k.no, k.nama, "'" + k.cif, "'" + k.norek, k.tglTunda, k.tglTunda, k.jamTunda, k.cabang, '', k.saldo, '', k.nomorRegister, k.modus];
-      });
-      shKk.getRange(2, 1, kkRows.length, kkHdr.length).setValues(kkRows);
-      shKk.setFrozenRows(1);
-    }
-
-    return { ok: true, mode: 'Google Sheets', count: seed.records.length, sheetUrl: this.getSpreadsheetUrl() };
+    return { ok: true, mode: 'Google Sheets', tabsReady: 5, sheetUrl: this.getSpreadsheetUrl() };
   }
 }

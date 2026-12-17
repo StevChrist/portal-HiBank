@@ -305,7 +305,9 @@
         const pcx = 1135, pcy = 385, pr = 112;
         let pAngle = -Math.PI / 2;
         const activeInst = instList.filter(function (x) { return x.count > 0; });
-        const pieSlices = activeInst.length === 1
+        const pieSlices = activeInst.length === 0
+          ? '<circle cx="' + pcx + '" cy="' + pcy + '" r="' + pr + '" fill="' + track + '"/>'
+          : activeInst.length === 1
           ? '<circle cx="' + pcx + '" cy="' + pcy + '" r="' + pr + '" fill="' + activeInst[0].color + '"/>'
           : activeInst.map(function (it) {
               const ang = (it.count / (data.total || 1)) * Math.PI * 2;

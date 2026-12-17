@@ -17,13 +17,50 @@ const HIBANK_PALETTE = Object.freeze({
   brown: '#BF7154'       // Coklat — warm complement, Reviewer accent
 });
 
+/**
+ * ============================================================================
+ * PUSAT KONFIGURASI ID GOOGLE SHEETS & DRIVE KANTOR (EDIT CUKUP DI SINI!)
+ * ============================================================================
+ * Saat migrasi ke akun Google Workspace kantor (@hibank.co.id), cukup ganti ID
+ * di bawah ini dengan ID Google Sheet / Folder Drive milik kantor, lalu jalankan
+ * fungsi `setupPortalDatabase()` sekali dari editor Apps Script.
+ * (Atau jalankan `createOfficeSpreadsheets()` untuk otomatis membuat 7 Sheet kosong baru!)
+ */
+const PRODUCTION_RESOURCE_IDS = Object.freeze({
+  // 1. Database Users & Audit Log
+  ADMIN_USERS_SHEET_ID: '1yEJTgGdeQceEtMR8NweGJ0IontyvqwWrvLJZCOucNiI',
+
+  // 2. Korespondensi (Logbook 42 kolom + Master Kantor + Register Nomor Memo)
+  KORESPONDENSI_SHEET_ID: '1C9UdqVLztORQtJvqJQvZlDLtULaBnmU5PXMHN822Lf0',
+  KORESPONDENSI_MEMO_SHEET_ID: '1ihGL9SKXZXOyEqplumFVtahMCpMWQWjMJIfI168Fd0k',
+
+  // 3. Pengkinian Data (Master + 14 Tab Cabang)
+  PENGKINIAN_SHEET_ID: '1l5dchkjQRu8lB8XmBIdMvLcIWW9uV4UQcOWsCU5B-_s',
+
+  // 4. Tunda / IASC (Penundaan, Cust Onboard, Kertas Kerja, Revisi, Log Berita Acara)
+  TUNDA_SHEET_ID: '17OlP5FYIC8YFZPGZYTGCAEZe7TOuP9kvIIPq68JgENg',
+  TUNDA_BERITA_ACARA_FOLDER_ID: '1aYuJZQXZktjCe23Nq1IRTkrE6wUMre__',
+  TUNDA_ROOT_FOLDER_IASC_ID: '1VkLQZdt4krgi46uWI7SwtC-60UrwckR0',
+  TUNDA_CABANG_BA_FOLDER_ID: '1YdMSYxCdAa8tndc8NA2VsjvyD28k-bFI',
+  TUNDA_DOC_TEMPLATE_ID: '13FMCgr6INSqtfBwBFsG_ndAOaOEM2uWrI8BOdgeOMqA',
+  TUNDA_BA_CABANG_TEMPLATE_ID: '1Cop71Y8aM8K5-fIKcSH1pCHPclGB6mPURq6nIEmKGgE',
+  TUNDA_REGISTER_BMKPT_SHEET_ID: '1yqDIkU03iqzqYAwuSjaytAu19aeSrw-kY0Sz5OXha_I',
+  TUNDA_LOG_CABANG_SHEET_ID: '1MD6aSdmKKczseJWu2NC5rhJ7h8SePMGeDZaArPe7c8U',
+
+  // 5. hiPRISM — Risk Rating Customer, LTKT (CTR), LTKL (IFTI)
+  HIPRISM_REG_REPORTS_SHEET_ID: '1z32zO9qNJ2qrl3tMpKozg1zDu32ukhWj_1KQjELOb7I',
+
+  // 6. Advisory (Log Kajian & Log Due Dilligence)
+  ADVISORY_SHEET_ID: '1LqeAqLfmmLcp2pTntAamAUjfPhCOuPddKh7O7h1sock'
+});
+
 const PORTAL_CONFIG = Object.freeze({
   APP_NAME: 'HiPortal',
   COMPANY_NAME: 'PT Bank Hibank Indonesia',
   PORTAL_TAGLINE: 'Internal Portal',
   APP_VERSION: '2.4.0',
   LOGO_URL: '',
-  ADMIN_SPREADSHEET_ID: '1yEJTgGdeQceEtMR8NweGJ0IontyvqwWrvLJZCOucNiI',
+  ADMIN_SPREADSHEET_ID: PRODUCTION_RESOURCE_IDS.ADMIN_USERS_SHEET_ID,
   USERS_SHEET_NAME: 'Users',
   AUDIT_SHEET_NAME: 'Audit_Log',
   SESSION_TTL_SECONDS: 21600, // 6 hours

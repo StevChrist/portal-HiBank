@@ -1,5 +1,8 @@
 # Push ONLY top-level Apps Script files (.gs, .html, appsscript.json)
+*
 **/**
+*.md
+*.pdf
 !appsscript.json
 !*.gs
 !*.html

@@ -14,7 +14,7 @@
  */
 
 const MEMO_REGISTER_CONFIG = Object.freeze({
-  SPREADSHEET_ID: '1ihGL9SKXZXOyEqplumFVtahMCpMWQWjMJIfI168Fd0k',
+  get SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.KORESPONDENSI_MEMO_SHEET_ID; },
   SHEET_NAME: '',              // kosong = tab yang memiliki header "Nomor Surat" (default tab pertama / gid=0)
   DIVISION_CODE: 'AML',
   DEFAULT_JENIS_SURAT: 'BMKPT', // Bank Mayora Kepatuhan
@@ -77,6 +77,29 @@ class MemoRegisterService {
     return String(h || '').toLowerCase().replace(/\*.*$/, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
   }
 
+  static defaultHeaders() {
+    return ['No', 'Bulan', 'Nomor Surat', 'CIF', 'File Original', 'Owner', 'Jenis Surat', 'Nominal STR', 'Tindak Pidana', 'File PDF'];
+  }
+
+  /**
+   * Ensures a brand-new blank Memo Register sheet receives the official header row (0 dummy rows).
+   * Safe to run on an already-populated sheet: does nothing if "Nomor Surat" header already exists.
+   */
+  static ensureEmptySheetStructure() {
+    let ss = null;
+    try { ss = SpreadsheetHandleCache.open(MEMO_REGISTER_CONFIG.SPREADSHEET_ID); } catch (e) { return { ok: false, mode: 'unavailable' }; }
+    if (!ss) return { ok: true, mode: 'memory' };
+    const sheet = MEMO_REGISTER_CONFIG.SHEET_NAME
+      ? BaseSheetRepository.getOrCreateSheet(ss, MEMO_REGISTER_CONFIG.SHEET_NAME).sheet
+      : ss.getSheets()[0];
+    if (sheet && sheet.getLastRow() === 0) {
+      const hdr = MemoRegisterService.defaultHeaders();
+      sheet.getRange(1, 1, 1, hdr.length).setValues([hdr]);
+      BaseSheetRepository.styleHeaderRow(sheet, hdr.length);
+    }
+    return { ok: true, mode: 'sheet', url: ss.getUrl() };
+  }
+
   /**
    * Opens the Memo sheet and maps columns by header name.
    * @returns {{mode:'sheet', sheet, headerRow:number, cols:Object, lastDataRow:number, numbers:string[], maxNo:number}
@@ -93,6 +116,12 @@ class MemoRegisterService {
 
     const H = MEMO_REGISTER_CONFIG.HEADERS;
     const candidates = MEMO_REGISTER_CONFIG.SHEET_NAME ? [ss.getSheetByName(MEMO_REGISTER_CONFIG.SHEET_NAME)] : ss.getSheets();
+    // Auto-initialize headers if the target sheet is brand-new and completely empty (0 rows)
+    if (candidates.length && candidates[0] && candidates[0].getLastRow() === 0) {
+      const hdr = MemoRegisterService.defaultHeaders();
+      candidates[0].getRange(1, 1, 1, hdr.length).setValues([hdr]);
+      BaseSheetRepository.styleHeaderRow(candidates[0], hdr.length);
+    }
     for (let s = 0; s < candidates.length; s++) {
       const sheet = candidates[s];
       if (!sheet) continue;

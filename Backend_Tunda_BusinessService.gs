@@ -111,40 +111,18 @@ class TundaBusinessService {
       if (it.dedupKey) seenDedup[String(it.dedupKey).toLowerCase()] = true;
     });
 
-    // Local preview simulation (when GmailApp/DriveApp are unavailable outside Google Apps Script)
+    // Non-Apps Script environment guard (never injects dummy records)
     if (typeof GmailApp === 'undefined' || typeof DriveApp === 'undefined') {
-      const nowTime = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd/MM/yyyy HH:mm') + ' WIB';
-      const simKey = 'sim-sync::ba_penundaan_iasc_terbaru.pdf';
-      const newItems = [];
-      if (!seenDedup[simKey]) {
-        newItems.push({
-          dedupKey: simKey,
-          namaBeritaAcara: 'BA_Penundaan_IASC_TERBARU',
-          namaFile: 'BA_Penundaan_IASC_TERBARU.pdf',
-          subjekEmail: '[IASC] Berita Acara Penundaan Transaksi Terbaru (Auto-Sync)',
-          kategori: 'BA Penundaan IASC',
-          ukuranKb: 276,
-          waktuEmail: nowTime,
-          driveFileId: '',
-          previewUrl: folderUrl,
-          downloadUrl: folderUrl,
-          sumberArsip: 'Ekstrak ZIP: IASC_Batch_Terbaru.zip'
-        });
-      }
-      const syncedAt = this.repo.appendBeritaAcaraItems(newItems);
-      const updatedList = this.repo.loadBeritaAcaraList();
+      const syncedAt = this.repo.appendBeritaAcaraItems([]);
       return {
         ok: true,
-        previewMode: true,
-        newCount: newItems.length,
-        zipExtractedCount: newItems.length,
+        newCount: 0,
+        zipExtractedCount: 0,
         skippedCount: existing.length,
         syncedAt: syncedAt,
         folderUrl: folderUrl,
-        items: updatedList,
-        message: newItems.length > 0
-          ? ('Sync selesai: ' + newItems.length + ' Berita Acara PDF baru berhasil ditarik (termasuk ekstrak ZIP).')
-          : 'Sync selesai: Daftar Berita Acara sudah paling terbaru (0 berkas baru).'
+        items: existing,
+        message: 'Sinkronisasi Gmail & Drive Berita Acara aktif otomatis setelah di-deploy pada Google Apps Script.'
       };
     }
 
@@ -593,17 +571,14 @@ class TundaBusinessService {
     const kk = this.repo.loadKertasKerja();
 
     if (typeof DriveApp === 'undefined') {
-      const simFiles = kk.slice(0, 6).map(function (r, idx) {
-        return {
-          id: 'DRIVE-SIM-' + (idx + 1),
-          currentName: 'Scan_BA_' + r.norek + '_raw.pdf',
-          matched: true,
-          nasabahNama: r.nama,
-          suggestedName: r.no + '. BA Penundaan Transaksi a.n ' + TundaFormatter.toTitleCase(r.nama) + '.pdf',
-          orderNo: r.no
-        };
-      });
-      return { ok: true, totalFiles: simFiles.length, files: simFiles, folderName: folderInput || TundaFormatter.formatTanggalIndo(new Date()), folderUrl: 'https://drive.google.com/drive/folders/' + TUNDA_CONFIG.ROOT_FOLDER_IASC_ID };
+      return {
+        ok: true,
+        totalFiles: 0,
+        files: [],
+        folderName: folderInput || TundaFormatter.formatTanggalIndo(new Date()),
+        folderUrl: 'https://drive.google.com/drive/folders/' + TUNDA_CONFIG.ROOT_FOLDER_IASC_ID,
+        message: 'Pemindaian folder Google Drive aktif setelah di-deploy pada Google Apps Script.'
+      };
     }
 
     try {
@@ -650,7 +625,7 @@ class TundaBusinessService {
     let count = 0;
     if (typeof DriveApp !== 'undefined') {
       list.forEach(function (it) {
-        if (it.id && it.newName && it.newName !== it.currentName && String(it.id).indexOf('DRIVE-SIM-') !== 0) {
+        if (it.id && it.newName && it.newName !== it.currentName) {
           DriveApp.getFileById(it.id).setName(it.newName);
           count++;
         }
@@ -668,11 +643,11 @@ class TundaBusinessService {
     if (!auth.ok) return auth;
     if (typeof DriveApp === 'undefined') {
       return {
-        ok: true, folderName: folderInput || TundaFormatter.formatTanggalIndo(new Date()),
-        data: [
-          { id: 'SIM-PDF-1', name: '1. BA Penundaan Transaksi a.n Moch Fazri.pdf', mimeType: 'application/pdf', sizeKb: 245 },
-          { id: 'SIM-PDF-2', name: '2. BA Penundaan Transaksi a.n Siti Nurhaliza.pdf', mimeType: 'application/pdf', sizeKb: 310 }
-        ]
+        ok: true,
+        folderName: folderInput || TundaFormatter.formatTanggalIndo(new Date()),
+        folderUrl: 'https://drive.google.com/drive/folders/' + TUNDA_CONFIG.ROOT_FOLDER_IASC_ID,
+        data: [],
+        message: 'Akses daftar file Google Drive aktif setelah di-deploy pada Google Apps Script.'
       };
     }
     try {
@@ -882,8 +857,8 @@ class TundaBusinessService {
 }
 
 /* --- Apps Script Editor Toolbar Utilities --- */
-function setupTundaDummyData() {
-  return new TundaDataRepository().seedSpreadsheetIfEmpty();
+function setupTundaSheets() {
+  return new TundaDataRepository().ensureEmptySheetStructure();
 }
 
 function tundaScheduledSyncBeritaAcara() {

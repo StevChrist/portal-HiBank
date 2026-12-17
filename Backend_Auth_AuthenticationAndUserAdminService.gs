@@ -976,37 +976,47 @@ function setupPortalDatabase() {
 
   const logRepo = typeof KorespondensiLogbookRepository === 'function' ? new KorespondensiLogbookRepository() : null;
   const masterRepo = typeof KorespondensiMasterKantorRepository === 'function' ? new KorespondensiMasterKantorRepository() : null;
+  const memoInit = typeof MemoRegisterService === 'function' ? MemoRegisterService.ensureEmptySheetStructure() : null;
   const pengkinianRepo = typeof PengkinianDataRepository === 'function' ? new PengkinianDataRepository() : null;
+  const tundaRepo = typeof TundaDataRepository === 'function' ? new TundaDataRepository() : null;
+
   const logbookList = logRepo ? logRepo.loadAll() : [];
   const masterList = masterRepo ? masterRepo.loadAll() : [];
   const pengkinianInit = pengkinianRepo ? pengkinianRepo.ensureMasterAndBranchSheets() : { totalRecords: 0, createdBranchTabs: 0 };
+  const tundaInit = tundaRepo ? tundaRepo.ensureEmptySheetStructure() : { tabsReady: 0, sheetUrl: '' };
   const regBundle = typeof RegReportsRepository === 'function' ? RegReportsRepository.loadBundle(true) : null;
   const advBundle = typeof AdvisoryRepository === 'function' ? AdvisoryRepository.loadBundle(true) : null;
   const koresSS = logRepo ? logRepo.repo.getSpreadsheet() : null;
   const pengkinianSS = pengkinianRepo ? pengkinianRepo.repo.getSpreadsheet() : null;
 
-  Logger.log('=== HIPORTAL SYSTEM READY ===');
+  Logger.log('=== HIPORTAL PRODUCTION SYSTEM READY (ZERO DUMMY DATA) ===');
   if (adminSS) {
-    Logger.log('Sheet Users & Log     : ' + adminSS.getName() + ' (' + adminSS.getUrl() + ')');
-    Logger.log('  - Tab Users         : ' + res.users.length + ' akun');
-    Logger.log('  - Tab Audit_Log     : siap');
+    Logger.log('1. Sheet Users & Log        : ' + adminSS.getName() + ' (' + adminSS.getUrl() + ')');
+    Logger.log('   - Tab Users              : ' + res.users.length + ' akun @hibank.co.id');
+    Logger.log('   - Tab Audit_Log          : siap');
   }
   if (koresSS) {
-    Logger.log('Sheet Korespondensi   : ' + koresSS.getName() + ' (' + koresSS.getUrl() + ')');
-    Logger.log('  - Input & Buat Surat: ' + logbookList.length + ' baris');
-    Logger.log('  - Data Master Kantor: ' + masterList.length + ' kantor');
+    Logger.log('2. Sheet Korespondensi      : ' + koresSS.getName() + ' (' + koresSS.getUrl() + ')');
+    Logger.log('   - Input & Buat Surat     : ' + logbookList.length + ' baris');
+    Logger.log('   - Data Master Kantor     : ' + masterList.length + ' kantor');
+  }
+  if (memoInit && memoInit.url) {
+    Logger.log('3. Sheet Register Memo      : ' + memoInit.url + ' [siap]');
   }
   if (pengkinianSS) {
-    Logger.log('Sheet Pengkinian Data : ' + pengkinianSS.getName() + ' (' + pengkinianSS.getUrl() + ')');
-    Logger.log('  - Data_Pengkinian_AML + 14 Tab Cabang: ' + pengkinianInit.totalRecords + ' nasabah (' + pengkinianInit.createdBranchTabs + ' tab cabang baru dibuat)');
+    Logger.log('4. Sheet Pengkinian Data    : ' + pengkinianSS.getName() + ' (' + pengkinianSS.getUrl() + ')');
+    Logger.log('   - Data_Pengkinian_AML + 14 Tab Cabang: ' + pengkinianInit.totalRecords + ' nasabah (' + pengkinianInit.createdBranchTabs + ' tab cabang baru dibuat)');
+  }
+  if (tundaInit) {
+    Logger.log('5. Sheet Tunda (hiTunda)    : ' + (tundaInit.sheetUrl || '-') + ' [' + tundaInit.tabsReady + ' tab siap]');
   }
   if (regBundle) {
-    Logger.log('Sheet hiPRISM (CTR/IFTI/Risk_Rating): ' + (regBundle.spreadsheetUrl || '-') + ' [' + regBundle.storageMode + ']');
-    Logger.log('  - CTR (LTKT): ' + regBundle.ctr.records.length + ' baris | IFTI (LTKL): ' + regBundle.ifti.records.length + ' baris | Risk_Rating: ' + regBundle.riskRating.channels.length + ' segmen');
+    Logger.log('6. Sheet hiPRISM (CTR/IFTI/Risk_Rating): ' + (regBundle.spreadsheetUrl || '-') + ' [' + regBundle.storageMode + ']');
+    Logger.log('   - CTR: ' + regBundle.ctr.records.length + ' baris | IFTI: ' + regBundle.ifti.records.length + ' baris | Risk_Rating: ' + regBundle.riskRating.channels.length + ' segmen');
   }
   if (advBundle) {
-    Logger.log('Sheet Advisory        : ' + (advBundle.spreadsheetUrl || '-') + ' [' + advBundle.storageMode + ']');
-    Logger.log('  - Log Kajian: ' + advBundle.kajian.length + ' baris | Log Due Diligence: ' + advBundle.dueDiligence.length + ' baris');
+    Logger.log('7. Sheet Advisory           : ' + (advBundle.spreadsheetUrl || '-') + ' [' + advBundle.storageMode + ']');
+    Logger.log('   - Log Kajian: ' + advBundle.kajian.length + ' baris | Log Due Diligence: ' + advBundle.dueDiligence.length + ' baris');
   }
   return {
     ok: true,
@@ -1016,11 +1026,14 @@ function setupPortalDatabase() {
     masterKantorCount: masterList.length,
     pengkinianCount: pengkinianInit.totalRecords,
     pengkinianBranchTabsCreated: pengkinianInit.createdBranchTabs,
+    tundaTabsReady: tundaInit.tabsReady || 0,
     regReportsStorage: regBundle ? regBundle.storageMode : '',
     advisoryStorage: advBundle ? advBundle.storageMode : '',
     adminSheetUrl: adminSS ? adminSS.getUrl() : '',
     korespondensiSheetUrl: koresSS ? koresSS.getUrl() : '',
+    memoRegisterSheetUrl: memoInit ? (memoInit.url || '') : '',
     pengkinianSheetUrl: pengkinianSS ? pengkinianSS.getUrl() : '',
+    tundaSheetUrl: tundaInit ? (tundaInit.sheetUrl || '') : '',
     regReportsSheetUrl: regBundle ? regBundle.spreadsheetUrl : '',
     advisorySheetUrl: advBundle ? advBundle.spreadsheetUrl : ''
   };
@@ -1030,7 +1043,7 @@ function resetPortalDatabase() {
   const userRepo = new UserRepository();
   const seeded = UserRepository.buildDefaultSeedUsers();
   const mode = userRepo.saveAll(seeded);
-  AuditLogRepository.write('DB_RESET', 'system', 'ADMIN', 'Database re-seeded (v2.0 OOP, 9 accounts)');
-  Logger.log('HiPortal database reset complete (' + mode + ', ' + seeded.length + ' users).');
+  AuditLogRepository.write('DB_RESET', 'system', 'ADMIN', 'User roster re-initialized (' + seeded.length + ' accounts)');
+  Logger.log('HiPortal user roster reset complete (' + mode + ', ' + seeded.length + ' users).');
   return { ok: true, mode: mode, userCount: seeded.length };
 }

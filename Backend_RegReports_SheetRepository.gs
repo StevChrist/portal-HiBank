@@ -1,19 +1,18 @@
 /**
  * Backend_RegReports_SheetRepository.gs
- * HiPortal — PT Bank Hibank Indonesia (v2.2.0 OOP Architecture)
+ * HiPortal — PT Bank Hibank Indonesia (v2.4.0 Production Migration Build)
  *
- * OOP Role: Persistence & Parser Repository for 3 Dashboard-Only Regulatory Assignments
+ * OOP Role: Clean Persistence & Parser Repository for 3 Dashboard-Only Regulatory Assignments
  * - Risk Rating Customer (Sheet: "Risk_Rating" — Category summary, Channel × Category matrix, Special Indicators)
  * - LTKT / CTR           (Sheet: "CTR" — Kas Masuk LTKTM & Kas Keluar LTKTK goAML submissions)
  * - LTKL / IFTI          (Sheet: "IFTI" — Outgoing Bank TKLOB & Incoming Bank TKLIB goAML submissions)
  *
- * Schema matches hiPRISM.xlsx (Cut-Off Date in B1, headers in Row 3, data in Row 4+).
- * Set REG_REPORTS_CONFIG.SPREADSHEET_ID to connect directly to a live Google Sheet,
- * or run setupRegReportsSpreadsheet() once from the Apps Script Editor to generate & seed it.
+ * ZERO dummy data: initializes formatted template headers ONLY on blank Google Sheets
+ * (never overwrites populated tabs). Strictly ES6 / GAS V8 parser-safe.
  */
 
 const REG_REPORTS_CONFIG = Object.freeze({
-  SPREADSHEET_ID: '1z32zO9qNJ2qrl3tMpKozg1zDu32ukhWj_1KQjELOb7I',
+  get SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.HIPRISM_REG_REPORTS_SHEET_ID; },
   SHEET_CTR: 'CTR',
   SHEET_IFTI: 'IFTI',
   SHEET_RISK_RATING: 'Risk_Rating',
@@ -120,263 +119,28 @@ RegReportsFormatter.MONTH_MAP = Object.freeze({
 
 RegReportsFormatter.ID_MONTHS = Object.freeze(['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']);
 
-class RegReportsSeedData {
-  /**
-   * Exact snapshot anchored on Pen's uploaded hiPRISM.xlsx ("Risk_Rating" tab, Cut-Off 30 Nov 2026)
-   */
-  static buildRiskRating() {
-    const channels = [
-      { channel: 'Branch',     category: 'Individu',     low: 11475,  medium: 69693,  high: 653  },
-      { channel: 'Branch',     category: 'Non-Individu', low: 1358,   medium: 228,    high: 43   },
-      { channel: 'Digital',    category: 'Individu',     low: 13128,  medium: 58885,  high: 3327 },
-      { channel: 'Channeling', category: 'Individu',     low: 9629,   medium: 201172, high: 150  },
-      { channel: 'SPL',        category: 'Individu',     low: 222973, medium: 465285, high: 43   }
-    ];
-    const specialIndicators = [
-      { key: 'PEP',                label: 'PEP (Politically Exposed Person)', count: 388, raw: '388' },
-      { key: 'HIGH_RISK_COUNTRY',  label: 'High Risk Country',                count: 0,   raw: '0'   },
-      { key: 'SANCTION',           label: 'Sanction List Match',              count: 0,   raw: '0'   },
-      { key: 'HIGH_RISK_BUSINESS', label: 'High Risk Business',               count: 0,   raw: '-'   }
-    ];
-    return {
-      cutOffDate: '30 Nov 2026',
-      cutOffIso: '2026-11-30',
-      channels: channels,
-      specialIndicators: specialIndicators
-    };
-  }
-
-  /**
-   * 48 realistic LTKT (CTR) rows led by exact sample rows from hiPRISM.xlsx ("CTR" tab, Cut-Off 1 Nov 2026)
-   */
-  static buildCtrRecords() {
-    const exactSamples = [
-      {
-        keyLaporan: '234718693-0-0',
-        jenisLaporan: 'LTKTM - LTKT - Kas Masuk',
-        jenisTkt: 'Incoming',
-        namaFile: 'LTKTM-38278-1694-2026.XML',
-        cif: '10701067',
-        name: 'ERXXXXXX XXXXYA',
-        amount: 800000000,
-        updatedBy: 'Alecander.Hartanto',
-        organisasi: 'PT Bank Hibank Indonesia',
-        transaksi: 3,
-        entityRef: 'LTKTM/38278/1694/2026',
-        trnsDitolak: 0,
-        status: 'P - Processed',
-        terkirimPada: '2026-10-29'
-      },
-      {
-        keyLaporan: '234712421-0-0',
-        jenisLaporan: 'LTKTK - LTKT - Kas Keluar',
-        jenisTkt: 'Outgoing',
-        namaFile: 'LTKTK-38278-0843-2026.XML',
-        cif: '2',
-        name: 'TOXXXXXX EXX XXXXXTA',
-        amount: 724200000,
-        updatedBy: 'Alecander.Hartanto',
-        organisasi: 'PT Bank Hibank Indonesia',
-        transaksi: 2,
-        entityRef: 'LTKTK/38278/0843/2026',
-        trnsDitolak: 0,
-        status: 'P - Processed',
-        terkirimPada: '2026-10-29'
-      }
-    ];
-
-    const maskedNames = [
-      'BUXXXX SXXXXXSO', 'PT SIXXXX MXXXU JXXA', 'HAXXXXX WXXXXYA', 'CV NUXXXXXX LOXXXXIK',
-      'SIXX RAXXXXXXTI', 'PT MEXXXX PRXXXXXXTI', 'ANXX PRXXXXXMA', 'DEXX LEXXXXRI',
-      'PT KAXXXX TRXXXXXNG', 'GUXXXXX SAXXXXSO', 'IRXXXX KUXXXXXXXAN', 'PT DEXXXX KRXXXXSI',
-      'KAXXXXX SXXRI', 'LUXXXX HAXXIM', 'PT MIXXXX DIXXXXAL', 'NUXXXXXX WIXXXXWO',
-      'PUXXXX ANXXXXXXNI', 'HEXXXX MUXXXXNA', 'PT BIXXXXX TIXXXUR', 'RIXX KUXXXXMA',
-      'AGXX SEXXXXXXAN', 'PT SEXXXXX ABXXDI', 'YOXXXXX PRXXXXXTO', 'PT GRXXXX MAXXXXRI'
-    ];
-    const pics = [
-      'Alecander.Hartanto', 'Alecander.Hartanto', 'Rendi', 'Rendi',
-      'Ayu.Kusumawardhani', 'Vinsensius', 'Glenn.Bonaventura', 'Adi.Tarigan'
-    ];
-    // Monthly volumes Jan..Oct 2026 (46 generated + 2 exact in Oct = 48 total)
-    const monthPlan = [
-      { m: 1, count: 4 }, { m: 2, count: 3 }, { m: 3, count: 5 }, { m: 4, count: 4 },
-      { m: 5, count: 5 }, { m: 6, count: 6 }, { m: 7, count: 5 }, { m: 8, count: 4 },
-      { m: 9, count: 6 }, { m: 10, count: 4 }
-    ];
-    const amounts = [
-      515000000, 620500000, 745000000, 890000000, 1125000000, 1480000000,
-      560000000, 675250000, 950000000, 1340000000, 2150000000, 585000000,
-      780000000, 1620000000, 2850000000, 640000000, 1050000000, 1920000000
-    ];
-
-    const list = exactSamples.slice();
-    let seq = 1;
-    monthPlan.forEach(function (mp) {
-      for (let k = 0; k < mp.count; k++) {
-        const isIncoming = (seq + k) % 5 !== 0 && (seq % 3 !== 0); // ~58% Incoming, ~42% Outgoing
-        const code = isIncoming ? 'LTKTM' : 'LTKTK';
-        const jenisLaporan = isIncoming ? 'LTKTM - LTKT - Kas Masuk' : 'LTKTK - LTKT - Kas Keluar';
-        const jenisTkt = isIncoming ? 'Incoming' : 'Outgoing';
-        const refNum = String(1010 + seq * 17).padStart(4, '0');
-        const keyNum = String(234610000 + seq * 2137);
-        const day = Math.min(28, 3 + k * 4 + (seq % 3));
-        const isoDate = '2026-' + String(mp.m).padStart(2, '0') + '-' + String(day).padStart(2, '0');
-        const trns = 1 + (seq % 4);
-        let status = 'P - Processed';
-        let ditolak = 0;
-        if (seq === 44 || seq === 46) { status = 'S - Submitted'; }
-        else if (seq === 31) { status = 'R - Rejected'; ditolak = 1; }
-        else if (seq === 19) { ditolak = 1; }
-
-        list.push({
-          keyLaporan: keyNum + '-0-0',
-          jenisLaporan: jenisLaporan,
-          jenisTkt: jenisTkt,
-          namaFile: code + '-38278-' + refNum + '-2026.XML',
-          cif: String(10510000 + seq * 4321),
-          name: maskedNames[seq % maskedNames.length],
-          amount: amounts[seq % amounts.length],
-          updatedBy: pics[seq % pics.length],
-          organisasi: 'PT Bank Hibank Indonesia',
-          transaksi: trns,
-          entityRef: code + '/38278/' + refNum + '/2026',
-          trnsDitolak: ditolak,
-          status: status,
-          terkirimPada: isoDate
-        });
-        seq++;
-      }
-    });
-
-    return {
-      cutOffDate: '1 Nov 2026',
-      cutOffIso: '2026-11-01',
-      records: list
-    };
-  }
-
-  /**
-   * 48 realistic LTKL (IFTI) rows led by exact sample rows from hiPRISM.xlsx ("IFTI" tab, Cut-Off 1 Nov 2026)
-   */
-  static buildIftiRecords() {
-    const exactSamples = [
-      {
-        keyLaporan: '234721627-0-0',
-        jenisLaporan: 'TKLOB - LTKL - Outgoing Bank',
-        jenisTkl: 'Outgoing',
-        namaFile: 'TKLOB-38278-2710-2026.XML',
-        cif: '30178940',
-        nama: 'TAMBAYONG KARNADI KARIM',
-        maskedName: 'TAXXXXXXX XXXXXDI XXXIM',
-        amount: 181820000,
-        updatedBy: 'Alecander.Hartanto',
-        organisasi: 'PT Bank Hibank Indonesia',
-        transaksi: 1,
-        entityRef: 'TKLOB/38278/2710/2026',
-        trnsDitolak: 0,
-        status: 'P - Processed',
-        terkirimPada: '2026-10-29'
-      },
-      {
-        keyLaporan: '234720236-0-0',
-        jenisLaporan: 'TKLIB - LTKL - Incoming Bank',
-        jenisTkl: 'Incoming',
-        namaFile: 'TKLIB-38278-0601-2026.XML',
-        cif: '30067736',
-        nama: 'TOMYPAK MAKMUR',
-        maskedName: 'TOXXXXX XXXXUR',
-        amount: 2379074775,
-        updatedBy: 'Alecander.Hartanto',
-        organisasi: 'PT Bank Hibank Indonesia',
-        transaksi: 1,
-        entityRef: 'TKLIB/38278/0601/2026',
-        trnsDitolak: 0,
-        status: 'P - Processed',
-        terkirimPada: '2026-10-29'
-      }
-    ];
-
-    const entities = [
-      ['PT SINAR GLOBAL EKSPOR', 'PT SIXXX XXXXAL XXXOR'],
-      ['WIJAYA TRADING INTERNATIONAL', 'WIXXXX XXXXXNG XXXXXXXXXAL'],
-      ['CV SAMUDRA LOGISTIK ASIA', 'CV SAXXXXX XXXXXXIK XXIA'],
-      ['PT HARAPAN TEKSTIL MANDIRI', 'PT HAXXXXX XXXXXIL XXXXRI'],
-      ['SANTOSO KUSUMA PRATAMA', 'SAXXXXX XXXXMA XXXXMA'],
-      ['PT MEGAH INFRASTRUKTUR JAYA', 'PT MEXXX XXXXXXXXXXXUR XXYA'],
-      ['PT CAHAYA PERMATA IND', 'PT CAXXXX XXXXXTA XND'],
-      ['HENDRAWAN SUTANTO PUTRA', 'HEXXXXXXX XXXXXTO XXXRA'],
-      ['PT PACIFIC MARITIM NUSANTARA', 'PT PAXXXXX XXXXXIM XXXXXXXRA'],
-      ['PT BINTANG AGRO KOMODITAS', 'PT BIXXXXX XXRO XXXXXXXAS'],
-      ['RATNA DEWI KARTIKASARI', 'RAXXX XXWI XXXXXXXXXRI'],
-      ['PT CENTRAL ELEKTRONIK PRIMA', 'PT CEXXXXX XXXXXXXXIK XXXMA'],
-      ['DARMAWAN HAKIM SETIADI', 'DAXXXXXX XXXIM XXXXXDI'],
-      ['PT KARYA BAJA SEJAHTERA', 'PT KAXXX XXJA XXXXXXXRA'],
-      ['PT GARUDA FARMA INTERNASIONAL', 'PT GAXXXX XXXMA XXXXXXXXXXXAL'],
-      ['LESTARI ANGGRAINI WIJAYA', 'LEXXXXX XXXXXXXNI XXXXYA']
-    ];
-    const pics = [
-      'Alecander.Hartanto', 'Alecander.Hartanto', 'Ayu.Kusumawardhani', 'Rendi',
-      'Vinsensius', 'Glenn.Bonaventura', 'Adi.Tarigan'
-    ];
-    const monthPlan = [
-      { m: 1, count: 3 }, { m: 2, count: 4 }, { m: 3, count: 5 }, { m: 4, count: 5 },
-      { m: 5, count: 4 }, { m: 6, count: 6 }, { m: 7, count: 5 }, { m: 8, count: 5 },
-      { m: 9, count: 5 }, { m: 10, count: 4 }
-    ];
-    const amounts = [
-      145500000, 328750000, 612400000, 1285000000, 2140500000, 89200000,
-      465000000, 915200000, 1790000000, 3125000000, 234800000, 748900000,
-      1540000000, 4210000000, 198450000, 534000000
-    ];
-
-    const list = exactSamples.slice();
-    let seq = 1;
-    monthPlan.forEach(function (mp) {
-      for (let k = 0; k < mp.count; k++) {
-        const isOutgoing = (seq % 2 === 1) || (seq % 5 === 0); // ~60% Outgoing, ~40% Incoming
-        const code = isOutgoing ? 'TKLOB' : 'TKLIB';
-        const jenisLaporan = isOutgoing ? 'TKLOB - LTKL - Outgoing Bank' : 'TKLIB - LTKL - Incoming Bank';
-        const jenisTkl = isOutgoing ? 'Outgoing' : 'Incoming';
-        const refNum = String(500 + seq * 47).padStart(4, '0');
-        const keyNum = String(234620000 + seq * 2179);
-        const day = Math.min(28, 2 + k * 4 + (seq % 4));
-        const isoDate = '2026-' + String(mp.m).padStart(2, '0') + '-' + String(day).padStart(2, '0');
-        const ent = entities[seq % entities.length];
-        let status = 'P - Processed';
-        let ditolak = 0;
-        if (seq === 45 || seq === 43) { status = 'S - Submitted'; }
-        else if (seq === 28) { status = 'R - Rejected'; ditolak = 1; }
-
-        list.push({
-          keyLaporan: keyNum + '-0-0',
-          jenisLaporan: jenisLaporan,
-          jenisTkl: jenisTkl,
-          namaFile: code + '-38278-' + refNum + '-2026.XML',
-          cif: String(30010000 + seq * 3719),
-          nama: ent[0],
-          maskedName: ent[1],
-          amount: amounts[seq % amounts.length],
-          updatedBy: pics[seq % pics.length],
-          organisasi: 'PT Bank Hibank Indonesia',
-          transaksi: 1 + (seq % 3),
-          entityRef: code + '/38278/' + refNum + '/2026',
-          trnsDitolak: ditolak,
-          status: status,
-          terkirimPada: isoDate
-        });
-        seq++;
-      }
-    });
-
-    return {
-      cutOffDate: '1 Nov 2026',
-      cutOffIso: '2026-11-01',
-      records: list
-    };
-  }
-}
-
 class RegReportsRepository {
+  static buildEmptyRiskRating() {
+    return {
+      cutOffDate: '—',
+      cutOffIso: '',
+      channels: [],
+      specialIndicators: [
+        { key: 'PEP',                label: 'PEP (Politically Exposed Person)', count: 0, raw: '-' },
+        { key: 'HIGH_RISK_COUNTRY',  label: 'High Risk Country',                count: 0, raw: '-' },
+        { key: 'SANCTION',           label: 'Sanction List Match',              count: 0, raw: '-' },
+        { key: 'HIGH_RISK_BUSINESS', label: 'High Risk Business',               count: 0, raw: '-' }
+      ]
+    };
+  }
+
+  static buildEmptyCtr() {
+    return { cutOffDate: '—', cutOffIso: '', records: [] };
+  }
+
+  static buildEmptyIfti() {
+    return { cutOffDate: '—', cutOffIso: '', records: [] };
+  }
   static findHeaderRowIndex(values, requiredKeyword) {
     const limit = Math.min(values.length, 8);
     const needle = String(requiredKeyword || '').toLowerCase();
@@ -586,7 +350,7 @@ class RegReportsRepository {
       return specialMap[d.key] || { key: d.key, label: d.label, count: 0, raw: '-' };
     });
 
-    if (!channels.length) return null;
+    if (chanHeaderIdx === -1 && !channels.length) return null;
     return {
       cutOffDate: cut.cutOffDate,
       cutOffIso: cut.cutOffIso,
@@ -613,15 +377,15 @@ class RegReportsRepository {
   }
 
   static writeCtrTab(ss, ctrData) {
-    const ctr = ctrData || RegReportsSeedData.buildCtrRecords();
+    const ctr = ctrData || RegReportsRepository.buildEmptyCtr();
     const sCtr = BaseSheetRepository.getOrCreateSheet(ss, REG_REPORTS_CONFIG.SHEET_CTR).sheet;
     sCtr.clearContents();
     const ctrHead = ['Key Laporan', 'Jenis Laporan', 'Jenis TKT', 'Nama File', 'CIF', 'Name', 'Amount', 'Pembaruan terakhir oleh', 'Nama Organisasi', 'Transaksi', 'Entity Ref', 'Trns. Ditolak', 'Status', 'Terkirim pada'];
     const ctrRows = [
-      ['Cut-Off Date', ctr.cutOffDate].concat(new Array(ctrHead.length - 2).fill('')),
+      ['Cut-Off Date', ctr.cutOffDate === '—' ? '' : ctr.cutOffDate].concat(new Array(ctrHead.length - 2).fill('')),
       new Array(ctrHead.length).fill(''),
       ctrHead
-    ].concat(ctr.records.map(function (r) {
+    ].concat((ctr.records || []).map(function (r) {
       return [r.keyLaporan, r.jenisLaporan, r.jenisTkt, r.namaFile, r.cif, r.name, r.amount, r.updatedBy, r.organisasi, r.transaksi, r.entityRef, r.trnsDitolak, r.status, r.terkirimPada];
     }));
     sCtr.getRange(1, 1, ctrRows.length, ctrHead.length).setValues(ctrRows);
@@ -631,15 +395,15 @@ class RegReportsRepository {
   }
 
   static writeIftiTab(ss, iftiData) {
-    const ifti = iftiData || RegReportsSeedData.buildIftiRecords();
+    const ifti = iftiData || RegReportsRepository.buildEmptyIfti();
     const sIfti = BaseSheetRepository.getOrCreateSheet(ss, REG_REPORTS_CONFIG.SHEET_IFTI).sheet;
     sIfti.clearContents();
     const iftiHead = ['Key Laporan', 'Jenis Laporan', 'Jenis TKL', 'Nama File', 'CIF', 'NAMA', '', 'AMOUNT', 'Pembaruan terakhir oleh', 'Nama Organisasi', 'Transaksi', 'Entity Ref', 'Trns. Ditolak', 'Status', 'Terkirim pada'];
     const iftiRows = [
-      ['Cut-Off Date', ifti.cutOffDate].concat(new Array(iftiHead.length - 2).fill('')),
+      ['Cut-Off Date', ifti.cutOffDate === '—' ? '' : ifti.cutOffDate].concat(new Array(iftiHead.length - 2).fill('')),
       new Array(iftiHead.length).fill(''),
       iftiHead
-    ].concat(ifti.records.map(function (r) {
+    ].concat((ifti.records || []).map(function (r) {
       return [r.keyLaporan, r.jenisLaporan, r.jenisTkl, r.namaFile, r.cif, r.nama, r.maskedName, r.amount, r.updatedBy, r.organisasi, r.transaksi, r.entityRef, r.trnsDitolak, r.status, r.terkirimPada];
     }));
     sIfti.getRange(1, 1, iftiRows.length, iftiHead.length).setValues(iftiRows);
@@ -649,10 +413,12 @@ class RegReportsRepository {
   }
 
   static writeRiskRatingTab(ss, riskData) {
-    const rr = riskData || RegReportsSeedData.buildRiskRating();
+    const rr = riskData || RegReportsRepository.buildEmptyRiskRating();
     const sRisk = BaseSheetRepository.getOrCreateSheet(ss, REG_REPORTS_CONFIG.SHEET_RISK_RATING).sheet;
     sRisk.clearContents();
+    const hasCh = Array.isArray(rr.channels) && rr.channels.length > 0;
     const sumByCat = function (cat) {
+      if (!hasCh) return [cat, '', '', ''];
       let lo = 0, md = 0, hi = 0;
       rr.channels.forEach(function (c) {
         const grp = c.channel === 'SPL' ? 'SPL' : (c.category === 'Non-Individu' ? 'Non Individu' : 'Individu');
@@ -660,8 +426,13 @@ class RegReportsRepository {
       });
       return [cat, lo, md, hi];
     };
+    const channelRows = hasCh
+      ? rr.channels.map(function (c) { return [c.channel, c.category, c.low, c.medium, c.high]; })
+      : [['', '', '', '', '']];
+    const indMap = {};
+    (rr.specialIndicators || []).forEach(function (si) { indMap[si.key] = si.raw; });
     const riskRows = [
-      ['Cut-Off Date', rr.cutOffDate, '', '', ''],
+      ['Cut-Off Date', rr.cutOffDate === '—' ? '' : rr.cutOffDate, '', '', ''],
       ['', '', '', '', ''],
       ['Category', 'Low', 'Medium', 'High', ''],
       sumByCat('Individu').concat(['']),
@@ -669,19 +440,27 @@ class RegReportsRepository {
       sumByCat('SPL').concat(['']),
       ['', '', '', '', ''],
       ['Channel', 'Category', 'Low', 'Medium', 'High']
-    ].concat(rr.channels.map(function (c) {
-      return [c.channel, c.category, c.low, c.medium, c.high];
-    })).concat([
+    ].concat(channelRows).concat([
       ['', '', '', '', ''],
-      ['PEP', 388, '', '', ''],
-      ['High Risk Country', 0, '', '', ''],
-      ['Sanction', 0, '', '', ''],
-      ['High Risk Business', '-', '', '', '']
+      ['PEP', indMap.PEP || '-', '', '', ''],
+      ['High Risk Country', indMap.HIGH_RISK_COUNTRY || '-', '', '', ''],
+      ['Sanction', indMap.SANCTION || '-', '', '', ''],
+      ['High Risk Business', indMap.HIGH_RISK_BUSINESS || '-', '', '', '']
     ]);
     sRisk.getRange(1, 1, riskRows.length, 5).setValues(riskRows);
     sRisk.getRange(3, 1, 1, 4).setBackground(HIBANK_PALETTE.teal).setFontColor('#FFFFFF').setFontWeight('bold');
     sRisk.getRange(8, 1, 1, 5).setBackground(HIBANK_PALETTE.teal).setFontColor('#FFFFFF').setFontWeight('bold');
     return rr;
+  }
+
+  static ensureEmptyTabs(ss) {
+    if (!ss) return;
+    const sCtr = RegReportsRepository.findSheet(ss, [REG_REPORTS_CONFIG.SHEET_CTR, 'LTKT']);
+    if (!sCtr || sCtr.getLastRow() === 0) RegReportsRepository.writeCtrTab(ss, RegReportsRepository.buildEmptyCtr());
+    const sIfti = RegReportsRepository.findSheet(ss, [REG_REPORTS_CONFIG.SHEET_IFTI, 'LTKL']);
+    if (!sIfti || sIfti.getLastRow() === 0) RegReportsRepository.writeIftiTab(ss, RegReportsRepository.buildEmptyIfti());
+    const sRisk = RegReportsRepository.findSheet(ss, [REG_REPORTS_CONFIG.SHEET_RISK_RATING, 'Risk Rating', 'RiskRating']);
+    if (!sRisk || sRisk.getLastRow() === 0) RegReportsRepository.writeRiskRatingTab(ss, RegReportsRepository.buildEmptyRiskRating());
   }
 
   static loadBundle(skipCache) {
@@ -696,49 +475,36 @@ class RegReportsRepository {
     const sheetId = String(REG_REPORTS_CONFIG.SPREADSHEET_ID || '').trim();
     if (sheetId) {
       try { ss = SpreadsheetHandleCache.open(sheetId); } catch (err) {
-        Logger.log('RegReports sheet unavailable, using hiPRISM seed fallback: ' + err.message);
+        Logger.log('RegReports sheet unavailable: ' + err.message);
       }
     }
 
     let riskRating = null, ctr = null, ifti = null;
-    let liveCount = 0;
     if (ss) {
-      // 1. Parse existing tabs first (never overwrite tabs that already contain user data)
+      try { RegReportsRepository.ensureEmptyTabs(ss); } catch (initErr) {
+        Logger.log('RegReports header init warning: ' + initErr.message);
+      }
       try {
         const sCtr = RegReportsRepository.findSheet(ss, [REG_REPORTS_CONFIG.SHEET_CTR, 'LTKT']);
-        if (sCtr) { ctr = RegReportsRepository.parseCtrSheet(sCtr); if (ctr && ctr.records.length) liveCount++; }
+        if (sCtr) ctr = RegReportsRepository.parseCtrSheet(sCtr);
       } catch (e) { Logger.log('Parse CTR err: ' + e.message); }
       try {
         const sIfti = RegReportsRepository.findSheet(ss, [REG_REPORTS_CONFIG.SHEET_IFTI, 'LTKL']);
-        if (sIfti) { ifti = RegReportsRepository.parseIftiSheet(sIfti); if (ifti && ifti.records.length) liveCount++; }
+        if (sIfti) ifti = RegReportsRepository.parseIftiSheet(sIfti);
       } catch (e) { Logger.log('Parse IFTI err: ' + e.message); }
       try {
         const sRisk = RegReportsRepository.findSheet(ss, [REG_REPORTS_CONFIG.SHEET_RISK_RATING, 'Risk Rating', 'RiskRating']);
-        if (sRisk) { riskRating = RegReportsRepository.parseRiskRatingSheet(sRisk); if (riskRating) liveCount++; }
+        if (sRisk) riskRating = RegReportsRepository.parseRiskRatingSheet(sRisk);
       } catch (e) { Logger.log('Parse Risk_Rating err: ' + e.message); }
-
-      // 2. Auto-seed any missing or empty tab directly into the connected Google Sheet
-      const needCtr = !(ctr && ctr.records && ctr.records.length);
-      const needIfti = !(ifti && ifti.records && ifti.records.length);
-      const needRisk = !riskRating;
-      if (needCtr || needIfti || needRisk) {
-        try {
-          if (needCtr) { ctr = RegReportsRepository.writeCtrTab(ss); liveCount++; }
-          if (needIfti) { ifti = RegReportsRepository.writeIftiTab(ss); liveCount++; }
-          if (needRisk) { riskRating = RegReportsRepository.writeRiskRatingTab(ss); liveCount++; }
-        } catch (seedErr) {
-          Logger.log('RegReports auto-seed warning: ' + seedErr.message);
-        }
-      }
     }
 
     const bundle = {
-      storageMode: liveCount > 0 ? 'GOOGLE_SHEETS' : 'HIPRISM_SEED',
+      storageMode: ss ? 'GOOGLE_SHEETS' : 'EMPTY_STANDBY',
       spreadsheetId: sheetId,
       spreadsheetUrl: sheetId ? ('https://docs.google.com/spreadsheets/d/' + sheetId + '/edit') : '',
-      riskRating: riskRating || RegReportsSeedData.buildRiskRating(),
-      ctr: (ctr && ctr.records && ctr.records.length) ? ctr : RegReportsSeedData.buildCtrRecords(),
-      ifti: (ifti && ifti.records && ifti.records.length) ? ifti : RegReportsSeedData.buildIftiRecords()
+      riskRating: riskRating || RegReportsRepository.buildEmptyRiskRating(),
+      ctr: ctr || RegReportsRepository.buildEmptyCtr(),
+      ifti: ifti || RegReportsRepository.buildEmptyIfti()
     };
 
     BaseSheetRepository.putCacheJson(REG_REPORTS_CONFIG.CACHE_KEY, bundle, REG_REPORTS_CONFIG.CACHE_TTL_SEC);
@@ -747,26 +513,24 @@ class RegReportsRepository {
 
   /**
    * Explicit helper (run from Apps Script editor):
-   * Forces creation & seeding of all 3 hiPRISM tabs (CTR, IFTI, Risk_Rating) in the target Spreadsheet.
+   * Ensures all 3 hiPRISM template tabs (CTR, IFTI, Risk_Rating) exist with headers ONLY (ZERO dummy rows).
+   * Never overwrites tabs that already contain live data.
    */
   static setupSpreadsheet(targetSpreadsheetId) {
     const id = String(targetSpreadsheetId || REG_REPORTS_CONFIG.SPREADSHEET_ID || '').trim();
     const ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('HiPortal hiPRISM — CTR, IFTI & Risk Rating');
-
-    const ctr = RegReportsRepository.writeCtrTab(ss);
-    const ifti = RegReportsRepository.writeIftiTab(ss);
-    const rr = RegReportsRepository.writeRiskRatingTab(ss);
-
+    RegReportsRepository.ensureEmptyTabs(ss);
     BaseSheetRepository.removeCacheKeys([REG_REPORTS_CONFIG.CACHE_KEY]);
+    const bundle = RegReportsRepository.loadBundle(true);
     const out = {
       ok: true,
       spreadsheetId: ss.getId(),
       spreadsheetUrl: ss.getUrl(),
-      ctrCount: ctr.records.length,
-      iftiCount: ifti.records.length,
-      riskSegments: rr.channels.length
+      ctrCount: bundle.ctr.records.length,
+      iftiCount: bundle.ifti.records.length,
+      riskSegments: bundle.riskRating.channels.length
     };
-    Logger.log('=== HIPORTAL hiPRISM SPREADSHEET READY ===\nID: ' + out.spreadsheetId + '\nURL: ' + out.spreadsheetUrl);
+    Logger.log('=== HIPORTAL hiPRISM SPREADSHEET READY (HEADERS ONLY) ===\nID: ' + out.spreadsheetId + '\nURL: ' + out.spreadsheetUrl);
     return out;
   }
 }

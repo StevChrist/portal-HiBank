@@ -1,18 +1,18 @@
 /**
  * Backend_Advisory_SheetRepository.gs
- * HiPortal — PT Bank Hibank Indonesia (v2.3.0 OOP Architecture)
+ * HiPortal — PT Bank Hibank Indonesia (v2.4.0 Production Migration Build)
  *
- * OOP Role: Persistence, Resilient Parser & Seeder Repository for Assignment "Advisory"
- * - Spreadsheet ID: 1LqeAqLfmmLcp2pTntAamAUjfPhCOuPddKh7O7h1sock
+ * OOP Role: Clean Persistence & Resilient Parser Repository for Assignment "Advisory" (ZERO Dummy Data)
+ * - Uses PRODUCTION_RESOURCE_IDS.ADVISORY_SHEET_ID
  * - Tab 1: "Log Kajian" (16 columns: No .. File Memo)
  * - Tab 2: "Log Due Dilligence " (11 columns: Jenis .. Detail)
  *
- * Auto-seeds missing/empty tabs into Google Sheets without overwriting existing user rows.
+ * Initializes formatted headers ONLY on blank Google Sheets (never overwrites existing rows).
  * Strictly ES6 / Google Apps Script V8 parser-safe (zero static class fields, zero ?. / ??).
  */
 
 const ADVISORY_CONFIG = Object.freeze({
-  SPREADSHEET_ID: '1LqeAqLfmmLcp2pTntAamAUjfPhCOuPddKh7O7h1sock',
+  get SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.ADVISORY_SHEET_ID; },
   SHEET_KAJIAN: 'Log Kajian',
   SHEET_DD: 'Log Due Dilligence ',
   CACHE_KEY: 'HIPORTAL_ADVISORY_BUNDLE_V1',
@@ -134,234 +134,6 @@ AdvisoryFormatter.MONTH_MAP = Object.freeze({
   nov: 11, november: 11,
   dec: 12, december: 12, des: 12, desember: 12
 });
-
-class AdvisorySeedData {
-  /**
-   * 53 realistic Kajian rows led by exact 4 sample rows from uploaded workbook:
-   * - Penilaian Kebijakan & Prosedur Internal: 28 (25 Done, 3 Inprogress -> 89%)
-   * - Penilaian Produk, Layanan & Aktivitas:   12 (10 Done, 2 Inprogress -> 83%)
-   * - Laporan Advisory Lainnya:                13 (13 Done, 0 Inprogress -> 100%)
-   */
-  static buildKajianRecords() {
-    const exactSamples = [
-      {
-        id: 'KAJ-001', no: 1, tanggalEmail: '2025-12-30', permintaanBy: 'Email', divisi: 'DIGITAL',
-        pic: 'Adyka Fajar Anugrah', jenisDokumen: 'Penilaian Produk, Layanan & Aktivitas', progress: 'Done',
-        deadline: '', linkPermintaan: 'CMP Review - 0.0.0.0 Prosedur Virtual Debit Card.docx',
-        linkPendukung: 'Informasi Layanan Pengembangan Product Virtual Card Dengan Principal Mastercard',
-        picAml: 'Ayu', linkDraftMemo: '', tanggalMemo: '2026-01-07', noMemo: '07.05/MI-AML/I/2026',
-        judulMemo: 'Kajian APU PPT dan PPSPM atas Memo Analisis Produk dan Aktivitas Baru (MAPAB) dan Prosedur Virtual Debit Card',
-        fileMemo: '07.05 Kajian APU PPT dan PPSPM atas Memo Analisis Produk dan Aktivitas Baru (MAPAB) dan Prosedur Virtual Debit Card.pdf'
-      },
-      {
-        id: 'KAJ-002', no: 2, tanggalEmail: '2026-02-12', permintaanBy: 'Email', divisi: 'Hibank@work',
-        pic: 'Fransiska Lusyana Hanny S', jenisDokumen: 'Penilaian Produk, Layanan & Aktivitas', progress: 'Done',
-        deadline: '', linkPermintaan: '', linkPendukung: '', picAml: 'Ayu', linkDraftMemo: '',
-        tanggalMemo: '2026-02-20', noMemo: '20.01/MI-AML/II/2026',
-        judulMemo: 'Kajian Terhadap Tindak Lanjut Proses KYC Registrasi Nasabah Baru Payroll',
-        fileMemo: '20.01. Kajian Terhadap Tindak Lanjut Proses KYC Registrasi Nasabah Baru Payroll.docx.pdf'
-      },
-      {
-        id: 'KAJ-003', no: 3, tanggalEmail: '2026-01-03', permintaanBy: 'Inisiatif AML', divisi: 'AML-CFT',
-        pic: 'Ayu Kusumawardhani', jenisDokumen: 'Laporan Advisory Lainnya', progress: 'Done',
-        deadline: '', linkPermintaan: '', linkPendukung: '', picAml: 'Ayu', linkDraftMemo: '',
-        tanggalMemo: '2026-01-05', noMemo: '05.01/MI-AML/I/2026',
-        judulMemo: 'Penyampaian Kewajiban Pengkinian Data Nasabah Periode Tahun 2026',
-        fileMemo: '05.01 Penyampaian Kewajiban Pengkinian Data Nasabah Periode Tahun 2026.pdf'
-      },
-      {
-        id: 'KAJ-004', no: 4, tanggalEmail: '2026-08-04', permintaanBy: 'Inisiatif AML', divisi: 'AML-CFT',
-        pic: 'Ayu Kusumawardhani', jenisDokumen: 'Penilaian Kebijakan & Prosedur Internal', progress: 'Done',
-        deadline: '', linkPermintaan: '', linkPendukung: '', picAml: 'Ayu', linkDraftMemo: '',
-        tanggalMemo: '2026-08-10', noMemo: '10.02/MI-AML/VIII/2026',
-        judulMemo: 'Parameter dan Service Level Agreement (SLA) Monitoring Transaksi Keuangan Mencurigakan',
-        fileMemo: '10.02. Parameter dan Service Level Agreement SLA Monitoring Transaksi.pdf'
-      }
-    ];
-
-    const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
-    const divList = ['DIGITAL', 'Hibank@work', 'OPERATIONS', 'PRODUCT & CHANNEL', 'CORPORATE BANKING', 'RISK & COMPLIANCE', 'RETAIL FUNDING', 'IT SECURITY'];
-    const reqPics = ['Adyka Fajar Anugrah', 'Fransiska Lusyana Hanny S', 'Budi Santoso', 'Dimas Prakoso', 'Nadia Kartika', 'Hendra Gunawan', 'Sinta Permata', 'Reza Mahendra'];
-    const amlPics = ['Ayu', 'Ayu', 'Rindah', 'Dewi', 'Glenn', 'Rendi'];
-
-    // Monthly targets across Jan..Dec totaling 49 generated + 4 exact = 53
-    // Exact rows sit in months: Jan(2), Feb(1), Aug(1)
-    const specPlan = [];
-    // Remaining Kebijakan & Prosedur Internal: 27 (24 Done, 3 Inprogress)
-    const kebTitles = [
-      'Review SOP Penerapan Program APU PPT & PPSPM Cabang',
-      'Pemutakhiran Kebijakan CDD & EDD Nasabah High Risk',
-      'Kajian Prosedur Penanganan Transaksi Keuangan Mencurigakan',
-      'Review Pedoman Screening Watchlist DTTOT & PPSPM',
-      'Penyesuaian Prosedur Penundaan Transaksi IASC',
-      'Kajian Kebijakan Beneficial Owner Nasabah Korporasi',
-      'Review SOP Pelaporan LTKT & LTKL goAML v5.0.2',
-      'Pemutakhiran Matriks Risk Rating Customer 2026',
-      'Kajian Prosedur Pembukaan Rekening Digital e-KYC',
-      'Review Kebijakan Pengkinian Data Nasabah Berkala'
-    ];
-    const kebMonths = [1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9, 10, 10, 11, 12];
-    for (let i = 0; i < 27; i++) {
-      specPlan.push({
-        jenis: 'Penilaian Kebijakan & Prosedur Internal',
-        done: i < 24,
-        month: kebMonths[i],
-        title: kebTitles[i % kebTitles.length] + ' (Batch ' + (Math.floor(i / kebTitles.length) + 1) + ')'
-      });
-    }
-
-    // Remaining Produk, Layanan & Aktivitas: 10 (8 Done, 2 Inprogress)
-    const prodTitles = [
-      'Kajian MAPAB Fitur QRIS Cross-Border Hibank Mobile',
-      'Penilaian Risiko Produk Tabungan Bisnis UMKM Digital',
-      'Kajian Aktivitas Kerja Sama Payment Gateway Merchant',
-      'Review Fitur Transfer Valas & Remittance Korporasi',
-      'Penilaian Produk Kredit Supply Chain Financing',
-      'Kajian Layanan Open API Disbursement Payroll'
-    ];
-    const prodMonths = [1, 1, 3, 5, 6, 7, 8, 9, 10, 11];
-    for (let j = 0; j < 10; j++) {
-      specPlan.push({
-        jenis: 'Penilaian Produk, Layanan & Aktivitas',
-        done: j < 8,
-        month: prodMonths[j],
-        title: prodTitles[j % prodTitles.length]
-      });
-    }
-
-    // Remaining Laporan Advisory Lainnya: 12 (all 12 Done)
-    const lapTitles = [
-      'Advisory Kepatuhan POJK APU PPT Triwulan',
-      'Tanggapan Konsultasi Transaksi High-Value Korporasi',
-      'Briefing Tipologi TPPU Sektor Digital Banking',
-      'Advisory Mitigasi Risiko Akun Dormant & Reaktivasi',
-      'Laporan Evaluasi Efektivitas Parameter Alert AML',
-      'Rekomendasi Tindak Lanjut Audit Internal APU PPT'
-    ];
-    const lapMonths = [1, 1, 2, 3, 4, 5, 7, 8, 8, 9, 10, 10];
-    for (let k = 0; k < 12; k++) {
-      specPlan.push({
-        jenis: 'Laporan Advisory Lainnya',
-        done: true,
-        month: lapMonths[k],
-        title: lapTitles[k % lapTitles.length] + ' #' + (k + 1)
-      });
-    }
-
-    const list = exactSamples.slice();
-    specPlan.forEach(function (sp, idx) {
-      const num = idx + 5;
-      const mStr = String(sp.month).padStart(2, '0');
-      const dayEmail = Math.min(24, 3 + ((idx * 5) % 21));
-      const dayMemo = Math.min(28, dayEmail + 3 + (idx % 4));
-      const emailDate = '2026-' + mStr + '-' + String(dayEmail).padStart(2, '0');
-      const memoDate = sp.done ? ('2026-' + mStr + '-' + String(dayMemo).padStart(2, '0')) : '';
-      const dlDay = Math.min(28, dayEmail + 7);
-      const deadlineDate = '2026-' + mStr + '-' + String(dlDay).padStart(2, '0');
-      const noMemo = sp.done ? (String(dayMemo).padStart(2, '0') + '.' + String((idx % 9) + 1).padStart(2, '0') + '/MI-AML/' + roman[sp.month - 1] + '/2026') : '';
-
-      list.push({
-        id: 'KAJ-' + String(num).padStart(3, '0'),
-        no: num,
-        tanggalEmail: emailDate,
-        permintaanBy: idx % 4 === 0 ? 'Memo Internal' : 'Email',
-        divisi: divList[idx % divList.length],
-        pic: reqPics[idx % reqPics.length],
-        jenisDokumen: sp.jenis,
-        progress: sp.done ? 'Done' : 'Inprogress',
-        deadline: deadlineDate,
-        linkPermintaan: '',
-        linkPendukung: '',
-        picAml: amlPics[idx % amlPics.length],
-        linkDraftMemo: '',
-        tanggalMemo: memoDate,
-        noMemo: noMemo,
-        judulMemo: sp.title,
-        fileMemo: sp.done ? (noMemo.replace(/\//g, '.') + ' ' + sp.title + '.pdf') : ''
-      });
-    });
-
-    return list;
-  }
-
-  /**
-   * 69 realistic Due Diligence rows led by exact 3 sample rows from uploaded workbook:
-   * - Know Your Vendor (KYV):            27 (27 Done, 0 Inprogress -> 100%)
-   * - Know Your Partner (Internal):      14 (13 Done, 1 Inprogress -> 93%)
-   * - Know Your Partner (External):      14 (5 Done,  9 Inprogress -> 36%)
-   * - Know Your Employee (KYE):          14 (14 Done, 0 Inprogress -> 100%)
-   * Total: 69 (59 Done, 10 Inprogress -> 86%)
-   */
-  static buildDueDiligenceRecords() {
-    const exactSamples = [
-      {
-        id: 'DD-001', jenis: 'Know Your Vendor', tanggalPermintaan: '2025-12-29', tanggalTindakLanjut: '2026-01-05',
-        jumlahData: 19, dttot: 0, pspm: 0, pep: 0, amlNews: 0,
-        linkHasil: 'https://drive.google.com/file/d/1oZ5PnGWQLOXsSqOg4lKJkZwmhSUje8A1/view?usp=drive_link',
-        status: 'Done', detail: 'Pengecekan 19 Pengurus Vendor'
-      },
-      {
-        id: 'DD-002', jenis: 'Know Your Partner (Internal)', tanggalPermintaan: '2026-01-13', tanggalTindakLanjut: '2026-01-14',
-        jumlahData: 23, dttot: 0, pspm: 0, pep: 0, amlNews: 0,
-        linkHasil: 'https://drive.google.com/file/d/1kBubexk-Vc_ucSoNDBgwXk2QL6NqRPAD/view?usp=drive_link',
-        status: 'Done', detail: 'Pengecekan 23 Pengurus Partner Internal'
-      },
-      {
-        id: 'DD-003', jenis: 'Know Your Employee', tanggalPermintaan: '2026-01-13', tanggalTindakLanjut: '2026-01-14',
-        jumlahData: 23, dttot: 0, pspm: 0, pep: 0, amlNews: 0,
-        linkHasil: 'https://drive.google.com/file/d/1kBubexk-Vc_ucSoNDBgwXk2QL6NqRPAD/view?usp=drive_link',
-        status: 'Done', detail: 'Screening 23 Calon Pegawai Hibank'
-      }
-    ];
-
-    // Remaining 66 records matching monthly curve (peak in Nov: 12) and exact category counts
-    const plan = [];
-    // 26 more KYV (all Done)
-    const kyvMonths = [1, 2, 3, 3, 4, 4, 5, 5, 5, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 10, 10, 11, 11, 11, 11, 12];
-    for (let a = 0; a < 26; a++) {
-      plan.push({ jenis: 'Know Your Vendor', done: true, month: kyvMonths[a], data: 8 + ((a * 5) % 24), pep: a === 9 ? 1 : 0, news: a === 17 ? 1 : 0, detail: 'Pengecekan Pengurus & BO Vendor #' + (a + 2) });
-    }
-    // 13 more KYP Internal (12 Done, 1 Inprogress)
-    const kypIntMonths = [2, 3, 4, 5, 6, 7, 7, 8, 9, 10, 11, 11, 12];
-    for (let b = 0; b < 13; b++) {
-      plan.push({ jenis: 'Know Your Partner (Internal)', done: b < 12, month: kypIntMonths[b], data: 10 + ((b * 4) % 18), pep: b === 4 ? 1 : 0, news: 0, detail: 'Due Diligence Partner Internal BNI Group #' + (b + 2) });
-    }
-    // 14 KYP External (5 Done, 9 Inprogress)
-    const kypExtMonths = [3, 5, 6, 7, 8, 8, 9, 10, 10, 11, 11, 11, 11, 12];
-    for (let c = 0; c < 14; c++) {
-      plan.push({ jenis: 'Know Your Partner (External)', done: c < 5, month: kypExtMonths[c], data: 12 + ((c * 7) % 26), pep: c === 2 ? 1 : 0, news: c === 6 ? 1 : 0, detail: 'Due Diligence Mitra Fintech / Aggregator Eksternal #' + (c + 1) });
-    }
-    // 13 more KYE (all Done)
-    const kyeMonths = [2, 3, 4, 5, 6, 6, 7, 7, 8, 9, 10, 11, 12];
-    for (let d = 0; d < 13; d++) {
-      plan.push({ jenis: 'Know Your Employee', done: true, month: kyeMonths[d], data: 14 + ((d * 3) % 20), pep: 0, news: 0, detail: 'Screening Calon Pegawai Batch ' + (d + 2) });
-    }
-
-    const list = exactSamples.slice();
-    plan.forEach(function (p, idx) {
-      const num = idx + 4;
-      const mStr = String(p.month).padStart(2, '0');
-      const dReq = Math.min(25, 2 + ((idx * 3) % 22));
-      const dDone = Math.min(28, dReq + 1 + (idx % 3));
-      list.push({
-        id: 'DD-' + String(num).padStart(3, '0'),
-        jenis: p.jenis,
-        tanggalPermintaan: '2026-' + mStr + '-' + String(dReq).padStart(2, '0'),
-        tanggalTindakLanjut: p.done ? ('2026-' + mStr + '-' + String(dDone).padStart(2, '0')) : '',
-        jumlahData: p.data,
-        dttot: 0,
-        pspm: 0,
-        pep: p.pep || 0,
-        amlNews: p.news || 0,
-        linkHasil: p.done ? 'https://drive.google.com/drive/folders/1K8gQAxMrOnK2ZGxl7e3JfunJtUxDFXnJ' : '',
-        status: p.done ? 'Done' : 'Inprogress',
-        detail: p.detail
-      });
-    });
-
-    return list;
-  }
-}
 
 class AdvisoryRepository {
   static findSheet(ss, candidates) {
@@ -533,7 +305,7 @@ class AdvisoryRepository {
   }
 
   static writeKajianTab(ss, records) {
-    const list = records || AdvisorySeedData.buildKajianRecords();
+    const list = Array.isArray(records) ? records : [];
     const sheet = BaseSheetRepository.getOrCreateSheet(ss, ADVISORY_CONFIG.SHEET_KAJIAN).sheet;
     sheet.clearContents();
     sheet.getRange(1, 1, 1, ADVISORY_KAJIAN_HEADERS.length).setValues([ADVISORY_KAJIAN_HEADERS]);
@@ -546,7 +318,7 @@ class AdvisoryRepository {
   }
 
   static writeDdTab(ss, records) {
-    const list = records || AdvisorySeedData.buildDueDiligenceRecords();
+    const list = Array.isArray(records) ? records : [];
     const sheet = BaseSheetRepository.getOrCreateSheet(ss, ADVISORY_CONFIG.SHEET_DD).sheet;
     sheet.clearContents();
     sheet.getRange(1, 1, 1, ADVISORY_DD_HEADERS.length).setValues([ADVISORY_DD_HEADERS]);
@@ -558,11 +330,19 @@ class AdvisoryRepository {
     return list;
   }
 
+  static ensureEmptyTabs(ss) {
+    if (!ss) return;
+    const sKaj = AdvisoryRepository.findSheet(ss, [ADVISORY_CONFIG.SHEET_KAJIAN, 'Log Kajian AML', 'Kajian']);
+    if (!sKaj || sKaj.getLastRow() === 0) AdvisoryRepository.writeKajianTab(ss, []);
+    const sDd = AdvisoryRepository.findSheet(ss, [ADVISORY_CONFIG.SHEET_DD, 'Log Due Diligence', 'Due Diligence']);
+    if (!sDd || sDd.getLastRow() === 0) AdvisoryRepository.writeDdTab(ss, []);
+  }
+
   static getSpreadsheet() {
     const id = String(ADVISORY_CONFIG.SPREADSHEET_ID || '').trim();
     if (!id) return null;
     try { return SpreadsheetHandleCache.open(id); } catch (err) {
-      Logger.log('Advisory sheet unavailable, using fallback: ' + err.message);
+      Logger.log('Advisory sheet unavailable: ' + err.message);
       return null;
     }
   }
@@ -576,11 +356,15 @@ class AdvisoryRepository {
     }
 
     const ss = AdvisoryRepository.getSpreadsheet();
-    let kajian = null, dd = null;
+    let kajian = [];
+    let dd = [];
     let mode = 'SCRIPT_PROPERTIES';
 
     if (ss) {
       mode = 'GOOGLE_SHEETS';
+      try { AdvisoryRepository.ensureEmptyTabs(ss); } catch (initErr) {
+        Logger.log('Advisory header init warning: ' + initErr.message);
+      }
       try {
         const sKaj = AdvisoryRepository.findSheet(ss, [ADVISORY_CONFIG.SHEET_KAJIAN, 'Log Kajian AML', 'Kajian']);
         if (sKaj) kajian = AdvisoryRepository.parseKajianSheet(sKaj);
@@ -589,25 +373,11 @@ class AdvisoryRepository {
         const sDd = AdvisoryRepository.findSheet(ss, [ADVISORY_CONFIG.SHEET_DD, 'Log Due Diligence', 'Due Diligence']);
         if (sDd) dd = AdvisoryRepository.parseDdSheet(sDd);
       } catch (e) { Logger.log('Parse Log Due Diligence err: ' + e.message); }
-
-      // Auto-seed any missing or empty tab directly into Google Sheets
-      try {
-        if (!kajian || !kajian.length) kajian = AdvisoryRepository.writeKajianTab(ss);
-        if (!dd || !dd.length) dd = AdvisoryRepository.writeDdTab(ss);
-      } catch (seedErr) {
-        Logger.log('Advisory auto-seed warning: ' + seedErr.message);
-      }
     } else {
-      kajian = BaseSheetRepository.loadChunkedProperty('HIPORTAL_ADV_KAJIAN');
-      dd = BaseSheetRepository.loadChunkedProperty('HIPORTAL_ADV_DD');
-      if (!Array.isArray(kajian) || !kajian.length) {
-        kajian = AdvisorySeedData.buildKajianRecords();
-        BaseSheetRepository.saveChunkedProperty('HIPORTAL_ADV_KAJIAN', kajian);
-      }
-      if (!Array.isArray(dd) || !dd.length) {
-        dd = AdvisorySeedData.buildDueDiligenceRecords();
-        BaseSheetRepository.saveChunkedProperty('HIPORTAL_ADV_DD', dd);
-      }
+      const propKaj = BaseSheetRepository.loadChunkedProperty('HIPORTAL_ADV_KAJIAN');
+      const propDd = BaseSheetRepository.loadChunkedProperty('HIPORTAL_ADV_DD');
+      kajian = Array.isArray(propKaj) ? propKaj : [];
+      dd = Array.isArray(propDd) ? propDd : [];
     }
 
     const bundle = {
@@ -724,17 +494,17 @@ class AdvisoryRepository {
 
   static setupSpreadsheet() {
     const ss = SpreadsheetApp.openById(ADVISORY_CONFIG.SPREADSHEET_ID);
-    const k = AdvisoryRepository.writeKajianTab(ss);
-    const d = AdvisoryRepository.writeDdTab(ss);
+    AdvisoryRepository.ensureEmptyTabs(ss);
     BaseSheetRepository.removeCacheKeys([ADVISORY_CONFIG.CACHE_KEY]);
+    const bundle = AdvisoryRepository.loadBundle(true);
     const out = {
       ok: true,
       spreadsheetId: ss.getId(),
       spreadsheetUrl: ss.getUrl(),
-      kajianCount: k.length,
-      dueDiligenceCount: d.length
+      kajianCount: bundle.kajian.length,
+      dueDiligenceCount: bundle.dueDiligence.length
     };
-    Logger.log('=== HIPORTAL ADVISORY SPREADSHEET READY ===\nID: ' + out.spreadsheetId + '\nURL: ' + out.spreadsheetUrl);
+    Logger.log('=== HIPORTAL ADVISORY SPREADSHEET READY (HEADERS ONLY) ===\nID: ' + out.spreadsheetId + '\nURL: ' + out.spreadsheetUrl);
     return out;
   }
 }

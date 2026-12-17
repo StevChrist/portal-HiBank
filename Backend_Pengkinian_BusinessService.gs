@@ -6,7 +6,7 @@
  * - syncBundle(): loads live rows across 14 branch tabs in 1 RPC + role capabilities
  * - logCallResult() / editCustomerStatus() / addAdhocTarget(): strictly guarded by KANTOR_CABANG (or ADMIN)
  *   and dual-synced to BOTH the specific branch tab AND Data_Pengkinian_AML master tab!
- * - Toolbar utilities: setupPengkinianDummyData, syncPengkinianBranchSheetsFromMaster, syncPengkinianMasterFromBranches
+ * - Toolbar utilities: setupPengkinianSheets, syncPengkinianBranchSheetsFromMaster, syncPengkinianMasterFromBranches
  */
 
 class PengkinianBusinessService {
@@ -184,18 +184,15 @@ class PengkinianBusinessService {
 }
 
 /* --- Apps Script Editor Toolbar Utilities --- */
-function setupPengkinianDummyData() {
+function setupPengkinianSheets() {
   const repo = new PengkinianDataRepository();
-  const dummy70 = PengkinianDummySeeder.buildDummy70();
-  repo.saveAll(dummy70);
-  const branchTabs = repo.writeBranchSheets(dummy70, true);
+  const init = repo.ensureMasterAndBranchSheets();
   const ss = repo.repo.getSpreadsheet();
-  Logger.log('=== PENGKINIAN DATA DUMMY & 14 SHEET CABANG READY ===');
+  Logger.log('=== PENGKINIAN DATA & 14 SHEET CABANG READY (HEADERS ONLY) ===');
   Logger.log('Spreadsheet  : ' + (ss ? ss.getName() + ' (' + ss.getUrl() + ')' : 'ScriptProperties'));
-  Logger.log('Master Tab   : ' + PENGKINIAN_CONFIG.SHEET_NAME + ' (' + dummy70.length + ' nasabah)');
-  Logger.log('Sheet Cabang : ' + branchTabs + ' tab KC/KCP dibuat (1 cabang = 1 sheet)');
-  AuditLogRepository.write('PENGKINIAN_SEEDED', 'system', 'ADMIN', 'Seeded 70 dummy rows into Data_Pengkinian_AML + ' + branchTabs + ' per-branch sheets');
-  return { ok: true, count: dummy70.length, branchTabs: branchTabs, sheetUrl: ss ? ss.getUrl() : '' };
+  Logger.log('Master Tab   : ' + PENGKINIAN_CONFIG.SHEET_NAME + ' (' + init.totalRecords + ' nasabah)');
+  Logger.log('Sheet Cabang : ' + init.createdBranchTabs + ' tab KC/KCP baru dibuat (1 cabang = 1 sheet)');
+  return { ok: true, count: init.totalRecords, createdBranchTabs: init.createdBranchTabs, sheetUrl: ss ? ss.getUrl() : '' };
 }
 
 function syncPengkinianBranchSheetsFromMaster() {

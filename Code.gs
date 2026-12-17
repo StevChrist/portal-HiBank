@@ -256,7 +256,7 @@ function apiRegReportsSyncBundle(token, forceRefresh) {
   return new RegReportsBusinessService().syncBundle(token, forceRefresh);
 }
 
-/** Optional: run once from Apps Script editor to create & seed the hiPRISM Google Sheet (CTR, IFTI, Risk_Rating). */
+/** Optional: run once from Apps Script editor to prepare hiPRISM tab headers (CTR, IFTI, Risk_Rating — 0 dummy rows). */
 function setupRegReportsSpreadsheet() {
   return RegReportsRepository.setupSpreadsheet();
 }
@@ -281,14 +281,74 @@ function apiAdvisoryUpdateStatus(token, payload) {
   return new AdvisoryBusinessService().updateStatus(token, payload);
 }
 
-/** Optional: run once from Apps Script editor to force-seed Log Kajian & Log Due Dilligence tabs. */
+/** Optional: run once from Apps Script editor to prepare Advisory tab headers (Log Kajian & Log Due Dilligence — 0 dummy rows). */
 function setupAdvisorySpreadsheet() {
   return AdvisoryRepository.setupSpreadsheet();
 }
 
 /* ============================================================================
-   8. MAINTENANCE (run manually from the Apps Script editor — not exposed to the web app)
+   8. OFFICE MIGRATION & MAINTENANCE (run manually from the Apps Script editor)
    ============================================================================ */
+
+/**
+ * Alias utama setup: membuat seluruh tab & header resmi di semua 7 Google Sheet
+ * tanpa memasukkan 1 baris pun data dummy (aman dijalankan berulang kali).
+ */
+function setupAllPortalSheets() {
+  return setupPortalDatabase();
+}
+
+/**
+ * Helper Migrasi Cepat Kantor (@hibank.co.id):
+ * Otomatis membuat 1 Folder Drive utama + 3 subfolder (BA PDF, IASC, BA Cabang) + 7 Google Sheet kosong baru
+ * di akun Google Workspace kantor, lalu mencetak blok `PRODUCTION_RESOURCE_IDS` siap copy-paste
+ * ke `Backend_Core_PortalConfig.gs`.
+ */
+function createOfficeSpreadsheets() {
+  const rootFolder = DriveApp.createFolder('HiPortal AML-CFT — PT Bank Hibank Indonesia');
+  const baFolder = rootFolder.createFolder('Arsip Berita Acara Tunda (PDF)');
+  const iascFolder = rootFolder.createFolder('Folder Utama Penundaan (IASC)');
+  const cabangBaFolder = rootFolder.createFolder('Berita Acara Kantor Cabang (Tunda)');
+
+  const makeSheet = function (name) {
+    const ss = SpreadsheetApp.create(name);
+    try {
+      const f = DriveApp.getFileById(ss.getId());
+      f.moveTo(rootFolder);
+    } catch (e) { /* keep in Drive root if move restricted */ }
+    return ss.getId();
+  };
+
+  const created = {
+    ADMIN_USERS_SHEET_ID: makeSheet('HiPortal — 01. Users & Audit Log'),
+    KORESPONDENSI_SHEET_ID: makeSheet('HiPortal — 02. Korespondensi (Logbook & Master Kantor)'),
+    KORESPONDENSI_MEMO_SHEET_ID: makeSheet('HiPortal — 03. Korespondensi Register Nomor Memo'),
+    PENGKINIAN_SHEET_ID: makeSheet('HiPortal — 04. Pengkinian Data (Master & 14 Cabang)'),
+    TUNDA_SHEET_ID: makeSheet('HiPortal — 05. Tunda IASC (Penundaan & Berita Acara)'),
+    TUNDA_BERITA_ACARA_FOLDER_ID: baFolder.getId(),
+    TUNDA_ROOT_FOLDER_IASC_ID: iascFolder.getId(),
+    TUNDA_CABANG_BA_FOLDER_ID: cabangBaFolder.getId(),
+    HIPRISM_REG_REPORTS_SHEET_ID: makeSheet('HiPortal — 06. hiPRISM (Risk Rating, CTR, IFTI)'),
+    ADVISORY_SHEET_ID: makeSheet('HiPortal — 07. Advisory (Log Kajian & Due Diligence)')
+  };
+
+  // Blok LENGKAP (semua key) agar aman ditempel menimpa blok lama: key yang tidak bisa dibuat otomatis
+  // (template Google Docs & sheet register milik unit lain) tetap memakai nilai sekarang + ditandai.
+  const ids = {};
+  const lines = [];
+  Object.keys(PRODUCTION_RESOURCE_IDS).forEach(function (key) {
+    const isNew = Object.prototype.hasOwnProperty.call(created, key);
+    ids[key] = isNew ? created[key] : PRODUCTION_RESOURCE_IDS[key];
+    lines.push('  ' + key + ": '" + ids[key] + "'," + (isNew ? '' : '  // <- MANUAL: ganti dengan ID milik kantor'));
+  });
+  const block = 'const PRODUCTION_RESOURCE_IDS = Object.freeze({\n' + lines.join('\n').replace(/,(\s*(?:\/\/[^\n]*)?)$/, '$1') + '\n});';
+
+  Logger.log('=== 7 SPREADSHEET & 3 FOLDER KANTOR BERHASIL DIBUAT ===');
+  Logger.log('Folder Utama: ' + rootFolder.getUrl());
+  Logger.log('Salin SELURUH blok berikut untuk menggantikan blok PRODUCTION_RESOURCE_IDS di Backend_Core_PortalConfig.gs:\n\n' + block);
+  Logger.log('Key bertanda MANUAL (template Google Docs Tunda, Register BMKPT, Log Cabang) tidak bisa dibuat otomatis — ganti dengan ID file kantor.');
+  return ids;
+}
 
 /**
  * Moves old audit events from "Audit_Log" to "Audit_Log_Archive", keeping the newest

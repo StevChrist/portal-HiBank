@@ -144,7 +144,7 @@
             selisih: real - target,
             pct: pct,
             progressPct: progressPct,
-            variancePct: Number((pct - 100).toFixed(1)),
+            variancePct: target > 0 ? Number((pct - 100).toFixed(1)) : 0,
             achieved: target > 0 && real >= target
           };
         };
