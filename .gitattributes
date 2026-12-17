@@ -1,4 +1,0 @@
-# Line ending seragam (LF) di semua laptop, agar clasp push & diff konsisten
-* text=auto eol=lf
-*.png binary
-*.jpg binary
