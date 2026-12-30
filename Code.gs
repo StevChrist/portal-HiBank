@@ -97,15 +97,9 @@ function apiHomeListBanners(token) {
   return new HomeBannerService().list(token);
 }
 
-function apiHomeSaveBanner(token, payload) {
+function apiHomeSetBannerFolder(token, link) {
   return PortalLock.run('HOME_BANNER', function () {
-    return new HomeBannerService().save(token, payload);
-  });
-}
-
-function apiHomeRemoveBanner(token, slot) {
-  return PortalLock.run('HOME_BANNER', function () {
-    return new HomeBannerService().remove(token, slot);
+    return new HomeBannerService().setFolder(token, link);
   });
 }
 

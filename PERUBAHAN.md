@@ -3,12 +3,20 @@
 Cara tercepat: buka file di GitHub, klik **Copy raw file**, lalu ganti seluruh isi file bernama sama di Apps Script.
 File yang tidak tercantum di sini tidak berubah.
 
+## Tambahan: carousel dari folder Google Drive
+
+Bila langkah di bawah sudah dikerjakan sebelumnya, cukup ganti 3 file ini:
+`Code`, `Backend_Home_BannerService`, `Module_Home_MainPageView`.
+
+Setelah itu, Admin membuka **Kelola Banner** dan menempel link folder Drive satu kali.
+Carousel menampilkan 3 gambar terbaru di folder itu (JPG, PNG, WEBP, GIF; maksimal 2 MB).
+
 ## 1. File baru (Apps Script: tombol + > Script)
 
 | Nama file | Fungsi |
 |---|---|
 | `Backend_Core_PortalLock` | Antrean simpan. Lewati bila sudah dipasang. |
-| `Backend_Home_BannerService` | Penyimpanan gambar carousel |
+| `Backend_Home_BannerService` | Carousel dari folder Google Drive |
 
 ## 2. Wajib diganti
 

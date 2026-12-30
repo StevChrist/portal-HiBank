@@ -84,6 +84,14 @@
   .hp-slot-main { flex: 1; min-width: 0; }
   .hp-slot-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
+  .hp-slot-name { font-size: 13px; color: var(--hibank-ink-muted); overflow-wrap: anywhere; }
+  .hp-folder { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .hp-folder .hp-slot-actions { margin-top: 0; }
+  .hp-folder a { text-decoration: none; }
+  .hp-folder-link { display: flex; gap: 8px; margin-top: 14px; }
+  .hp-folder-link .form-input { flex: 1; min-width: 0; }
+  .hp-skipped { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+
   /* Sapaan */
   .hp-home-hero {
     display: flex;
@@ -210,11 +218,9 @@
       IconRegistry.PATHS.image = '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>';
     }
 
-    const SLOT_COUNT = 3;
     const SLIDE_MS = 6000;
     const LINKS_SHOWN = 3;
-    const MAX_GIF_BYTES = 2 * 1024 * 1024;
-    const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    const REFRESH_MS = 5 * 60 * 1000;
 
     const DESKRIPSI = {
       ADMIN: 'Kelola user, hak akses, dan audit log.',
@@ -237,41 +243,6 @@
       return 'Selamat Malam';
     }
 
-    function readAsDataUrl(file) {
-      return new Promise(function (resolve, reject) {
-        const reader = new FileReader();
-        reader.onload = function () { resolve(String(reader.result)); };
-        reader.onerror = function () { reject(new Error('File gambar tidak dapat dibaca.')); };
-        reader.readAsDataURL(file);
-      });
-    }
-
-    /** GIF dikirim apa adanya supaya tetap bergerak; gambar lain diperkecil agar halaman tetap ringan. */
-    async function prepareImage(file) {
-      if (IMAGE_TYPES.indexOf(file.type) === -1) throw new Error('Format harus JPG, PNG, WEBP, atau GIF.');
-      if (file.type === 'image/gif') {
-        if (file.size > MAX_GIF_BYTES) throw new Error('Ukuran GIF maksimal 2 MB.');
-        return readAsDataUrl(file);
-      }
-      const url = URL.createObjectURL(file);
-      try {
-        const img = new Image();
-        img.src = url;
-        try { await img.decode(); } catch (e) { throw new Error('File gambar tidak dapat dibaca.'); }
-        const scale = Math.min(1, 1600 / img.naturalWidth, 1600 / img.naturalHeight);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-        const g = canvas.getContext('2d');
-        g.fillStyle = '#FFFFFF';
-        g.fillRect(0, 0, canvas.width, canvas.height);
-        g.drawImage(img, 0, 0, canvas.width, canvas.height);
-        return canvas.toDataURL('image/jpeg', 0.86);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
-
     class HomeCarousel {
       constructor(ctx, root, manageBtn) {
         this.ctx = ctx;
@@ -288,19 +259,21 @@
       }
 
       async load(force) {
-        if (force) HomeCarousel.slides = null;
-        if (HomeCarousel.slides) { this.render(); return; }
+        if (HomeCarousel.slides && !force && Date.now() - HomeCarousel.loadedAt < REFRESH_MS) { this.render(); return; }
         this.root.innerHTML = '<div class="hp-banner-loading"></div>';
         try {
           const res = await GasRpcClient.call('apiHomeListBanners', this.ctx.token);
           if (!res || !res.ok) throw new Error((res && res.message) || 'Gagal memuat banner.');
           HomeCarousel.slides = res.slides;
+          HomeCarousel.info = res;
+          HomeCarousel.loadedAt = Date.now();
         } catch (e) {
           // Banner hanya pelengkap: kegagalannya tidak boleh mengganggu menu.
           this.root.classList.add('hidden');
-          return;
+          return false;
         }
         if (this.root.isConnected) this.render();
+        return true;
       }
 
       render() {
@@ -310,8 +283,8 @@
         this.root.classList.toggle('hidden', !slides.length && !this.isAdmin);
         if (!slides.length) {
           this.root.innerHTML = this.isAdmin
-            ? '<div class="hp-banner-empty"><span>Belum ada gambar campaign atau berita. Hanya Admin yang melihat kotak ini.</span>' +
-              '<button type="button" class="btn-secondary">' + IconRegistry.svg('image', 'icon-sm') + '<span>Tambah gambar</span></button></div>'
+            ? '<div class="hp-banner-empty"><span>' + esc((HomeCarousel.info && HomeCarousel.info.message) || 'Belum ada gambar carousel. Hanya Admin yang melihat kotak ini.') + '</span>' +
+              '<button type="button" class="btn-secondary">' + IconRegistry.svg('image', 'icon-sm') + '<span>Kelola Banner</span></button></div>'
             : '';
           const add = this.root.querySelector('button');
           if (add) add.addEventListener('click', function () { self.openManager(); });
@@ -364,69 +337,62 @@
         });
       }
 
-      openManager() {
+      openManager(notice) {
         const self = this, ctx = this.ctx, esc = DomHelper.escapeHtml;
-        const slides = HomeCarousel.slides || [];
-        const rows = [];
-        for (let i = 0; i < SLOT_COUNT; i++) {
-          const s = slides.find(function (x) { return x.slot === i; });
-          rows.push('<div class="hp-slot" data-slot="' + i + '"><div class="hp-slot-thumb">' + (s ? '<img src="' + esc(s.src) + '" alt="" />' : 'Kosong') + '</div>' +
-            '<div class="hp-slot-main"><input type="text" class="form-input" maxlength="80" aria-label="Judul slide ' + (i + 1) + '" placeholder="Judul slide ' + (i + 1) + ' (opsional)" value="' + esc(s ? s.title : '') + '" />' +
-            '<div class="hp-slot-actions"><button type="button" class="btn-secondary" data-act="pick"><span>' + (s ? 'Ganti gambar' : 'Pilih gambar') + '</span></button>' +
-            (s ? '<button type="button" class="btn-secondary" data-act="remove"><span>Hapus</span></button>' : '') + '</div></div></div>');
-        }
+        const info = HomeCarousel.info || {}, slides = HomeCarousel.slides || [], skipped = info.skipped || [];
+        const rows = slides.map(function (s, i) {
+          return '<div class="hp-slot"><div class="hp-slot-thumb"><img src="' + esc(s.src) + '" alt="" /></div>' +
+            '<div class="hp-slot-main"><strong>Slide ' + (i + 1) + '</strong><div class="hp-slot-name">' + esc(s.title) + '</div></div></div>';
+        }).join('');
         ctx.openModal({
           icon: 'image', title: 'Kelola Banner', scrollable: true,
-          bodyHtml: '<p class="form-hint" style="margin:0;">Format JPG, PNG, WEBP, atau GIF (GIF maksimal 2 MB). Ukuran yang pas: 1600 × 266 piksel. Gambar terlihat oleh semua user portal, jadi jangan memuat data nasabah.</p>' +
-            '<div class="form-alert hidden" data-banner-error></div>' + rows.join('') +
-            '<input type="file" accept=".jpg,.jpeg,.png,.webp,.gif" class="hidden" data-banner-file />',
+          bodyHtml: '<p class="form-hint" style="margin:0;">Carousel menampilkan 3 gambar yang paling baru diunggah ke folder Drive. Untuk mengganti, unggah gambar baru atau hapus yang lama di folder itu.</p>' +
+            '<p class="form-hint" style="margin:0;">Format JPG, PNG, WEBP, atau GIF, maksimal 2 MB. Ukuran yang pas: 1600 × 266 piksel. Gambar terlihat oleh semua user portal, jadi jangan memuat data nasabah.</p>' +
+            '<div class="form-alert' + (notice || info.message ? '' : ' hidden') + '" data-banner-error>' + esc(notice || info.message || '') + '</div>' +
+            (info.folder
+              ? '<div class="hp-folder"><span>Folder: <strong>' + esc(info.folder.name) + '</strong></span><div class="hp-slot-actions">' +
+                '<a class="btn-secondary" href="' + esc(info.folder.url) + '" target="_blank" rel="noopener noreferrer"><span>Buka folder</span></a>' +
+                '<button type="button" class="btn-secondary" data-act="refresh"><span>Perbarui</span></button></div></div>' +
+                (rows || '<p class="form-hint">Belum ada gambar yang bisa ditampilkan di folder ini.</p>')
+              : '') +
+            (skipped.length ? '<div class="form-hint">Tidak ditampilkan:<ul class="hp-skipped">' + skipped.map(function (f) {
+              return '<li>' + esc(f.name) + ' (' + esc(f.reason) + ')</li>';
+            }).join('') + '</ul></div>' : '') +
+            '<div class="hp-folder-link"><input type="text" class="form-input" aria-label="Link folder Google Drive" placeholder="' + (info.folder ? 'Ganti folder: tempel link folder Drive' : 'Tempel link folder Drive') + '" data-banner-link />' +
+            '<button type="button" class="btn-secondary" data-act="save"><span>Simpan</span></button></div>',
           onMount: function (body) {
-            const fileEl = body.querySelector('[data-banner-file]'), errEl = body.querySelector('[data-banner-error]');
-            let slot = 0;
-            const run = async function (label, job) {
-              const buttons = body.querySelectorAll('button');
+            const linkEl = body.querySelector('[data-banner-link]'), errEl = body.querySelector('[data-banner-error]');
+            const run = async function (btn, label, job) {
+              const buttons = body.querySelectorAll('button'), text = btn.querySelector('span'), old = text.textContent;
               errEl.classList.add('hidden');
               buttons.forEach(function (b) { b.disabled = true; });
-              const btn = body.querySelector('[data-slot="' + slot + '"] [data-act="pick"] span');
-              const old = btn.textContent;
-              btn.textContent = label;
+              text.textContent = label;
+              let failed = '';
               try {
-                const res = await job();
-                if (!res || !res.ok) throw new Error((res && res.message) || 'Gagal menyimpan banner.');
-                ctx.showToast(res.message);
-                await self.load(true);
-                if (body.isConnected && body.querySelector('[data-banner-file]') === fileEl) self.openManager();
+                const res = job ? await job() : null;
+                if (job && (!res || !res.ok)) throw new Error((res && res.message) || 'Gagal menyimpan folder.');
+                if (res) ctx.showToast(res.message);
+                if (!(await self.load(true))) failed = 'Gambar gagal dimuat. Coba klik Perbarui lagi.';
+                if (body.isConnected && body.querySelector('[data-banner-link]') === linkEl) self.openManager(failed);
               } catch (e) {
-                btn.textContent = old;
+                text.textContent = old;
                 buttons.forEach(function (b) { b.disabled = false; });
                 errEl.textContent = e.message;
                 errEl.classList.remove('hidden');
               }
             };
-            body.querySelectorAll('[data-act]').forEach(function (b) {
-              b.addEventListener('click', function () {
-                slot = Number(b.closest('[data-slot]').getAttribute('data-slot'));
-                if (b.getAttribute('data-act') === 'pick') { fileEl.click(); return; }
-                if (b.getAttribute('data-sure')) { run('Menghapus…', function () { return GasRpcClient.call('apiHomeRemoveBanner', ctx.token, slot); }); return; }
-                b.setAttribute('data-sure', '1');
-                b.querySelector('span').textContent = 'Yakin hapus?';
-              });
+            body.querySelector('[data-act="save"]').addEventListener('click', function () {
+              run(this, 'Menyimpan…', function () { return GasRpcClient.call('apiHomeSetBannerFolder', ctx.token, linkEl.value.trim()); });
             });
-            fileEl.addEventListener('change', function () {
-              const file = fileEl.files && fileEl.files[0];
-              fileEl.value = '';
-              if (!file) return;
-              const title = body.querySelector('[data-slot="' + slot + '"] input').value.trim();
-              run('Mengunggah…', async function () {
-                const dataUrl = await prepareImage(file);
-                return GasRpcClient.call('apiHomeSaveBanner', ctx.token, { slot: slot, title: title, base64: dataUrl.slice(dataUrl.indexOf(',') + 1) });
-              });
-            });
+            const refresh = body.querySelector('[data-act="refresh"]');
+            if (refresh) refresh.addEventListener('click', function () { run(this, 'Memuat…', null); });
           }
         });
       }
     }
     HomeCarousel.slides = null;
+    HomeCarousel.info = null;
+    HomeCarousel.loadedAt = 0;
 
     class MainHomeView {
       mount(ctx) {

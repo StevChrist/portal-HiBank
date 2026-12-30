@@ -2,52 +2,30 @@
  * Backend_Home_BannerService.gs
  * HiPortal — PT Bank Hibank Indonesia
  *
- * Carousel Main Page: maksimal 3 gambar (JPG, PNG, WEBP, GIF).
- * - Semua user yang sudah login boleh melihat; hanya Admin yang boleh mengubah.
- * - File disimpan di folder Drive privat milik akun deploy dan TIDAK pernah dibagikan lewat link:
- *   gambar dibaca server lalu dikirim langsung ke halaman setelah sesi diperiksa.
+ * Carousel Main Page: menampilkan 3 gambar terbaru dari satu folder Google Drive.
+ * - Mengganti gambar cukup dengan mengunggah atau menghapus file di folder itu.
+ * - Folder dipilih Admin lewat Kelola Banner; ID-nya disimpan di Script Properties, bukan di kode.
+ * - Folder tidak perlu dibagikan lewat link: gambar dibaca server, lalu dikirim ke halaman
+ *   setelah sesi user diperiksa. File selain gambar tidak pernah dikirim.
  */
 const HOME_BANNER_CONFIG = Object.freeze({
-  SLOTS: 3,
+  MAX_SLIDES: 3,
   MAX_BYTES: 2 * 1024 * 1024,
-  MAX_TITLE: 80,
-  FOLDER_NAME: 'HiPortal Banner',
-  PROP_FOLDER: 'HIPORTAL_BANNER_FOLDER_ID',
-  PROP_SLIDES: 'HIPORTAL_BANNER_SLIDES'
+  MAX_FILES: 100,
+  MIME_TYPES: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+  PROP_FOLDER: 'HIPORTAL_CAROUSEL_FOLDER_ID',
+  CACHE_KEY: 'HIPORTAL_CAROUSEL_FILES_V1',
+  CACHE_TTL_SEC: 60
 });
 
 class HomeBannerService {
   constructor() {
     this.auth = new AuthenticationService();
     this.props = PropertiesService.getScriptProperties();
+    this.cache = CacheService.getScriptCache();
   }
 
-  /** @returns {Array<Object|null>} selalu berisi 3 slot */
-  readSlides() {
-    let list = [];
-    try { list = JSON.parse(this.props.getProperty(HOME_BANNER_CONFIG.PROP_SLIDES) || '[]'); } catch (e) { list = []; }
-    const out = [];
-    for (let i = 0; i < HOME_BANNER_CONFIG.SLOTS; i++) out.push(list[i] || null);
-    return out;
-  }
-
-  list(token) {
-    const auth = this.auth.validateSession(token);
-    if (!auth.ok) return auth;
-    const slides = [];
-    this.readSlides().forEach(function (s, i) {
-      if (!s) return;
-      try {
-        const bytes = DriveApp.getFileById(s.fileId).getBlob().getBytes();
-        slides.push({ slot: i, title: s.title || '', src: 'data:' + s.mime + ';base64,' + Utilities.base64Encode(bytes) });
-      } catch (e) {
-        Logger.log('Banner slot ' + (i + 1) + ' tidak terbaca: ' + e.message);
-      }
-    });
-    return { ok: true, slides: slides };
-  }
-
-  /** Jenis gambar ditentukan dari isi file, bukan dari nama atau tipe yang dikirim browser. */
+  /** Jenis gambar ditentukan dari isi file, bukan dari nama atau tipe yang tercatat. */
   static detectMime(bytes) {
     const b = bytes.slice(0, 12).map(function (x) { return x & 0xff; });
     const text = String.fromCharCode.apply(null, b);
@@ -58,62 +36,101 @@ class HomeBannerService {
     return '';
   }
 
-  getFolder() {
-    const id = this.props.getProperty(HOME_BANNER_CONFIG.PROP_FOLDER);
-    if (id) {
-      try {
-        const existing = DriveApp.getFolderById(id);
-        if (!existing.isTrashed()) return existing;
-      } catch (e) { /* folder lama sudah tidak ada: buat baru */ }
+  /** "Banner_Natal_2026.png" menjadi "Banner Natal 2026" */
+  static titleFromName(name) {
+    return String(name || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').replace(/[_\s]+/g, ' ').trim().slice(0, 80);
+  }
+
+  static folderIdFromLink(link) {
+    const text = String(link || '').trim();
+    const m = text.match(/\/folders\/([A-Za-z0-9_-]{10,})/) || text.match(/[?&]id=([A-Za-z0-9_-]{10,})/) || text.match(/^([A-Za-z0-9_-]{10,})$/);
+    return m ? m[1] : '';
+  }
+
+  /** Memilih gambar terbaru di folder, beserta alasan untuk file yang tidak ditampilkan. */
+  scan(folder) {
+    const images = [], skipped = [];
+    const it = folder.getFiles();
+    let count = 0;
+    while (it.hasNext() && count < HOME_BANNER_CONFIG.MAX_FILES) {
+      const file = it.next();
+      if (file.isTrashed()) continue;
+      count++;
+      const name = file.getName();
+      if (HOME_BANNER_CONFIG.MIME_TYPES.indexOf(file.getMimeType()) === -1) {
+        skipped.push({ name: name, reason: 'bukan JPG, PNG, WEBP, atau GIF' });
+      } else if (file.getSize() > HOME_BANNER_CONFIG.MAX_BYTES) {
+        skipped.push({ name: name, reason: 'lebih dari 2 MB' });
+      } else {
+        images.push({ id: file.getId(), name: name, created: file.getDateCreated().getTime() });
+      }
     }
-    const folder = DriveApp.createFolder(HOME_BANNER_CONFIG.FOLDER_NAME);
-    this.props.setProperty(HOME_BANNER_CONFIG.PROP_FOLDER, folder.getId());
-    return folder;
+    images.sort(function (a, b) { return b.created - a.created; });
+    images.slice(HOME_BANNER_CONFIG.MAX_SLIDES).forEach(function (f) {
+      skipped.push({ name: f.name, reason: 'sudah ada 3 gambar yang lebih baru' });
+    });
+    return { files: images.slice(0, HOME_BANNER_CONFIG.MAX_SLIDES), skipped: skipped, tooMany: it.hasNext() };
   }
 
-  static trash(slide) {
-    if (!slide) return;
-    try { DriveApp.getFileById(slide.fileId).setTrashed(true); } catch (e) { Logger.log('Banner lama: ' + e.message); }
+  list(token) {
+    const auth = this.auth.validateSession(token);
+    if (!auth.ok) return auth;
+    const isAdmin = Boolean(auth.user && auth.user.isAdmin);
+    const folderId = this.props.getProperty(HOME_BANNER_CONFIG.PROP_FOLDER);
+    if (!folderId) return { ok: true, slides: [] };
+
+    const slides = [];
+    let found = null, folderInfo = null;
+    try {
+      // Admin selalu membaca folder langsung supaya gambar baru segera terlihat saat diperiksa.
+      const cached = isAdmin ? null : this.cache.get(HOME_BANNER_CONFIG.CACHE_KEY);
+      if (cached) {
+        found = JSON.parse(cached);
+      } else {
+        const folder = DriveApp.getFolderById(folderId);
+        found = this.scan(folder);
+        if (isAdmin) folderInfo = { name: folder.getName(), url: folder.getUrl() };
+        this.cache.put(HOME_BANNER_CONFIG.CACHE_KEY, JSON.stringify({ files: found.files }), HOME_BANNER_CONFIG.CACHE_TTL_SEC);
+      }
+    } catch (e) {
+      Logger.log('Folder carousel tidak terbaca: ' + e.message);
+      return { ok: true, slides: [], message: isAdmin ? 'Folder carousel tidak dapat dibaca: ' + e.message : '' };
+    }
+
+    found.files.forEach(function (f) {
+      try {
+        const bytes = DriveApp.getFileById(f.id).getBlob().getBytes();
+        const mime = HomeBannerService.detectMime(bytes);
+        if (!mime) {
+          if (found.skipped) found.skipped.push({ name: f.name, reason: 'isi file bukan gambar' });
+          return;
+        }
+        slides.push({ title: HomeBannerService.titleFromName(f.name), src: 'data:' + mime + ';base64,' + Utilities.base64Encode(bytes) });
+      } catch (e) {
+        Logger.log('Gambar carousel tidak terbaca: ' + e.message);
+      }
+    });
+    if (!isAdmin) return { ok: true, slides: slides };
+    return {
+      ok: true, slides: slides, folder: folderInfo, skipped: found.skipped.slice(0, 20),
+      message: found.tooMany ? 'Folder berisi lebih dari 100 file, sehingga gambar terbaru bisa terlewat. Pindahkan file lama ke folder lain.' : ''
+    };
   }
 
-  save(token, payload) {
+  setFolder(token, link) {
     const auth = this.auth.requireAdmin(token);
     if (!auth.ok) return auth;
-    const d = payload || {};
-    const slot = Number(d.slot);
-    if (!(slot >= 0 && slot < HOME_BANNER_CONFIG.SLOTS && slot % 1 === 0)) return { ok: false, message: 'Posisi slide tidak valid.' };
-    const base64 = String(d.base64 || '');
-    if (!base64) return { ok: false, message: 'Pilih gambar terlebih dahulu.' };
-    if (base64.length > HOME_BANNER_CONFIG.MAX_BYTES * 1.4) return { ok: false, message: 'Ukuran gambar maksimal 2 MB.' };
-
-    let bytes;
-    try { bytes = Utilities.base64Decode(base64); } catch (e) { return { ok: false, message: 'File gambar tidak dapat dibaca.' }; }
-    if (bytes.length > HOME_BANNER_CONFIG.MAX_BYTES) return { ok: false, message: 'Ukuran gambar maksimal 2 MB.' };
-    const mime = HomeBannerService.detectMime(bytes);
-    if (!mime) return { ok: false, message: 'Format harus JPG, PNG, WEBP, atau GIF.' };
-
-    const title = String(d.title || '').trim().slice(0, HOME_BANNER_CONFIG.MAX_TITLE);
-    const file = this.getFolder().createFile(Utilities.newBlob(bytes, mime, 'banner_' + (slot + 1) + '.' + mime.split('/')[1]));
-    const slides = this.readSlides();
-    const old = slides[slot];
-    slides[slot] = { fileId: file.getId(), mime: mime, title: title };
-    this.props.setProperty(HOME_BANNER_CONFIG.PROP_SLIDES, JSON.stringify(slides));
-    HomeBannerService.trash(old);
-    AuditLogRepository.write('BANNER_SAVED', auth.user.username, 'ADMIN', 'Slide ' + (slot + 1) + (title ? ': ' + title : ''));
-    return { ok: true, message: 'Slide ' + (slot + 1) + ' berhasil disimpan.' };
-  }
-
-  remove(token, slotNo) {
-    const auth = this.auth.requireAdmin(token);
-    if (!auth.ok) return auth;
-    const slot = Number(slotNo);
-    const slides = this.readSlides();
-    if (!slides[slot]) return { ok: false, message: 'Slide ini masih kosong.' };
-    const old = slides[slot];
-    slides[slot] = null;
-    this.props.setProperty(HOME_BANNER_CONFIG.PROP_SLIDES, JSON.stringify(slides));
-    HomeBannerService.trash(old);
-    AuditLogRepository.write('BANNER_REMOVED', auth.user.username, 'ADMIN', 'Slide ' + (slot + 1));
-    return { ok: true, message: 'Slide ' + (slot + 1) + ' berhasil dihapus.' };
+    const id = HomeBannerService.folderIdFromLink(link);
+    if (!id) return { ok: false, message: 'Tempel link folder Google Drive, bukan link file.' };
+    let name = '';
+    try {
+      name = DriveApp.getFolderById(id).getName();
+    } catch (e) {
+      return { ok: false, message: 'Folder tidak dapat dibuka. Pastikan akun deploy HiPortal punya akses ke folder itu. (' + e.message + ')' };
+    }
+    this.props.setProperty(HOME_BANNER_CONFIG.PROP_FOLDER, id);
+    this.cache.remove(HOME_BANNER_CONFIG.CACHE_KEY);
+    AuditLogRepository.write('BANNER_FOLDER_SET', auth.user.username, 'ADMIN', 'Folder carousel: ' + name);
+    return { ok: true, message: 'Folder "' + name + '" dipakai untuk carousel.' };
   }
 }
