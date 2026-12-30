@@ -93,7 +93,7 @@
             '<select class="form-select kd-select-compact kores-dash-maker-filter" aria-label="Filter PIC Maker">' +
             '<option value="ALL">Semua Maker</option>' + makerOpts + '</select>' +
             (hasActiveFilter() ? '<button type="button" class="kd-filter-chip kores-dash-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
-            '<button type="button" class="topbar-icon-btn kores-dash-refresh" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '<button type="button" class="topbar-icon-btn kores-dash-refresh" title="Muat ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
             '</div>' +
             '<div class="kd-topstrip-right">' +
             '<button type="button" class="kd-export-btn kores-export-trigger" aria-haspopup="true" aria-expanded="false">' +
@@ -120,7 +120,7 @@
             '</div>' +
 
             '<div class="kd-row3">' +
-            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('layers') + '<span>Distribusi Kategori Modul</span></div><span class="slot-tag">Per Instansi</span></div>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('layers') + '<span>Distribusi Kategori Modul</span></div></div>' +
             '<div class="kd-card-body top">' + GroupedModuleBarsComponent.renderHtml(data.modulGroups) + '</div></section>' +
             '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('users') + '<span>Distribusi Input per Maker</span></div></div>' +
             '<div class="kd-card-body top">' + CompactBarListComponent.renderHtml(data.makerDistribution, 'brown', '') + '</div></section>' +
@@ -318,9 +318,9 @@
           const waitCnt = all.filter(function (e) { return e.statusReview === 'Menunggu Review'; }).length;
 
           ctx.container.innerHTML =
-            '<div class="page-header-row"><div class="page-title-block"><h1>Daftar Logbook Korespondensi (View Only)</h1><p>Pemantauan status korespondensi regulator secara read-only tanpa hak ubah/hapus.</p></div>' +
+            '<div class="page-header-row"><div class="page-title-block"><h1>Daftar Logbook Korespondensi</h1><p>Pemantauan status korespondensi regulator.</p></div>' +
             '<div style="display:flex;align-items:center;gap:8px;"><span class="role-pill role-pill-VIEW">Role: View Only</span>' +
-            '<button type="button" id="kvRefresh" class="topbar-icon-btn" title="Sinkron ulang">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
+            '<button type="button" id="kvRefresh" class="topbar-icon-btn" title="Muat ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
             '<div class="kpi-grid">' +
             '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Total Register</span>' + iconSvg('clipboard-list') + '</div><div class="kpi-val">' + all.length + '</div><div class="kpi-sub">Total surat tercatat</div></div>' +
             '<div class="shell-card kpi-card"><div class="kpi-card-top"><span class="kpi-label">Closed / Selesai</span>' + iconSvg('check-circle') + '</div><div class="kpi-val" style="color:var(--hibank-teal);">' + closedCnt + '</div><div class="kpi-sub">Terkirim ke regulator</div></div>' +

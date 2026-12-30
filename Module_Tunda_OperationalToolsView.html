@@ -76,7 +76,7 @@
           ctx.container.innerHTML =
             '<div class="page-header-row"><div class="page-title-block"><h1>Monitoring Aging &amp; Cohort Penundaan</h1><p>Pemantauan usia rekening sejak tanggal pembukaan hingga penundaan transaksi IASC serta profil rekening High-Value (&gt; Rp 10 Juta).</p></div>' +
             '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" id="agCsvBtn" class="btn-secondary">' + iconSvg('download', 'icon-sm') + '<span>Unduh CSV</span></button>' +
-            '<button type="button" id="agRefBtn" class="topbar-icon-btn" title="Sinkron ulang">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
+            '<button type="button" id="agRefBtn" class="topbar-icon-btn" title="Muat ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
             '<div class="kpi-grid cols-6" style="gap:10px;">' + agingCards + '</div>' +
             '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('clock') + '<span>Daftar Nasabah &amp; Umur Rekening (' + k.totalNorek + ' Rekening · ' + esc(TundaAnalyticsEngine.formatRpShort(k.totalSaldo)) + ')</span></div>' +
             '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:180px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="agSearch" type="text" class="form-input with-left-icon" placeholder="Cari nama, CIF, norek…" value="' + esc(query) + '" /></div>' +
@@ -363,7 +363,7 @@
             '<span class="role-pill role-pill-MAKER">Step 2 · Maker</span></div></div>' +
 
             '<div class="module-grid-equal">' +
-            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('upload') + '<span>Auto-Lookup DWH via source_data.csv</span></div></div>' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('upload') + '<span>Unggah source_data.csv</span></div></div>' +
             '<div class="slot-card-body">' +
             '<label class="td-dropzone" id="dwhDropZone"><input type="file" id="dwhCsvInput" accept=".csv,text/csv" style="display:none;" />' +
             iconSvg('upload', 'icon-lg') + '<strong style="color:var(--hibank-ink);">Klik atau Drop file source_data.csv</strong><span style="font-size:11.5px;color:var(--hibank-ink-muted);">Kolom didukung: last_name, account, client_number, balance, opened</span></label>' +
@@ -651,7 +651,7 @@
 
         const render = () => {
           ctx.container.innerHTML =
-            '<div class="page-header-row"><div class="page-title-block"><h1>Alat Manajemen PDF (Merge, Split &amp; Kompres)</h1><p>Gabungkan seluruh berkas Berita Acara PDF menjadi 1 bundel rapi, pecah halaman PDF hasil scan gabungan, atau optimalkan ukuran dokumen lokal langsung di browser.</p></div>' +
+            '<div class="page-header-row"><div class="page-title-block"><h1>Alat Manajemen PDF (Merge, Split &amp; Kompres)</h1><p>Gabungkan seluruh berkas Berita Acara PDF menjadi 1 bundel rapi, pecah halaman PDF hasil scan gabungan, atau optimalkan ukuran dokumen lokal.</p></div>' +
             '<span class="role-pill role-pill-MAKER">Step 5 · Maker</span></div>' +
             '<div class="td-subtabs">' +
             '<button type="button" class="td-subtab-btn' + (subTab === 'MERGE' ? ' active' : '') + '" data-pdf-tab="MERGE">' + iconSvg('layers', 'icon-sm') + '<span>Gabung (Merge) PDF</span></button>' +
@@ -793,7 +793,7 @@
           const pendingCnt = revList.filter(function (r) { return r.status !== 'Selesai'; }).length;
 
           ctx.container.innerHTML =
-            '<div class="page-header-row"><div class="page-title-block"><h1>Workspace Reviewer — Split-Screen &amp; Catatan Revisi</h1><p>Bandingkan Surat Laporan Penundaan (Panel Kiri) dengan Bukti Berita Acara Cabang (Panel Kanan) berdampingan, lalu kirim temuan revisi langsung ke <code>Log_Review_Revisi</code>.</p></div>' +
+            '<div class="page-header-row"><div class="page-title-block"><h1>Workspace Reviewer — Split-Screen &amp; Catatan Revisi</h1><p>Bandingkan Surat Laporan Penundaan (Panel Kiri) dengan Bukti Berita Acara Cabang (Panel Kanan) berdampingan, lalu kirim temuan revisi ke Maker.</p></div>' +
             '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span class="role-pill role-pill-REVIEWER">Step 6 · Reviewer (' + pendingCnt + ' Terbuka)</span>' +
             '<button type="button" id="rvSwapBtn" class="btn-secondary" style="height:32px;padding:0 11px;font-size:12px;">Swap Panel</button>' +
             '<button type="button" id="rvSaveSessBtn" class="btn-primary" style="height:32px;padding:0 12px;font-size:12px;">Simpan Sesi</button></div></div>' +
@@ -901,7 +901,7 @@
         };
 
         ctx.container.innerHTML =
-          '<div class="page-header-row"><div class="page-title-block"><h1>XML goAML v5.0.2 Generator &amp; Code Editor</h1><p>Konversi <code>Laporan_Tunda.csv</code> + <code>source_data.csv</code> menjadi berkas XML goAML PPATK standar (<code>rentity_id: 38278</code>, <code>TUNDA-001</code>, <code>INDTPA-018</code>) dengan editor baris terintegrasi.</p></div>' +
+          '<div class="page-header-row"><div class="page-title-block"><h1>XML goAML v5.0.2 Generator &amp; Code Editor</h1><p>Konversi <code>Laporan_Tunda.csv</code> + <code>source_data.csv</code> menjadi berkas XML goAML standar PPATK.</p></div>' +
           '<span class="role-pill role-pill-REVIEWER">Step 7 · Maker &amp; Reviewer</span></div>' +
 
           '<div class="td-xml-grid">' +

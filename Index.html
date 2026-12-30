@@ -138,10 +138,6 @@
 
           <nav id="sidebarNav" class="sidebar-nav" aria-label="Role Navigation Menu"></nav>
 
-          <div class="sidebar-footer">
-            <span>HiPortal</span>
-            <span id="sidebarVersion" class="sidebar-version">v2.4.0</span>
-          </div>
         </div>
       </aside>
 
@@ -212,10 +208,6 @@
                   <span class="popover-label">Assignments &amp; Roles</span>
                   <div id="popoverRoles" class="role-pills-wrap"></div>
                 </div>
-                <div class="popover-row">
-                  <span class="popover-label">Storage</span>
-                  <span id="popoverStorage" class="popover-value">—</span>
-                </div>
               </div>
               <div class="popover-footer">
                 <button id="popoverChangePwdBtn" type="button" class="popover-action-btn">
@@ -262,6 +254,7 @@
     <?!= include('Client_Admin_UserManagementStoreAndView'); ?>
 
     <!-- Assignment Modules (Attach new assignments here!) -->
+    <?!= include('Module_Home_MainPageView'); ?>
     <?!= include('Module_Korespondensi_ClientStoreAndAnalyticsEngine'); ?>
     <?!= include('Module_Korespondensi_DashboardAndExecutiveView'); ?>
     <?!= include('Module_Korespondensi_PdfAutofill'); ?>

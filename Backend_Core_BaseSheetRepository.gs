@@ -190,9 +190,8 @@ class BaseSheetRepository {
       const values = sheet.getDataRange().getValues();
       if (values.length <= 1) {
         if (this.seedFactory) {
-          const seeded = this.seedFactory();
-          this.saveAll(seeded);
-          return { mode: 'GOOGLE_SHEETS', items: seeded };
+          // Jangan pernah mengisi ulang otomatis: data asli bisa tertimpa akun bawaan.
+          throw new Error('Sheet "' + this.sheetName + '" terbaca kosong. Silakan coba lagi. Jika tetap terjadi, pulihkan lewat Google Sheets: File > Version history.');
         }
         return { mode: 'GOOGLE_SHEETS', items: [] };
       }
@@ -240,15 +239,17 @@ class BaseSheetRepository {
       let sheet = ss.getSheetByName(this.sheetName);
       const isNewSheet = !sheet;
       if (isNewSheet) sheet = ss.insertSheet(this.sheetName);
-      sheet.clearContents();
-      sheet.getRange(1, 1, 1, this.headers.length).setValues([this.headers]);
+      // Tulis judul dan isi sekaligus, lalu bersihkan sisa baris lama. Sheet tidak pernah kosong di tengah proses.
+      const oldLastRow = sheet.getLastRow();
+      const rows = [this.headers].concat(list.map(this.entityToRow));
+      sheet.getRange(1, 1, rows.length, this.headers.length).setValues(rows);
+      if (oldLastRow > rows.length) {
+        sheet.getRange(rows.length + 1, 1, oldLastRow - rows.length, this.headers.length).clearContent();
+      }
       if (isNewSheet) {
         BaseSheetRepository.styleHeaderRow(sheet, this.headers.length);
       }
-      if (list.length > 0) {
-        const rows = list.map(this.entityToRow);
-        sheet.getRange(2, 1, rows.length, this.headers.length).setValues(rows);
-      }
+      SpreadsheetApp.flush(); // tersimpan dulu, baru cache lama dihapus di onAfterSave
       if (this.autoResize) {
         sheet.autoResizeColumns(1, this.headers.length);
       }

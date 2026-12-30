@@ -1,14 +1,13 @@
 <script>
+  /* PD-BUILD-3.5.0 */
   /**
    * Module_Pengkinian_ClientStoreAndAnalyticsEngine.html
-   * HiPortal — PT Bank Hibank Indonesia (v2.0.0 OOP Architecture)
+   * HiPortal — PT Bank Hibank Indonesia (v3.1.0 Sheets API v4 Compact RAM + Multi-Sort Store)
    *
-   * OOP Role: Pengkinian Data Client State Store, Zero-Latency Analytics Engine & CSV Exporter
-   * - PengkinianAnalyticsEngine: computes Gauge %, Q1-Q4 targets/variance, Timeline trend,
-   *   5-region Pie, 14 KC/KCP realization table, Individu/Korporasi segmentation, and
-   *   priority-sorted queue directly in browser RAM (<2ms, ZERO GAS RPC on branch/region switch!)
-   * - PengkinianClientStore extends BaseClientStore: loads 1 single `apiPengkinianSyncBundle`
-   *   per session with instant write-through RAM updates
+   * OOP Role: Pengkinian Data Client State Store, Analytics Engine & CSV Exporter
+   * - Unpacks compact tuple rows (`V31`) from Google Sheets API v4 into browser RAM
+   * - Default Queue Order: Dalam Proses (0) -> Pending (1) -> Berhasil (2, newest moved to very end)
+   * - Instant local pagination, search, tab switch, CSV export & multi-sort (Status, Nama, Segmen, Tahap/Jumlah)
    */
   (function (global) {
     'use strict';
@@ -16,89 +15,119 @@
     const HiPortal = global.HiPortal;
     const { BaseClientStore, GasRpcClient, DomHelper } = HiPortal.core;
 
+    const ID_MONTH_MAP = {
+      jan: 0, januari: 0, feb: 1, februari: 1, mar: 2, maret: 2, apr: 3, april: 3,
+      mei: 4, may: 4, jun: 5, juni: 5, jul: 6, juli: 6, agu: 7, agt: 7, agustus: 7, aug: 7,
+      sep: 8, sept: 8, september: 8, okt: 9, oct: 9, oktober: 9, nov: 10, nop: 10, november: 10,
+      des: 11, dec: 11, desember: 11
+    };
+
     class PengkinianAnalyticsEngine {
-      static compute(allRecords, params, filtersInput) {
-        const list = Array.isArray(allRecords) ? allRecords : [];
-        const cfg = (HiPortal.stores.pengkinian && HiPortal.stores.pengkinian.getConfig()) || {};
+      static isDoneStatus(st) {
+        const low = String(st || '').trim().toLowerCase();
+        return low === 'berhasil' || low === 'done' || low === 'selesai';
+      }
+
+      static isProsesStatus(st) {
+        const low = String(st || '').trim().toLowerCase();
+        return low === 'dalam proses' || low === 'in progress';
+      }
+
+      /**
+       * Urutan prioritas default kerja cabang:
+       * 0 = Dalam Proses (paling atas)
+       * 1 = Pending (urutan kedua)
+       * 2 = Berhasil (paling bawah)
+       */
+      static statusPriorityTier(st) {
+        if (PengkinianAnalyticsEngine.isProsesStatus(st)) return 0;
+        if (PengkinianAnalyticsEngine.isDoneStatus(st)) return 2;
+        return 1;
+      }
+
+      static countRecordAttempts(r) {
+        if (r && typeof r.attemptCount === 'number') return r.attemptCount;
+        if (!r) return 0;
+        let cnt = 0;
+        if (r.p1 && r.p1 !== '-') cnt += 1;
+        if (r.p2 && r.p2 !== '-') cnt += 1;
+        if (r.p3 && r.p3 !== '-') cnt += 1;
+        if (cnt === 0 && !PengkinianAnalyticsEngine.isDoneStatus(r.status) && !PengkinianAnalyticsEngine.isProsesStatus(r.status)) {
+          return 0;
+        }
+        return cnt || (r.status && r.status !== 'Pending' ? 1 : 0);
+      }
+
+      static parseMonthFromTimestamp(tsText) {
+        const str = String(tsText || '').trim();
+        if (!str || str === '-') return -1;
+        const parts = str.split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+        const lastPart = parts.length ? parts[parts.length - 1] : str;
+        const sm = /(\d{1,2})\/([A-Za-z0-9]+)\/(\d{4})/.exec(lastPart);
+        if (sm) {
+          const mid = sm[2].toLowerCase();
+          if (/^\d+$/.test(mid)) {
+            const mn = parseInt(mid, 10) - 1;
+            return (mn >= 0 && mn < 12) ? mn : -1;
+          }
+          if (Object.prototype.hasOwnProperty.call(ID_MONTH_MAP, mid)) return ID_MONTH_MAP[mid];
+        }
+        const im = /(\d{4})-(\d{2})-(\d{2})/.exec(lastPart);
+        if (im) {
+          const mo = parseInt(im[2], 10) - 1;
+          return (mo >= 0 && mo < 12) ? mo : -1;
+        }
+        return -1;
+      }
+
+      static unpackCompactTuple(t, branchName, regionName, seqIdx) {
+        const rowNo = Number(t[0] || 0);
+        const tipe = t[1] === 1 ? 'Korporasi' : 'Individu';
+        const id = String(t[2] || ('ROW-' + rowNo));
+        const nama = String(t[3] || '-');
+        const rawIdNum = String(t[4] || '');
+        const jenisId = String(t[5] || (tipe === 'Korporasi' ? 'NPWP' : 'KTP'));
+        const risiko = t[6] === 2 ? 'High' : (t[6] === 1 ? 'Medium' : 'Low');
+        const alasan = String(t[7] || '-');
+        const status = t[20] === 2 ? 'Berhasil' : (t[20] === 1 ? 'Dalam Proses' : 'Pending');
+        const tipePrefix = tipe === 'Korporasi' ? 'K' : 'I';
+
+        return {
+          uid: tipePrefix + ':' + rowNo + ':' + id,
+          rowNo: rowNo,
+          id: id,
+          cabang: branchName,
+          region: regionName || 'LAINNYA',
+          tipe: tipe,
+          nama: nama,
+          rawIdNum: rawIdNum,
+          jenisId: jenisId,
+          identitas: rawIdNum ? (rawIdNum + ' (' + jenisId + ')') : jenisId,
+          risiko: risiko,
+          alasan: alasan,
+          p1: String(t[8] || '-'),
+          p1Ts: String(t[9] || ''),
+          p1CanReset: Boolean(t[10]),
+          p1Rem: Number(t[11] || 0),
+          p2: String(t[12] || '-'),
+          p2Ts: String(t[13] || ''),
+          p2CanReset: Boolean(t[14]),
+          p2Rem: Number(t[15] || 0),
+          p3: String(t[16] || '-'),
+          p3Ts: String(t[17] || ''),
+          p3CanReset: Boolean(t[18]),
+          p3Rem: Number(t[19] || 0),
+          status: status,
+          nextStep: Number(t[21] || 0),
+          attemptCount: Number(t[22] || 0),
+          timestamp: String(t[23] || ''),
+          _doneSeq: status === 'Berhasil' ? (seqIdx || rowNo) : 0
+        };
+      }
+
+      static buildResultPayload(cfg, p, regKey, branchKey, allTotal, targetTotal, doneTotal, pendingOnly, inProgressOnly, highRiskCount, medRiskCount, lowRiskCount, individuCount, corporateCount, monthDone, datedDoneCount, filteredBranchStats, branchCounts) {
         const branchesList = cfg.branches || [];
         const branchRegions = cfg.branchRegions || {};
-        const p = params || { year: '2027', q1: 25, q2: 25, q3: 25, q4: 25 };
-
-        const f = typeof filtersInput === 'string'
-          ? { region: filtersInput, branch: 'ALL', tipe: 'ALL', risiko: 'ALL', status: 'ALL' }
-          : Object.assign({ region: 'ALL', branch: 'ALL', tipe: 'ALL', risiko: 'ALL', status: 'ALL' }, filtersInput || {});
-        const regKey = String(f.region || 'ALL').trim().toUpperCase();
-        const branchKey = String(f.branch || 'ALL').trim();
-        const tipeKey = String(f.tipe || 'ALL').trim();
-        const risikoKey = String(f.risiko || 'ALL').trim();
-        const statusKey = String(f.status || 'ALL').trim();
-
-        const records = list.filter(function (r) {
-          if (regKey !== 'ALL') {
-            const rReg = (r.region || branchRegions[r.cabang] || 'LAINNYA').toUpperCase();
-            if (rReg !== regKey) return false;
-          }
-          if (branchKey !== 'ALL' && r.cabang !== branchKey) return false;
-          if (tipeKey !== 'ALL' && r.tipe !== tipeKey) return false;
-          if (risikoKey !== 'ALL' && r.risiko !== risikoKey) return false;
-          if (statusKey === 'DONE' && r.status !== 'Done') return false;
-          if (statusKey === 'ACTIVE' && r.status === 'Done') return false;
-          if (statusKey === 'ADHOC' && !r.isAdhoc) return false;
-          return true;
-        });
-
-        const branchCounts = {};
-        branchesList.forEach(function (b) {
-          branchCounts[b] = { total: 0, pending: 0, inProgress: 0, done: 0, activePending: 0 };
-        });
-
-        // Always compute full branchCounts for Kertas Kerja branch rail badges
-        list.forEach(function (r) {
-          if (!branchCounts[r.cabang]) {
-            branchCounts[r.cabang] = { total: 0, pending: 0, inProgress: 0, done: 0, activePending: 0 };
-          }
-          branchCounts[r.cabang].total += 1;
-          if (r.status === 'Done') branchCounts[r.cabang].done += 1;
-          else {
-            branchCounts[r.cabang].activePending += 1;
-            if (r.status === 'In Progress') branchCounts[r.cabang].inProgress += 1;
-            else branchCounts[r.cabang].pending += 1;
-          }
-        });
-
-        let individuCount = 0, corporateCount = 0;
-        let doneTotal = 0, pendingOnly = 0, inProgressOnly = 0, adhocTotal = 0;
-        const filteredBranchStats = {};
-        branchesList.forEach(function (b) { filteredBranchStats[b] = { target: 0, realisasi: 0 }; });
-
-        const monthDone = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        let datedDoneCount = 0;
-
-        records.forEach(function (r) {
-          if (r.tipe === 'Korporasi') corporateCount += 1;
-          else individuCount += 1;
-
-          if (r.isAdhoc) adhocTotal += 1;
-          if (filteredBranchStats[r.cabang]) {
-            filteredBranchStats[r.cabang].target += 1;
-            if (r.status === 'Done') filteredBranchStats[r.cabang].realisasi += 1;
-          }
-
-          if (r.status === 'Done') {
-            doneTotal += 1;
-            const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(r.timestamp || ''));
-            if (m) {
-              const mo = parseInt(m[2], 10) - 1;
-              if (mo >= 0 && mo < 12) { monthDone[mo] += 1; datedDoneCount += 1; }
-            }
-          } else if (r.status === 'In Progress') {
-            inProgressOnly += 1;
-          } else {
-            pendingOnly += 1;
-          }
-        });
-
-        const targetTotal = records.length;
         const belumTotal = Math.max(0, targetTotal - doneTotal);
         const pctExact = targetTotal > 0 ? Number(((doneTotal / targetTotal) * 100).toFixed(2)) : 0;
 
@@ -111,7 +140,6 @@
         const targetQ3 = targetTotal > 0 ? Math.max(1, Math.round(targetTotal * q3W)) : 0;
         const targetQ4 = targetTotal;
 
-        // Authentic cumulative realization per quarter from completion timestamps (Jan-Mar, Jan-Jun, Jan-Sep, Jan-Dec)
         let cumByMonth = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let realQ1 = doneTotal, realQ2 = doneTotal, realQ3 = doneTotal, realQ4 = doneTotal;
         let timelineCounts = [];
@@ -179,9 +207,14 @@
           });
 
         const regBuckets = { JAKARTA: 0, 'LUAR KOTA': 0, TANGERANG: 0, BEKASI: 0, BOGOR: 0 };
+        const regTargetBuckets = { JAKARTA: 0, 'LUAR KOTA': 0, TANGERANG: 0, BEKASI: 0, BOGOR: 0 };
         branchesTable.forEach(function (b) {
-          if (typeof regBuckets[b.region] === 'number') regBuckets[b.region] += b.realisasi;
+          if (typeof regBuckets[b.region] === 'number') {
+            regBuckets[b.region] += b.realisasi;
+            regTargetBuckets[b.region] += b.target;
+          }
         });
+
         const regColors = {
           JAKARTA: '#047F8C',
           'LUAR KOTA': '#D95829',
@@ -190,14 +223,21 @@
           BOGOR: '#02545D'
         };
         const regTotalDone = Object.keys(regBuckets).reduce(function (s, k) { return s + regBuckets[k]; }, 0);
+        const regTotalTarget = Object.keys(regTargetBuckets).reduce(function (s, k) { return s + regTargetBuckets[k]; }, 0);
+        const useTargetFallback = regTotalDone === 0 && regTotalTarget > 0;
+        const activeRegBase = useTargetFallback ? regTotalTarget : regTotalDone;
+
         const regionDistribution = Object.keys(regBuckets).map(function (k) {
-          const cnt = regBuckets[k];
+          const cnt = useTargetFallback ? regTargetBuckets[k] : regBuckets[k];
           return {
             key: k,
             label: k,
             color: regColors[k],
             count: cnt,
-            pct: regTotalDone > 0 ? Math.round((cnt / regTotalDone) * 100) : 0
+            realisasiCount: regBuckets[k],
+            targetCount: regTargetBuckets[k],
+            isTargetFallback: useTargetFallback,
+            pct: activeRegBase > 0 ? Math.round((cnt / activeRegBase) * 100) : 0
           };
         }).sort(function (a, b) { return b.count - a.count; });
 
@@ -206,15 +246,19 @@
           year: p.year,
           params: p,
           regionFilter: regKey,
-          allTotal: list.length,
+          allTotal: allTotal,
           stats: {
             total: targetTotal,
             pending: pendingOnly,
             inProgress: inProgressOnly,
+            dalamProses: inProgressOnly,
             activePending: pendingOnly + inProgressOnly,
             done: doneTotal,
+            berhasil: doneTotal,
             belum: belumTotal,
-            adhocCount: adhocTotal,
+            highRisk: highRiskCount,
+            mediumRisk: medRiskCount,
+            lowRisk: lowRiskCount,
             pctExact: pctExact
           },
           triwulan: triwulan,
@@ -224,7 +268,8 @@
             maxCount: Math.max.apply(null, timelineCounts.concat([0]))
           },
           regions: regionDistribution,
-          regionsTotal: regTotalDone,
+          regionsTotal: activeRegBase,
+          regionsIsTargetMode: useTargetFallback,
           branchesTable: branchesTable,
           branchCounts: branchCounts,
           segmentation: {
@@ -236,91 +281,550 @@
         };
       }
 
-      static filterAndSortQueue(allRecords, branchFilter, statusFilter, searchQuery) {
-        const list = Array.isArray(allRecords) ? allRecords : [];
-        const bKey = String(branchFilter || 'ALL');
-        const stKey = String(statusFilter || 'ALL');
+      static computeFromCube(cube, params, filtersInput, allTotalHint) {
+        const buckets = Array.isArray(cube) ? cube : [];
+        const cfg = (HiPortal.stores.pengkinian && HiPortal.stores.pengkinian.getConfig()) || {};
+        const branchesList = cfg.branches || [];
+        const branchRegions = cfg.branchRegions || {};
+        const p = params || { year: '2027', q1: 25, q2: 25, q3: 25, q4: 25 };
+
+        const f = typeof filtersInput === 'string'
+          ? { region: filtersInput, branch: 'ALL', tipe: 'ALL', risiko: 'ALL', status: 'ALL' }
+          : Object.assign({ region: 'ALL', branch: 'ALL', tipe: 'ALL', risiko: 'ALL', status: 'ALL' }, filtersInput || {});
+        const regKey = String(f.region || 'ALL').trim().toUpperCase();
+        const branchKey = String(f.branch || 'ALL').trim();
+        const tipeKey = String(f.tipe || 'ALL').trim();
+        const risikoKey = String(f.risiko || 'ALL').trim();
+        const statusKey = String(f.status || 'ALL').trim().toUpperCase();
+
+        const branchCounts = {};
+        const filteredBranchStats = {};
+        branchesList.forEach(function (b) {
+          branchCounts[b] = { total: 0, pending: 0, inProgress: 0, done: 0, activePending: 0 };
+          filteredBranchStats[b] = { target: 0, realisasi: 0 };
+        });
+
+        let allTotal = 0;
+        let targetTotal = 0, doneTotal = 0, pendingOnly = 0, inProgressOnly = 0;
+        let highRiskCount = 0, medRiskCount = 0, lowRiskCount = 0;
+        let individuCount = 0, corporateCount = 0;
+        const monthDone = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let datedDoneCount = 0;
+
+        for (let i = 0; i < buckets.length; i++) {
+          const b = buckets[i];
+          const n = Number(b.n || 0);
+          if (n <= 0) continue;
+
+          const isDone = PengkinianAnalyticsEngine.isDoneStatus(b.st);
+          const isProses = PengkinianAnalyticsEngine.isProsesStatus(b.st);
+
+          allTotal += n;
+          if (!branchCounts[b.c]) {
+            branchCounts[b.c] = { total: 0, pending: 0, inProgress: 0, done: 0, activePending: 0 };
+          }
+          branchCounts[b.c].total += n;
+          if (isDone) branchCounts[b.c].done += n;
+          else {
+            branchCounts[b.c].activePending += n;
+            if (isProses) branchCounts[b.c].inProgress += n;
+            else branchCounts[b.c].pending += n;
+          }
+
+          const bReg = String(b.rg || branchRegions[b.c] || 'LAINNYA').toUpperCase();
+          if (regKey !== 'ALL' && bReg !== regKey) continue;
+          if (branchKey !== 'ALL' && b.c !== branchKey) continue;
+          if (tipeKey !== 'ALL' && b.t !== tipeKey) continue;
+          if (risikoKey !== 'ALL' && b.rk !== risikoKey) continue;
+          if ((statusKey === 'DONE' || statusKey === 'BERHASIL') && !isDone) continue;
+          if (statusKey === 'PROSES' && !isProses) continue;
+          if (statusKey === 'PENDING' && (isDone || isProses)) continue;
+          if (statusKey === 'ACTIVE' && isDone) continue;
+
+          targetTotal += n;
+          if (b.t === 'Korporasi') corporateCount += n;
+          else individuCount += n;
+
+          if (b.rk === 'High') highRiskCount += n;
+          else if (b.rk === 'Medium') medRiskCount += n;
+          else lowRiskCount += n;
+
+          if (!filteredBranchStats[b.c]) filteredBranchStats[b.c] = { target: 0, realisasi: 0 };
+          filteredBranchStats[b.c].target += n;
+
+          if (isDone) {
+            doneTotal += n;
+            filteredBranchStats[b.c].realisasi += n;
+            if (Array.isArray(b.m)) {
+              for (let mo = 0; mo < 12; mo++) {
+                const mv = Number(b.m[mo] || 0);
+                if (mv > 0) { monthDone[mo] += mv; datedDoneCount += mv; }
+              }
+            }
+          } else if (isProses) {
+            inProgressOnly += n;
+          } else {
+            pendingOnly += n;
+          }
+        }
+
+        return PengkinianAnalyticsEngine.buildResultPayload(
+          cfg, p, regKey, branchKey, allTotal || allTotalHint || 0,
+          targetTotal, doneTotal, pendingOnly, inProgressOnly,
+          highRiskCount, medRiskCount, lowRiskCount,
+          individuCount, corporateCount, monthDone, datedDoneCount,
+          filteredBranchStats, branchCounts
+        );
+      }
+
+      static filterBranchRecords(records, tipeFilter, statusFilter, searchQuery, sortByInput) {
+        const list = Array.isArray(records) ? records : [];
+        const tpKey = String(tipeFilter || 'ALL').trim();
+        const stKey = String(statusFilter || 'ALL').trim().toUpperCase();
+        const sortBy = String(sortByInput || 'DEFAULT').trim().toUpperCase();
         const q = String(searchQuery || '').trim().toLowerCase();
 
         const filtered = list.filter(function (r) {
-          if (bKey !== 'ALL' && r.cabang !== bKey) return false;
-          if (stKey === 'ADHOC' && !r.isAdhoc) return false;
-          if (stKey === 'ACTIVE' && r.status === 'Done') return false;
-          if (stKey === 'DONE' && r.status !== 'Done') return false;
+          if (tpKey !== 'ALL' && r.tipe !== tpKey) return false;
+          const isDone = PengkinianAnalyticsEngine.isDoneStatus(r.status);
+          const isProses = PengkinianAnalyticsEngine.isProsesStatus(r.status);
+
+          if ((stKey === 'BERHASIL' || stKey === 'DONE') && !isDone) return false;
+          if (stKey === 'PROSES' && !isProses) return false;
+          if (stKey === 'PENDING' && (isDone || isProses)) return false;
+          if (stKey === 'ACTIVE' && isDone) return false;
+
           if (q) {
-            const hay = (r.id + ' ' + r.cabang + ' ' + r.nama + ' ' + r.rawIdNum + ' ' + r.alasan + ' ' + r.tipe + ' ' + r.risiko).toLowerCase();
+            const hay = (r.id + ' ' + r.nama + ' ' + r.rawIdNum + ' ' + r.alasan + ' ' + r.tipe + ' ' + r.risiko).toLowerCase();
             if (hay.indexOf(q) === -1) return false;
           }
           return true;
         });
 
-        const adhocPending = filtered.filter(function (r) { return r.isAdhoc && r.status !== 'Done'; });
-        const regPending = filtered.filter(function (r) { return !r.isAdhoc && r.status !== 'Done'; });
-        const doneList = filtered.filter(function (r) { return r.status === 'Done'; });
-        return adhocPending.concat(regPending, doneList);
+        return filtered.sort(function (a, b) {
+          const defA = PengkinianAnalyticsEngine.statusPriorityTier(a.status);
+          const defB = PengkinianAnalyticsEngine.statusPriorityTier(b.status);
+          const attA = PengkinianAnalyticsEngine.countRecordAttempts(a);
+          const attB = PengkinianAnalyticsEngine.countRecordAttempts(b);
+
+          if (sortBy === 'NAME_ASC') {
+            const cmp = String(a.nama || '').localeCompare(String(b.nama || ''), 'id');
+            if (cmp !== 0) return cmp;
+          } else if (sortBy === 'NAME_DESC') {
+            const cmp = String(b.nama || '').localeCompare(String(a.nama || ''), 'id');
+            if (cmp !== 0) return cmp;
+          } else if (sortBy === 'TIPE_INDV') {
+            if (a.tipe !== b.tipe) return a.tipe === 'Individu' ? -1 : 1;
+          } else if (sortBy === 'TIPE_KORP') {
+            if (a.tipe !== b.tipe) return a.tipe === 'Korporasi' ? -1 : 1;
+          } else if (sortBy === 'STATUS_PENDING') {
+            const pA = defA === 1 ? 0 : (defA === 0 ? 1 : 2);
+            const pB = defB === 1 ? 0 : (defB === 0 ? 1 : 2);
+            if (pA !== pB) return pA - pB;
+          } else if (sortBy === 'STATUS_BERHASIL') {
+            const bA = defA === 2 ? 0 : (defA === 0 ? 1 : 2);
+            const bB = defB === 2 ? 0 : (defB === 0 ? 1 : 2);
+            if (bA !== bB) return bA - bB;
+            if (defA === 2 && defB === 2) return (b._doneSeq || 0) - (a._doneSeq || 0);
+          } else if (sortBy === 'STEP_DESC') {
+            const sA = defA === 2 ? (10 - attA) : (3 - attA);
+            const sB = defB === 2 ? (10 - attB) : (3 - attB);
+            if (sA !== sB) return sA - sB;
+          } else if (sortBy === 'ATTEMPT_DESC') {
+            if (attA !== attB) return attB - attA;
+          } else if (sortBy === 'ATTEMPT_ASC') {
+            if (attA !== attB) return attA - attB;
+          }
+
+          if (defA !== defB) return defA - defB;
+          // Untuk sesama status Berhasil, nasabah yang baru selesai ditempatkan paling akhir
+          if (defA === 2 && defB === 2 && (a._doneSeq || 0) !== (b._doneSeq || 0)) {
+            return (a._doneSeq || 0) - (b._doneSeq || 0);
+          }
+          if (a.tipe !== b.tipe) return a.tipe === 'Individu' ? -1 : 1;
+          return (a.rowNo || 0) - (b.rowNo || 0);
+        });
       }
     }
 
     class PengkinianClientStore extends BaseClientStore {
       constructor() {
         super('PengkinianClientStore', 10 * 60 * 1000);
+        this.branchCache = {};
+        this._forceNextSync = false;
+        this._doneSeqCounter = 1000000;
+        this._epoch = 0;
+      }
+
+      clear() {
+        this._epoch = (this._epoch || 0) + 1;
+        super.clear();
+        this.branchCache = {};
+        this._forceNextSync = false;
+      }
+
+      async ensureLoaded(token, forceRefresh) {
+        this._forceNextSync = Boolean(forceRefresh);
+        if (forceRefresh) this.branchCache = {};
+        return super.ensureLoaded(token, forceRefresh);
+      }
+
+      /**
+       * Panggilan BACA ke server yang tidak bisa menggantung selamanya.
+       * google.script.run kadang tidak pernah menjawab; tanpa batas waktu, semua halaman Pengkinian ikut
+       * menunggu permintaan yang sama. Di sini permintaan cadangan dikirim bila server lama menjawab,
+       * jawaban pertama yang masuk dipakai, dan setelah batas akhir dikembalikan pesan gagal yang jelas.
+       * Jangan dipakai untuk simpan / reset, karena permintaannya bisa terkirim lebih dari sekali.
+       */
+      _callReadWithRecovery(methodName, args, opts) {
+        const backupAt = opts.backupAt || [];
+        const maxAttempts = backupAt.length + 1;
+        return new Promise(function (resolve) {
+          const timers = [];
+          let attempts = 0, pending = 0, settled = false, lastMessage = '';
+
+          const finish = function (res) {
+            if (settled) return;
+            settled = true;
+            timers.forEach(clearTimeout);
+            resolve(res);
+          };
+          const onFailed = function (message) {
+            pending -= 1;
+            lastMessage = message || lastMessage;
+            if (settled || pending > 0) return;
+            if (attempts < maxAttempts) timers.push(setTimeout(start, 1200));
+            else finish({ ok: false, code: 'CLIENT_REQUEST_FAILED', message: lastMessage || 'Server tidak mengembalikan data.' });
+          };
+          const start = function () {
+            if (settled || attempts >= maxAttempts) return;
+            attempts += 1;
+            pending += 1;
+            GasRpcClient.call.apply(GasRpcClient, [methodName].concat(args)).then(function (res) {
+              if (res) finish(res);
+              else onFailed('Server mengembalikan respons kosong.');
+            }, function (err) {
+              onFailed(err && err.message ? err.message : String(err));
+            });
+          };
+
+          backupAt.forEach(function (ms) { timers.push(setTimeout(start, ms)); });
+          timers.push(setTimeout(function () {
+            finish({
+              ok: false,
+              code: 'CLIENT_TIMEOUT',
+              message: 'Server belum menjawab setelah ' + Math.round(opts.giveUpMs / 1000) + ' detik. Silakan muat ulang. ' +
+                'Jika tetap terjadi dan browser ini memakai lebih dari 1 akun Google, buka portal lewat jendela Incognito.'
+            });
+          }, opts.giveUpMs));
+          start();
+        });
       }
 
       async fetchFromServer(token) {
-        return GasRpcClient.call('apiPengkinianSyncBundle', token);
+        const force = Boolean(this._forceNextSync);
+        this._forceNextSync = false;
+        const epoch = this._epoch;
+        const res = await this._callReadWithRecovery('apiPengkinianSyncBundle', [token, force], {
+          backupAt: [12000, 30000],
+          giveUpMs: 60000
+        });
+        // Sesi sudah berganti (logout / muat ulang) saat menunggu: jangan pakai data sesi lama.
+        if (epoch !== this._epoch) return { ok: false, code: 'STALE_SESSION', message: 'Permintaan data dibatalkan. Silakan buka ulang menu.' };
+        return res;
       }
 
-      getRecords() { return (this.data && this.data.records) || []; }
-      getConfig() { return (this.data && this.data.config) || { branches: [], branchRegions: {}, quickNotes: [] }; }
-      getParams() { return (this.data && this.data.params) || { year: '2027', q1: 25, q2: 25, q3: 25, q4: 25 }; }
+      getAnalyticsCube() {
+        return (this.data && Array.isArray(this.data.analyticsCube)) ? this.data.analyticsCube : [];
+      }
+
+      getTotalRecords() {
+        return (this.data && typeof this.data.totalRecords === 'number') ? this.data.totalRecords : 0;
+      }
+
+      getConfig() {
+        return (this.data && this.data.config) || {
+          branches: [],
+          allBranches: [],
+          branchRegions: {},
+          callOptions: ['Berhasil', 'Tidak Diangkat', 'No Tidak Aktif' /* , 'Tidak Berhasil' */],
+          maxStepResets: 2,
+          resetWindowHours: 24
+        };
+      }
+
+      getParams() {
+        return (this.data && this.data.params) || { year: '2027', q1: 25, q2: 25, q3: 25, q4: 25 };
+      }
+
       getCapabilities() {
-        return (this.data && this.data.capabilities) || { canDashboard: true, canReview: false, canBranchMaker: false };
-      }
-
-      getRecordById(id) {
-        return this.getRecords().find(function (r) { return r.id === id; }) || null;
-      }
-
-      upsertLocalRecord(record) {
-        if (!record) return;
-        if (!this.data) this.data = { records: [], config: { branches: [], branchRegions: {}, quickNotes: [] }, params: { year: '2027', q1: 25, q2: 25, q3: 25, q4: 25 } };
-        if (!Array.isArray(this.data.records)) this.data.records = [];
-        const idx = this.data.records.findIndex(function (r) { return r.id === record.id; });
-        if (idx >= 0) this.data.records[idx] = record;
-        else this.data.records.unshift(record);
-        this.loadedAt = Date.now();
+        return (this.data && this.data.capabilities) || {
+          canDashboard: true,
+          canReview: false,
+          canBranchMaker: false,
+          lockedBranch: ''
+        };
       }
 
       getAnalytics(filtersInput) {
-        return PengkinianAnalyticsEngine.compute(this.getRecords(), this.getParams(), filtersInput || 'ALL');
+        return PengkinianAnalyticsEngine.computeFromCube(
+          this.getAnalyticsCube(),
+          this.getParams(),
+          filtersInput || 'ALL',
+          this.getTotalRecords()
+        );
       }
 
-      downloadCsvReport(branchFilter, showToast) {
-        const queue = PengkinianAnalyticsEngine.filterAndSortQueue(this.getRecords(), branchFilter || 'ALL', 'ALL', '');
+      getBranchQuickStats(branchName) {
+        if (!branchName) {
+          return { total: 0, pending: 0, dalamProses: 0, berhasil: 0, individu: 0, korporasi: 0 };
+        }
+        const cached = this.branchCache[branchName];
+        if (cached && cached.stats) return cached.stats;
+
+        const cube = this.getAnalyticsCube();
+        const st = { total: 0, pending: 0, dalamProses: 0, berhasil: 0, individu: 0, korporasi: 0 };
+        for (let i = 0; i < cube.length; i++) {
+          const b = cube[i];
+          if (b.c !== branchName) continue;
+          const n = Number(b.n || 0);
+          if (n <= 0) continue;
+          st.total += n;
+          if (b.t === 'Korporasi') st.korporasi += n;
+          else st.individu += n;
+
+          if (PengkinianAnalyticsEngine.isDoneStatus(b.st)) st.berhasil += n;
+          else if (PengkinianAnalyticsEngine.isProsesStatus(b.st)) st.dalamProses += n;
+          else st.pending += n;
+        }
+        return st;
+      }
+
+      /**
+       * Memuat data cabang (Individu + Korporasi) via Sheets API v4.
+       * - Untuk cabang <= 35.000 baris: di-unpack ke `records` di RAM browser dan disimpan di `branchCache`
+       *   sehingga pindah halaman, search, ganti tab, & semua sort berjalan langsung tanpa RPC tambahan.
+       */
+      async loadBranchData(token, branchOrQuery, forceRefresh) {
+        const isObj = branchOrQuery && typeof branchOrQuery === 'object';
+        const branchName = isObj ? String(branchOrQuery.branch || '').trim() : String(branchOrQuery || '').trim();
+        if (!branchName) return { ok: false, message: 'Pilih kantor cabang terlebih dahulu.' };
+
+        const isExplicitServerPage = isObj && (branchOrQuery.mode === 'PAGE' || branchOrQuery.mode === 'EXPORT_CSV');
+        if (!forceRefresh && !isExplicitServerPage && this.branchCache[branchName]) {
+          return this.branchCache[branchName];
+        }
+
+        try {
+          const payload = isObj
+            ? Object.assign({ forceRefresh: Boolean(forceRefresh) }, branchOrQuery)
+            : { branch: branchName, forceRefresh: Boolean(forceRefresh) };
+
+          const res = await this._callReadWithRecovery('apiPengkinianLoadBranchRecords', [token, payload], {
+            backupAt: [45000],
+            giveUpMs: 150000
+          });
+          if (!res || !res.ok) {
+            return res || { ok: false, message: 'Server tidak mengembalikan respons untuk cabang ' + branchName + '.' };
+          }
+
+          if (res.compactFormat === 'V31' && Array.isArray(res.compactRows)) {
+            const bName = res.branch || branchName;
+            const regName = (this.getConfig().branchRegions && this.getConfig().branchRegions[bName]) || 'LAINNYA';
+            const tuples = res.compactRows;
+            const unpacked = new Array(tuples.length);
+            for (let i = 0; i < tuples.length; i++) {
+              unpacked[i] = PengkinianAnalyticsEngine.unpackCompactTuple(tuples[i], bName, regName, i + 1);
+            }
+            res.records = unpacked;
+            res.serverPaginated = false;
+            delete res.compactRows;
+            this.branchCache[bName] = res;
+          } else if (!res.serverPaginated) {
+            this.branchCache[res.branch || branchName] = res;
+          }
+
+          return res;
+        } catch (err) {
+          return {
+            ok: false,
+            message: 'Gagal memuat data cabang: ' + (err && err.message ? err.message : String(err))
+          };
+        }
+      }
+
+      _updateLocalBranchRecord(updatedRecord, oldStatus) {
+        if (!updatedRecord || !updatedRecord.cabang) return;
+        const bundle = this.branchCache[updatedRecord.cabang];
+        if (!bundle || !Array.isArray(bundle.records)) return;
+
+        const idx = bundle.records.findIndex(function (r) {
+          return r.uid === updatedRecord.uid || (r.tipe === updatedRecord.tipe && r.rowNo === updatedRecord.rowNo);
+        });
+
+        if (idx >= 0) {
+          const prevStatus = oldStatus || bundle.records[idx].status;
+          if (updatedRecord.status === 'Berhasil') {
+            updatedRecord._doneSeq = ++this._doneSeqCounter;
+          } else {
+            updatedRecord._doneSeq = 0;
+          }
+          bundle.records[idx] = updatedRecord;
+
+          if (bundle.stats && prevStatus !== updatedRecord.status) {
+            if (prevStatus === 'Berhasil') bundle.stats.berhasil = Math.max(0, (bundle.stats.berhasil || 0) - 1);
+            else if (prevStatus === 'Dalam Proses') bundle.stats.dalamProses = Math.max(0, (bundle.stats.dalamProses || 0) - 1);
+            else bundle.stats.pending = Math.max(0, (bundle.stats.pending || 0) - 1);
+
+            if (updatedRecord.status === 'Berhasil') bundle.stats.berhasil = (bundle.stats.berhasil || 0) + 1;
+            else if (updatedRecord.status === 'Dalam Proses') bundle.stats.dalamProses = (bundle.stats.dalamProses || 0) + 1;
+            else bundle.stats.pending = (bundle.stats.pending || 0) + 1;
+          }
+        }
+      }
+
+      _applyLocalCubeDelta(cabang, region, tipe, risiko, oldStatus, oldMonthIdx, newStatus, newMonthIdx) {
+        if (!this.data || !Array.isArray(this.data.analyticsCube)) return;
+        if (oldStatus === newStatus && oldMonthIdx === newMonthIdx) return;
+
+        const cube = this.data.analyticsCube;
+        const findBucket = function (st) {
+          return cube.find(function (b) {
+            return b.c === cabang && b.t === tipe && b.rk === risiko && b.st === st;
+          });
+        };
+
+        const oldB = findBucket(oldStatus);
+        if (oldB) {
+          oldB.n = Math.max(0, Number(oldB.n || 0) - 1);
+          if (oldStatus === 'Berhasil' && Array.isArray(oldB.m) && oldMonthIdx >= 0 && oldMonthIdx < 12) {
+            oldB.m[oldMonthIdx] = Math.max(0, Number(oldB.m[oldMonthIdx] || 0) - 1);
+          }
+        }
+
+        let newB = findBucket(newStatus);
+        if (!newB) {
+          newB = { c: cabang, rg: region || 'LAINNYA', t: tipe, rk: risiko, st: newStatus, n: 0 };
+          if (newStatus === 'Berhasil') newB.m = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+          cube.push(newB);
+        }
+        newB.n = Number(newB.n || 0) + 1;
+        if (newStatus === 'Berhasil') {
+          if (!Array.isArray(newB.m)) newB.m = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+          if (newMonthIdx >= 0 && newMonthIdx < 12) {
+            newB.m[newMonthIdx] = Number(newB.m[newMonthIdx] || 0) + 1;
+          }
+        }
+      }
+
+      async saveStepChoice(token, payload) {
+        const res = await GasRpcClient.call('apiPengkinianSaveStep', token, payload);
+        if (res && res.ok && res.record) {
+          this._updateLocalBranchRecord(res.record, res.oldStatus);
+          this._applyLocalCubeDelta(
+            res.record.cabang, res.record.region, res.record.tipe, res.record.risiko,
+            res.oldStatus, res.oldMonthIdx, res.newStatus, res.newMonthIdx
+          );
+        }
+        return res;
+      }
+
+      async resetStepChoice(token, payload) {
+        const res = await GasRpcClient.call('apiPengkinianResetStep', token, payload);
+        if (res && res.ok && res.record) {
+          this._updateLocalBranchRecord(res.record, res.oldStatus);
+          this._applyLocalCubeDelta(
+            res.record.cabang, res.record.region, res.record.tipe, res.record.risiko,
+            res.oldStatus, res.oldMonthIdx, res.newStatus, res.newMonthIdx
+          );
+        }
+        return res;
+      }
+
+      async exportBranchCsvFromServer(token, queryOpts, showToast) {
+        const branchName = String((queryOpts && queryOpts.branch) || '').trim();
+        if (!branchName) return;
+
+        // Jika data cabang sudah ada di RAM browser, unduh CSV langsung tanpa memanggil server!
+        const cached = this.branchCache[branchName];
+        if (cached && !cached.serverPaginated && Array.isArray(cached.records)) {
+          const filtered = PengkinianAnalyticsEngine.filterBranchRecords(
+            cached.records,
+            (queryOpts && queryOpts.tipe) || 'ALL',
+            (queryOpts && queryOpts.status) || 'ALL',
+            (queryOpts && queryOpts.search) || '',
+            (queryOpts && queryOpts.sortBy) || 'DEFAULT'
+          );
+          this.downloadBranchCsv(branchName, filtered, showToast);
+          return;
+        }
+
+        if (typeof showToast === 'function') showToast('Menyiapkan file CSV ' + branchName + '…');
+        try {
+          const res = await GasRpcClient.call('apiPengkinianLoadBranchRecords', token, {
+            branch: branchName,
+            mode: 'EXPORT_CSV',
+            tipe: (queryOpts && queryOpts.tipe) || 'ALL',
+            status: (queryOpts && queryOpts.status) || 'ALL',
+            sortBy: (queryOpts && queryOpts.sortBy) || 'DEFAULT',
+            search: (queryOpts && queryOpts.search) || ''
+          });
+          if (!res || !res.ok) {
+            if (typeof showToast === 'function') showToast((res && res.message) || 'Gagal mengunduh CSV.', true);
+            return;
+          }
+          this.downloadBranchCsv(branchName, res.records || [], function (msg, isErr) {
+            if (typeof showToast === 'function') {
+              const extra = res.truncatedExport ? ' (menampilkan 35.000 baris teratas sesuai filter & urutan)' : '';
+              showToast(msg + extra, isErr);
+            }
+          });
+        } catch (err) {
+          if (typeof showToast === 'function') showToast('Terjadi kendala saat menyiapkan CSV cabang.', true);
+        }
+      }
+
+      downloadBranchCsv(branchName, recordsList, showToast) {
+        const list = Array.isArray(recordsList) ? recordsList : [];
+        if (!list.length) {
+          if (typeof showToast === 'function') showToast('Tidak ada baris data pada cabang ini untuk diunduh.', true);
+          return;
+        }
         const params = this.getParams();
         const now = new Date();
         const tsStr = now.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }) + ' ' +
           now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB';
-        const branchLabel = !branchFilter || branchFilter === 'ALL' ? 'Semua Cabang (Konsolidasi All KC)' : branchFilter;
+        const branchLabel = branchName || 'Cabang';
         const clean = function (v) { return String(v == null ? '' : v).replace(/[\r\n;"]+/g, ' ').trim(); };
 
         let csv = 'PT BANK HIBANK INDONESIA - AML CFT DIVISION\r\n';
-        csv += 'LAPORAN MONITORING PENGKINIAN DATA NASABAH (CDD / EDD)\r\n';
-        csv += 'Unit Kerja:;' + clean(branchLabel) + '\r\n';
+        csv += 'LAPORAN PENGKINIAN DATA NASABAH (CDD / EDD)\r\n';
+        csv += 'Kantor Cabang:;' + clean(branchLabel) + '\r\n';
         csv += 'Tahun Rencana:;' + clean(params.year) + '\r\n';
         csv += 'Waktu Unduh:;' + clean(tsStr) + '\r\n';
         csv += '------------------------------------------------------------------------------------\r\n';
-        csv += 'ID Nasabah;Cabang;Tipe;Nama Nasabah;No Identitas;Jenis ID;Faktor Risiko;Alasan Pengkinian;Pengkinian 1;Keterangan P1;Pengkinian 2;Keterangan P2;Pengkinian 3;Keterangan P3;Status;Is Adhoc\r\n';
+        csv += 'ID Nasabah;Cabang;Tipe Nasabah;Nama Nasabah;No Identitas;Jenis ID;Faktor Risiko;Alasan Pengkinian;Pengkinian 1;Waktu P1;Pengkinian 2;Waktu P2;Pengkinian 3;Waktu P3;Jumlah Pengkinian;Status;Timestamp Gabungan\r\n';
 
-        queue.forEach(function (r) {
+        list.forEach(function (r) {
+          const att = PengkinianAnalyticsEngine.countRecordAttempts(r);
           csv += [
-            '"' + clean(r.id) + '"', '"' + clean(r.cabang) + '"', '"' + clean(r.tipe) + '"',
-            '"' + clean(r.nama) + '"', '\'' + clean(r.rawIdNum), '"' + clean(r.jenisId) + '"',
-            '"' + clean(r.risiko) + '"', '"' + clean(r.alasan) + '"',
-            '"' + clean(r.p1) + '"', '"' + clean(r.p1Note) + '"',
-            '"' + clean(r.p2) + '"', '"' + clean(r.p2Note) + '"',
-            '"' + clean(r.p3) + '"', '"' + clean(r.p3Note) + '"',
-            '"' + clean(r.status) + '"', '"' + (r.isAdhoc ? 'YA' : 'TIDAK') + '"'
+            '"' + clean(r.id) + '"',
+            '"' + clean(r.cabang) + '"',
+            '"' + clean(r.tipe) + '"',
+            '"' + clean(r.nama) + '"',
+            '\'' + clean(r.rawIdNum),
+            '"' + clean(r.jenisId) + '"',
+            '"' + clean(r.risiko) + '"',
+            '"' + clean(r.alasan) + '"',
+            '"' + clean(r.p1) + '"',
+            '"' + clean(r.p1Ts || '-') + '"',
+            '"' + clean(r.p2) + '"',
+            '"' + clean(r.p2Ts || '-') + '"',
+            '"' + clean(r.p3) + '"',
+            '"' + clean(r.p3Ts || '-') + '"',
+            '"' + att + 'x"',
+            '"' + clean(r.status) + '"',
+            '"' + clean(r.timestamp || '-') + '"'
           ].join(';') + '\r\n';
         });
 
@@ -328,11 +832,49 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'Laporan_Pengkinian_AML_Hibank_' + branchLabel.replace(/[^a-zA-Z0-9]/g, '_') + '_' + params.year + '_' + DomHelper.formatFileTimestamp() + '.csv';
+        a.download = 'Laporan_Pengkinian_AML_' + branchLabel.replace(/[^a-zA-Z0-9]/g, '_') + '_' + params.year + '_' + DomHelper.formatFileTimestamp() + '.csv';
         document.body.appendChild(a);
         a.click();
         setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 350);
-        if (typeof showToast === 'function') showToast('Laporan CSV Pengkinian Data berhasil diunduh.');
+        if (typeof showToast === 'function') showToast('Laporan CSV ' + branchLabel + ' berhasil diunduh.');
+      }
+
+      downloadSummaryCsv(analyticsObj, showToast) {
+        const an = analyticsObj || this.getAnalytics('ALL');
+        const params = this.getParams();
+        const now = new Date();
+        const tsStr = now.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }) + ' ' +
+          now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB';
+        const clean = function (v) { return String(v == null ? '' : v).replace(/[\r\n;"]+/g, ' ').trim(); };
+
+        let csv = 'PT BANK HIBANK INDONESIA - AML CFT DIVISION\r\n';
+        csv += 'REKAPITULASI SUMMARY PENGKINIAN DATA NASABAH\r\n';
+        csv += 'Tahun Rencana:;' + clean(params.year) + '\r\n';
+        csv += 'Waktu Unduh:;' + clean(tsStr) + '\r\n';
+        csv += '------------------------------------------------------------------------------------\r\n';
+        csv += 'No;Kantor Cabang;Wilayah;Target Nasabah;Berhasil;Belum Selesai;Capaian (%)\r\n';
+
+        (an.branchesTable || []).forEach(function (b, idx) {
+          csv += [
+            idx + 1,
+            '"' + clean(b.nama) + '"',
+            '"' + clean(b.region) + '"',
+            b.target,
+            b.realisasi,
+            b.belum,
+            String(b.persen).replace('.', ',') + '%'
+          ].join(';') + '\r\n';
+        });
+
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'Summary_Dashboard_Pengkinian_' + params.year + '_' + DomHelper.formatFileTimestamp() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 350);
+        if (typeof showToast === 'function') showToast('Rekap CSV Summary Pengkinian berhasil diunduh.');
       }
     }
 

@@ -122,6 +122,23 @@ class KorespondensiBusinessService {
     };
   }
 
+  /**
+   * Memesan nomor LOG berikutnya sebelum dokumen dibuat, sehingga dua Maker tidak mendapat nomor yang sama.
+   * Pesanan berlaku 10 menit; setelah itu nomor kembali mengikuti isi sheet.
+   */
+  reserveLogId() {
+    const repo = this.logbookRepo;
+    return PortalLock.run('KORES_LOGID', function () {
+      const props = PropertiesService.getScriptProperties();
+      const known = repo.loadAll().map(function (e) { return { logId: e.logId }; });
+      const last = String(props.getProperty('HIPORTAL_KORES_LAST_LOGID') || '').split('|');
+      if (last[0] && Date.now() - Number(last[1]) < 600000) known.push({ logId: last[0] });
+      const logId = KorespondensiLogbookRepository.generateNextLogId(known);
+      props.setProperty('HIPORTAL_KORES_LAST_LOGID', logId + '|' + Date.now());
+      return { ok: true, logId: logId };
+    });
+  }
+
   saveEntry(token, payload) {
     const auth = this.auth.requireAssignmentRole(token, 'KORESPONDENSI', 'MAKER');
     if (!auth.ok) return auth;
@@ -172,7 +189,9 @@ class KorespondensiBusinessService {
     const isUpdate = Boolean(d.editLogId);
     const targetIndex = isUpdate ? entries.findIndex(function (e) { return e.logId === d.editLogId; }) : -1;
     const existing = targetIndex !== -1 ? entries[targetIndex] : null;
-    const logId = existing ? existing.logId : KorespondensiLogbookRepository.generateNextLogId(entries);
+    const reserved = existing ? { ok: true, logId: existing.logId } : this.reserveLogId();
+    if (!reserved.ok) return reserved;
+    const logId = reserved.logId;
     const todayStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
 
     const record = {
@@ -259,10 +278,10 @@ class KorespondensiBusinessService {
   }
 
   /** Preview nomor memo berikutnya untuk ditampilkan di form (tidak menulis apa pun). */
-  peekMemoNumber(token) {
+  peekMemoNumber(token, fresh) {
     const auth = this.auth.requireAssignmentRole(token, 'KORESPONDENSI', 'MAKER');
     if (!auth.ok) return auth;
-    return MemoRegisterService.peekNext();
+    return MemoRegisterService.peekNext(Boolean(fresh));
   }
 
   /**

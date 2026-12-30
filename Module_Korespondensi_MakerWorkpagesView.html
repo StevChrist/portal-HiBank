@@ -65,7 +65,7 @@
           '<datalist id="dlPresetKet">' + (cfg.presetKeterangan || []).map(function (p) { return '<option value="' + esc(p) + '"></option>'; }).join('') + '</datalist>' +
 
           '<form id="koresInputForm" novalidate>' +
-          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">1</span><span>Metode Penyelesaian, Kategori Modul &amp; Template Surat</span></div><span class="slot-tag">Bagian 1 dari 4</span></div>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">1</span><span>Metode Penyelesaian, Kategori Modul &amp; Template Surat</span></div></div>' +
           '<div class="slot-card-body"><div class="form-group"><div class="form-label">Pilihan Metode Penyelesaian *</div><div class="kores-mode-grid">' +
           '<label class="kores-mode-card' + (initialMode === 'generate_doc' ? ' selected' : '') + '"><input type="radio" name="modePenyelesaian" value="generate_doc"' + (initialMode === 'generate_doc' ? ' checked' : '') + ' /><div><div class="role-check-title">' + iconSvg('file-plus', 'icon-sm') + '<span>Buat Dokumen Surat Balasan (Generate File Surat)</span></div><div class="role-check-desc">Mencatat logbook sekaligus menyiapkan template Google Docs &amp; PDF surat balasan.</div></div></label>' +
           '<label class="kores-mode-card' + (initialMode === 'logbook_only' ? ' selected' : '') + '"><input type="radio" name="modePenyelesaian" value="logbook_only"' + (initialMode === 'logbook_only' ? ' checked' : '') + ' /><div><div class="role-check-title">' + iconSvg('clipboard-list', 'icon-sm') + '<span>Pencatatan Logbook Tanpa Dokumen (Tanpa Generate File)</span></div><div class="role-check-desc">Hanya mencatat data surat masuk &amp; penyelesaian ke logbook tanpa membuat file surat.</div></div></label>' +
@@ -83,7 +83,7 @@
           '<div class="form-group" style="margin-bottom:0;"><label for="fTargetFolder" class="form-label">Folder Penyimpanan Drive</label><select id="fTargetFolder" name="targetFolderChoice" class="form-select">' + folderOpts + '</select></div>' +
           '<div class="form-group" style="margin-bottom:0;"><label for="fCustomFolder" class="form-label">Subfolder Baru (Opsional)</label><input id="fCustomFolder" name="customFolderName" type="text" class="form-input" placeholder="e.g. Desember 2026" value="' + esc(edit ? edit.customFolderName : '') + '" /></div></div></div></div></section>' +
 
-          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">2</span><span>Informasi Instansi Pengirim &amp; Rujukan Surat</span></div><span class="slot-tag">Bagian 2 dari 4</span></div>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">2</span><span>Informasi Instansi Pengirim &amp; Rujukan Surat</span></div></div>' +
           '<div class="slot-card-body"><div class="kores-grid-2">' +
           '<div class="form-group"><label for="fInstansi" class="form-label">Instansi *</label><select id="fInstansi" name="instansi" class="form-select" required><option value="">— Pilih Instansi —</option><option value="DJP (Pajak)"' + (edit && edit.instansi === 'DJP (Pajak)' ? ' selected' : '') + '>DJP (Pajak)</option><option value="PPATK"' + (edit && edit.instansi === 'PPATK' ? ' selected' : '') + '>PPATK</option><option value="DJ Bea dan Cukai"' + (edit && edit.instansi === 'DJ Bea dan Cukai' ? ' selected' : '') + '>DJ Bea dan Cukai</option><option value="OJK"' + (edit && edit.instansi === 'OJK' ? ' selected' : '') + '>OJK</option></select></div>' +
           '<div class="form-group"><label for="fInstansiDeskripsi" class="form-label">Nama KPP / Unit Pengirim *</label><input id="fInstansiDeskripsi" name="instansiDeskripsi" type="text" list="dlKantor" class="form-input" placeholder="Pilih dari Data Master Kantor (dlKantor)" value="' + esc(edit ? edit.instansiDeskripsi : '') + '" required /></div></div>' +
@@ -103,12 +103,12 @@
           '<div class="form-group"><label for="fPeriodeSelesai" class="form-label">Periode Akhir</label><input id="fPeriodeSelesai" name="periodeSelesai" type="date" class="form-input" value="' + esc(edit ? edit.periodeSelesai : '') + '" /></div></div>' +
           '<div class="form-group" style="margin-bottom:0;"><label for="fPeriodePermintaan" class="form-label">Keterangan Periode</label><input id="fPeriodePermintaan" name="periodePermintaan" type="text" class="form-input" placeholder="Catatan tambahan periode permintaan" value="' + esc(edit ? edit.periodePermintaan : '') + '" /></div></div></section>' +
 
-          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">4</span><span>Nomor Surat Balasan &amp; Status Penyelesaian</span></div><span class="slot-tag">Bagian 4 dari 4</span></div>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title"><span class="kores-sec-num">4</span><span>Nomor Surat Balasan &amp; Status Penyelesaian</span></div></div>' +
           '<div class="slot-card-body"><div class="kores-grid-3">' +
           '<div class="form-group"><div class="kores-label-row"><label for="fNoSuratBalasan" class="form-label">Nomor Memo / Surat Balasan</label>' +
-          '<span class="kores-auto-toggle" title="Nomor diambil otomatis dari Sheet Memo">' + iconSvg('refresh-cw', 'icon-sm') + '<span>Otomatis</span></span></div>' +
+          (edit && edit.noSuratBalasan ? '' : '<button type="button" id="memoRefreshBtn" class="kores-auto-toggle">' + iconSvg('refresh-cw', 'icon-sm') + '<span>Perbarui</span></button>') + '</div>' +
           '<input id="fNoSuratBalasan" name="noSuratBalasan" type="text" class="form-input mono-input kores-memo-auto" readonly placeholder="Memuat nomor memo…" value="' + esc(edit ? edit.noSuratBalasan : '') + '" />' +
-          '<div id="memoAutoHint" class="form-hint kores-memo-hint">' + (edit && edit.noSuratBalasan ? 'Nomor memo berkas ini sudah tercatat di Sheet Memo.' : 'Dicek ulang setiap 1 menit &amp; saat disimpan — bila sudah dipakai orang lain, otomatis diganti.') + '</div></div>' +
+          '<div id="memoAutoHint" class="form-hint kores-memo-hint">' + (edit && edit.noSuratBalasan ? 'Nomor memo berkas ini sudah tercatat di Sheet Memo.' : 'Mengambil nomor dari Sheet Memo…') + '</div></div>' +
           '<div class="form-group"><label for="fStatusReview" class="form-label">Status Review</label><select id="fStatusReview" name="statusReview" class="form-select"><option value="Menunggu Review"' + (!edit || edit.statusReview === 'Menunggu Review' ? ' selected' : '') + '>Menunggu Review</option><option value="Perlu Revisi"' + (edit && edit.statusReview === 'Perlu Revisi' ? ' selected' : '') + '>Perlu Revisi</option><option value="Approved"' + (edit && edit.statusReview === 'Approved' ? ' selected' : '') + '>Approved</option></select></div>' +
           '<div class="form-group"><label for="fStatusBalasan" class="form-label">Status Penyelesaian *</label><select id="fStatusBalasan" name="statusBalasan" class="form-select" required><option value="In Progress"' + (!edit || edit.statusBalasan === 'In Progress' ? ' selected' : '') + '>In Progress</option><option value="Closed / Selesai"' + (edit && edit.statusBalasan === 'Closed / Selesai' ? ' selected' : '') + '>Closed / Selesai</option></select></div></div>' +
           '<div class="form-group"><label for="fKeterangan" class="form-label">Catatan Internal (Opsional)</label><input id="fKeterangan" name="keterangan" type="text" class="form-input" placeholder="Catatan tambahan untuk tim internal / Reviewer" value="' + esc(edit ? edit.keterangan : '') + '" /></div>' +
@@ -241,47 +241,65 @@
         };
 
         /* ---------------- Nomor Memo otomatis (Sheet Memo) ----------------
-           Selalu otomatis & pasti: nomor kosong berikutnya diambil dari Sheet Memo, dicek ulang tiap 1 menit
-           (pengguna lain bisa sedang menyimpan), lalu divalidasi lagi di server di dalam lock saat disimpan. */
+           Dicek berkala selama form terbuka, jadi simpanan user lain dan input manual di Sheet ikut terhitung.
+           Permintaan yang tidak dijawab server ditinggalkan setelah MEMO_TIMEOUT_MS agar pengecekan tidak macet.
+           Nomor final tetap ditentukan server saat disimpan. */
         const memoEl = ctx.container.querySelector('#fNoSuratBalasan');
         const memoHint = ctx.container.querySelector('#memoAutoHint');
+        const memoBtn = ctx.container.querySelector('#memoRefreshBtn');
         const memoLocked = Boolean(edit && edit.noSuratBalasan); // berkas lama: nomor tidak berubah
-        const MEMO_CHECK_MS = 60 * 1000;
-        let memoTimer = null, memoBusy = false;
-        const stopMemoWatch = function () { if (memoTimer) { clearInterval(memoTimer); memoTimer = null; } };
+        const MEMO_CHECK_MS = 15000, MEMO_RETRY_MS = 5000, MEMO_TIMEOUT_MS = 20000;
+        let memoTimer = null, memoSeq = 0, memoRunning = false, memoStopped = memoLocked, memoNote = '', memoNoteUntil = 0;
+        const stopMemoWatch = function () { memoStopped = true; memoSeq++; clearTimeout(memoTimer); };
         const setMemoHint = function (html, warn) {
           memoHint.innerHTML = html;
           memoHint.classList.toggle('warn', Boolean(warn));
         };
-        const checkMemo = function () {
+        const nextMemoCheck = function (ms) { clearTimeout(memoTimer); if (!memoStopped) memoTimer = setTimeout(function () { checkMemo(false); }, ms); };
+        const checkMemo = async function (manual) {
+          if (memoStopped) return;
           if (!memoEl.isConnected) { stopMemoWatch(); return; }
-          if (memoBusy || document.hidden) return;
-          memoBusy = true;
-          GasRpcClient.call('apiKoresPeekMemoNumber', ctx.token).then(function (res) {
-            if (!memoEl.isConnected) return;
-            if (res && res.ok && res.nomor) {
-              const prev = memoEl.value;
-              memoEl.value = res.nomor;
-              if (prev && prev !== res.nomor) {
-                setMemoHint('Nomor <span class="mono">' + esc(prev) + '</span> sudah dipakai — diperbarui otomatis menjadi <strong class="mono">' + esc(res.nomor) + '</strong>.');
-                memoEl.classList.remove('kores-memo-flash'); void memoEl.offsetWidth; memoEl.classList.add('kores-memo-flash');
-              } else if (memoHint.classList.contains('warn')) {
-                setMemoHint('Dicek ulang setiap 1 menit &amp; saat disimpan — bila sudah dipakai orang lain, otomatis diganti.');
-              }
-            } else {
-              setMemoHint('Sheet Memo belum dapat diakses: ' + esc((res && res.message) || 'tidak diketahui') + ' Nomor akan diambil saat disimpan.', true);
-            }
-          }).catch(function () {
-            if (memoEl.isConnected && !memoEl.value) setMemoHint('Gagal memeriksa Sheet Memo — nomor akan diambil otomatis saat disimpan.', true);
-          }).finally(function () { memoBusy = false; });
+          if (document.hidden && !manual) { nextMemoCheck(MEMO_CHECK_MS); return; }
+          if (memoRunning && !manual) return;
+          clearTimeout(memoTimer);
+          const seq = ++memoSeq;
+          memoRunning = true;
+          memoBtn.disabled = true;
+          let res = null, limit = null;
+          try {
+            res = await Promise.race([
+              GasRpcClient.call('apiKoresPeekMemoNumber', ctx.token, Boolean(manual)),
+              new Promise(function (resolve) { limit = setTimeout(function () { resolve(null); }, MEMO_TIMEOUT_MS); })
+            ]);
+          } catch (e) { res = null; }
+          clearTimeout(limit);
+          if (seq !== memoSeq) return; // sudah ada pengecekan yang lebih baru
+          memoRunning = false;
+          memoBtn.disabled = false;
+          if (!memoEl.isConnected) { stopMemoWatch(); return; }
+          if (!res || !res.ok || !res.nomor) {
+            setMemoHint(esc((res && res.message) || 'Sheet Memo belum merespons.') + ' Dicoba lagi otomatis. Anda tetap bisa menyimpan, nomor diambil saat disimpan.', true);
+            if (!memoEl.value) memoEl.placeholder = 'Diambil saat disimpan';
+            nextMemoCheck(MEMO_RETRY_MS);
+            return;
+          }
+          const prev = memoEl.value;
+          memoEl.value = res.nomor;
+          if (prev && prev !== res.nomor) {
+            memoNote = 'Nomor <span class="mono">' + esc(prev) + '</span> sudah dipakai, diganti otomatis. ';
+            memoNoteUntil = Date.now() + 60000;
+            memoEl.classList.remove('kores-memo-flash'); void memoEl.offsetWidth; memoEl.classList.add('kores-memo-flash');
+          }
+          setMemoHint((Date.now() < memoNoteUntil ? memoNote : '') + 'Sesuai Sheet Memo pukul ' + new Date().toLocaleTimeString('id-ID') + '.');
+          nextMemoCheck(MEMO_CHECK_MS);
         };
         if (!memoLocked) {
-          checkMemo();
-          memoTimer = setInterval(checkMemo, MEMO_CHECK_MS);
+          checkMemo(false);
+          memoBtn.addEventListener('click', function () { checkMemo(true); });
           // Saat tab kembali aktif setelah lama ditinggal, langsung cek ulang.
           const onVisible = function () {
-            if (!memoEl.isConnected) { document.removeEventListener('visibilitychange', onVisible); return; }
-            if (!document.hidden) checkMemo();
+            if (memoStopped || !memoEl.isConnected) { document.removeEventListener('visibilitychange', onVisible); return; }
+            if (!document.hidden) checkMemo(false);
           };
           document.addEventListener('visibilitychange', onVisible);
         }
@@ -485,7 +503,7 @@
 
         let searchVal = '', instFilter = 'ALL';
         ctx.container.innerHTML =
-          '<div class="page-header-row"><div class="page-title-block"><h1>Data Master Kantor</h1><p>Daftarkan instansi regulator &amp; KPP baru untuk mengisi otomatis autocomplete (dlKantor) dan alamat tujuan surat balasan.</p></div>' +
+          '<div class="page-header-row"><div class="page-title-block"><h1>Data Master Kantor</h1><p>Daftarkan instansi regulator &amp; KPP baru agar alamat tujuan surat balasan terisi otomatis.</p></div>' +
           '<div class="page-meta-stamp">' + iconSvg('clock', 'icon-sm') + '<span>' + esc(ctx.serverTimestamp) + '</span></div></div>' +
           '<div class="kores-master-split">' +
           '<section class="slot-card" style="margin-bottom:0;align-self:start;"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('file-plus') + '<span>Form Registrasi Kantor / KPP Baru</span></div></div>' +
@@ -584,7 +602,7 @@
             '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('send') + '<span>Daftar Berkas Hasil Review &amp; Pengiriman</span></div>' +
             '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + iconSvg('search', 'icon-sm') + '</span><input id="fbSearchInput" type="text" class="form-input with-left-icon" placeholder="Cari ID, subjek, memo…" value="' + esc(searchQuery) + '" /></div>' +
             '<select id="fbFilterSelect" class="form-select"><option value="ACTIONABLE">Siap Kirim &amp; Perlu Revisi</option><option value="APPROVED">Approved — Siap Kirim</option><option value="REVISI">Perlu Revisi</option><option value="CLOSED">Closed / Selesai</option><option value="ALL">Semua Berkas</option></select>' +
-            '<button type="button" id="fbRefreshBtn" class="topbar-icon-btn" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
+            '<button type="button" id="fbRefreshBtn" class="topbar-icon-btn" title="Muat ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button></div></div>' +
             '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>Status Bucket</th><th>Tujuan &amp; No. Memo</th><th>Subjek Nasabah / WP</th><th>Reviewer &amp; Catatan</th><th style="min-width:240px;">Tindakan Pengiriman</th></tr></thead><tbody id="fbTableBody"></tbody></table></div>' +
             '<div class="exec-pager-bar"><span id="fbPagerInfo">—</span><div style="display:flex;gap:6px;"><button type="button" id="fbPrevBtn" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Previous</button><button type="button" id="fbNextBtn" class="btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Next</button></div></div></section>';
 

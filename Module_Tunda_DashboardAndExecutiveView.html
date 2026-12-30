@@ -426,7 +426,7 @@
             '<select class="form-select kd-select-compact td-f-modus" aria-label="Filter Modus"><option value="ALL">Semua Modus</option>' + modusOpts + '</select>' +
             '<select class="form-select kd-select-compact td-f-saldo" aria-label="Filter Saldo"><option value="ALL"' + (filters.saldoTier === 'ALL' ? ' selected' : '') + '>Semua Saldo</option><option value="GT10M"' + (filters.saldoTier === 'GT10M' ? ' selected' : '') + '>&gt; Rp 10 Juta</option><option value="LTE10M"' + (filters.saldoTier === 'LTE10M' ? ' selected' : '') + '>&le; Rp 10 Juta</option></select>' +
             (hasActiveFilter() ? '<button type="button" class="kd-filter-chip td-f-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
-            '<button type="button" class="topbar-icon-btn td-dash-refresh" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '<button type="button" class="topbar-icon-btn td-dash-refresh" title="Muat ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
             '</div>' +
             '<div class="kd-topstrip-right">' +
             '<button type="button" class="btn-secondary td-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('file-text', 'icon-sm') + '<span>CSV</span></button>' +

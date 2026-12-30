@@ -398,7 +398,7 @@
             '<select class="form-select kd-select-compact adv-f-status" aria-label="Filter Status"><option value="ALL"' + (filters.status === 'ALL' ? ' selected' : '') + '>Semua Status</option><option value="DONE"' + (filters.status === 'DONE' ? ' selected' : '') + '>Done / Selesai</option><option value="INPROGRESS"' + (filters.status === 'INPROGRESS' ? ' selected' : '') + '>Inprogress</option></select>' +
             '<select class="form-select kd-select-compact adv-f-pic" aria-label="Filter PIC AML"><option value="ALL">Semua PIC AML</option>' + picOpts + '</select>' +
             (hasFilter() ? '<button type="button" class="kd-filter-chip adv-f-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
-            '<button type="button" class="topbar-icon-btn adv-refresh" title="Sinkron ulang dari Google Sheets">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '<button type="button" class="topbar-icon-btn adv-refresh" title="Muat ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
             '</div>' +
             '<div class="kd-topstrip-right">' +
             '<button type="button" class="btn-secondary adv-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('download', 'icon-sm') + '<span>CSV</span></button>' +
@@ -714,7 +714,7 @@
           );
 
           ctx.container.innerHTML =
-            '<div class="page-header-row"><div class="page-title-block"><h1>Advisory — Kertas Kerja (Maker)</h1><p>Catat dan kelola Log Kajian AML-CFT serta Log Due Diligence (KYV / KYP / KYE) langsung ke Google Sheets.</p></div>' +
+            '<div class="page-header-row"><div class="page-title-block"><h1>Advisory — Kertas Kerja (Maker)</h1><p>Catat dan kelola Log Kajian AML-CFT serta Log Due Diligence (KYV / KYP / KYE).</p></div>' +
             '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
             '<div class="adv-subtabs"><button type="button" class="adv-subtab-btn' + (tab === 'KAJIAN' ? ' active' : '') + '" data-mk-tab="KAJIAN">' + iconSvg('file-text', 'icon-sm') + '<span>Log Kajian (' + kList.length + ')</span></button>' +
             '<button type="button" class="adv-subtab-btn' + (tab === 'DD' ? ' active' : '') + '" data-mk-tab="DD">' + iconSvg('shield-check', 'icon-sm') + '<span>Log Due Diligence (' + dList.length + ')</span></button></div>' +

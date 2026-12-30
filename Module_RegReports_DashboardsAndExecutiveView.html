@@ -741,7 +741,7 @@
             '<option value="HIGH"' + (filters.tier === 'HIGH' ? ' selected' : '') + '>High Risk</option></select>' +
             (hasFilter() ? '<button type="button" class="kd-filter-chip rr-f-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
             '<span class="rr-cutoff-pill">' + iconSvg('clock', 'icon-sm') + '<span>Cut-Off:</span><strong>' + esc(data.cutOffDate) + '</strong></span>' +
-            '<button type="button" class="topbar-icon-btn rr-refresh" title="Sinkron ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '<button type="button" class="topbar-icon-btn rr-refresh" title="Muat ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
             '</div>' +
             '<div class="kd-topstrip-right">' +
             '<button type="button" class="btn-secondary rr-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('download', 'icon-sm') + '<span>CSV</span></button>' +
@@ -767,7 +767,7 @@
               ? '<div class="kd-card-body aml-table-body">' + channelTableHtml + '</div>'
               : '<div class="kd-card-body chart-bleed"><div class="kd-line-host" data-rr-bar-host="1"></div></div>') +
             '</section>' +
-            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('users') + '<span>Profil Risiko per Kategori Nasabah</span></div><span class="slot-tag">Low · Med · High</span></div>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('users') + '<span>Profil Risiko per Kategori Nasabah</span></div></div>' +
             '<div class="kd-card-body">' + donutTrioHtml + '</div></section>' +
             '</div>' +
 
@@ -781,7 +781,7 @@
                 '<span style="display:inline-flex;align-items:center;gap:7px;font-weight:700;color:var(--hibank-ink);"><span class="kores-legend-dot" style="background:' + it.color + ';"></span><span>' + esc(it.label) + '</span></span>' +
                 '<span style="font-family:var(--font-mono);font-weight:700;color:var(--hibank-ink);">' + RegReportsUiHelpers.formatCompactInt(it.count) + ' <span class="kd-pct">(' + it.pct + '%)</span></span></div>';
             }).join('') + '</div></div></div></section>' +
-            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('shield-check') + '<span>Segmentasi Risiko Khusus</span></div><span class="slot-tag">Watchlist</span></div>' +
+            '<section class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('shield-check') + '<span>Segmentasi Risiko Khusus</span></div></div>' +
             '<div class="kd-card-body">' + specialHtml + '</div></section>' +
             '</div></div>';
 
@@ -1080,7 +1080,7 @@
             (isLtkl ? '<button type="button" class="btn-secondary ci-mask-toggle" style="height:29px;padding:0 9px;font-size:11px;" title="Toggle Privasi Nama Nasabah">' + iconSvg(filters.maskNames ? 'eye-off' : 'eye', 'icon-sm') + '<span>' + (filters.maskNames ? 'Masked' : 'Full Nama') + '</span></button>' : '') +
             (hasFilter() ? '<button type="button" class="kd-filter-chip ci-f-reset">' + iconSvg('x', 'icon-sm') + '<span>Reset</span></button>' : '') +
             '<span class="rr-cutoff-pill">' + iconSvg('clock', 'icon-sm') + '<span>Cut-Off:</span><strong>' + esc(data.cutOffDate) + '</strong></span>' +
-            '<button type="button" class="topbar-icon-btn ci-refresh" title="Sinkron ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
+            '<button type="button" class="topbar-icon-btn ci-refresh" title="Muat ulang data">' + iconSvg('refresh-cw', 'icon-sm') + '</button>' +
             '</div>' +
             '<div class="kd-topstrip-right">' +
             '<button type="button" class="btn-secondary ci-csv-btn" style="height:29px;padding:0 10px;font-size:11.5px;">' + iconSvg('download', 'icon-sm') + '<span>CSV</span></button>' +

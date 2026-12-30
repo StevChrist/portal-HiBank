@@ -436,8 +436,9 @@
   /* Nomor Memo otomatis */
   .kores-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
   .kores-label-row .form-label { margin-bottom: 0; }
-  .kores-auto-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--hibank-teal); cursor: pointer; user-select: none; }
-  .kores-auto-toggle input { accent-color: var(--hibank-teal); margin: 0; }
+  .kores-auto-toggle { padding: 0; border: none; background: none; font-family: inherit; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--hibank-teal); cursor: pointer; user-select: none; }
+  .kores-auto-toggle:hover:not(:disabled) { text-decoration: underline; }
+  .kores-auto-toggle:disabled { opacity: .55; cursor: default; }
   .form-input.kores-memo-auto { background: var(--hibank-gray); cursor: default; color: var(--hibank-teal); font-weight: 700; }
   .kores-auto-toggle .icon-sm { width: 13px; height: 13px; }
   .kores-memo-hint .mono { font-family: var(--font-mono); }

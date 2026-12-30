@@ -19,6 +19,8 @@ const USERS_HEADERS = Object.freeze([
 const AUDIT_HEADERS = Object.freeze(['Timestamp', 'Event', 'Actor', 'Scope', 'Detail']);
 const USERS_CACHE_KEY = 'HIPORTAL_USERS_SHEET_CACHE_V1';
 const USERS_CACHE_TTL_SECONDS = 300; // every admin save clears it immediately; 5 min only bounds manual sheet edits
+const LOGIN_MAX_PER_MINUTE = 10;     // percobaan login per akun per menit
+const SESSION_MAX_PER_USER = 20;     // sesi aktif per akun; yang paling lama dikeluarkan lebih dulu
 const AUDIT_READY_CACHE_KEY = 'HIPORTAL_AUDIT_SHEET_READY_V1';
 const AUDIT_ARCHIVE_SHEET_NAME = 'Audit_Log_Archive';
 const AUDIT_PAGE_DEFAULT = 300;
@@ -374,7 +376,7 @@ class UserRepository {
     };
   }
 
-  ensureDefaultBranchAccounts(usersList) {
+  ensureDefaultBranchAccounts(usersList, lockedRetry) {
     const users = Array.isArray(usersList) ? usersList : [];
     const existingByUsername = {};
     users.forEach(function (u) { existingByUsername[String(u.username || '').toLowerCase()] = true; });
@@ -409,7 +411,19 @@ class UserRepository {
         added++;
       }
     });
-    if (added > 0 || migrated > 0) this.saveAll(users);
+    if (added > 0 || migrated > 0) {
+      const self = this;
+      if (!lockedRetry) {
+        // Baca ulang di dalam antrean supaya perubahan user lain tidak tertimpa.
+        PortalLock.run('USERS', function () {
+          const fresh = self.repo.loadAllWithMode().items;
+          self.ensureDefaultBranchAccounts(fresh, true);
+          users.splice.apply(users, [0, users.length].concat(fresh));
+        });
+      } else {
+        this.saveAll(users);
+      }
+    }
     return added;
   }
 
@@ -515,6 +529,10 @@ class AuthenticationService {
       };
     }
 
+    if (AuthenticationService.isLoginThrottled(activeEmail)) {
+      return { ok: false, code: 'LOGIN_THROTTLED', message: 'Terlalu banyak percobaan login pada akun ini. Silakan tunggu 1 menit, lalu coba lagi.' };
+    }
+
     // Force fresh read from Users sheet to guarantee up-to-date email/status/role mapping
     const store = this.userRepo.loadAllWithMode(true);
     const exactMatches = store.users.filter(function (u) {
@@ -558,8 +576,34 @@ class AuthenticationService {
       }),
       PORTAL_CONFIG.SESSION_TTL_SECONDS
     );
+    AuthenticationService.trackSession(matched.userId, token);
     AuditLogRepository.write('LOGIN_SSO_SUCCESS', matched.username, matched.accessType, 'Verified SSO Email: ' + activeEmail);
     return this.buildSessionPayload(token, issuedAt, store.mode, matched);
+  }
+
+  /** Menahan login beruntun pada satu akun sebelum membaca Sheet dan menulis audit. */
+  static isLoginThrottled(identifier) {
+    try {
+      const cache = CacheService.getScriptCache();
+      const key = 'HIPORTAL_LOGIN_' + Math.floor(Date.now() / 60000) + '_' + String(identifier).slice(0, 120);
+      const count = Number(cache.get(key) || 0) + 1;
+      cache.put(key, String(count), 120);
+      return count > LOGIN_MAX_PER_MINUTE;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** Membatasi jumlah sesi per akun supaya login beruntun tidak mengeluarkan sesi pengguna lain. */
+  static trackSession(userId, token) {
+    try {
+      const cache = CacheService.getScriptCache();
+      const key = 'HIPORTAL_USESS_' + userId;
+      const tokens = JSON.parse(cache.get(key) || '[]');
+      tokens.push(token);
+      while (tokens.length > SESSION_MAX_PER_USER) cache.remove('HIPORTAL_SESS_' + tokens.shift());
+      cache.put(key, JSON.stringify(tokens), PORTAL_CONFIG.SESSION_TTL_SECONDS);
+    } catch (e) { /* pembatas opsional: login tetap berjalan */ }
   }
 
   login(identifier, password) {
@@ -567,6 +611,9 @@ class AuthenticationService {
     const cleanPwd = String(password || '');
     if (!cleanId || !cleanPwd) {
       return { ok: false, code: 'VALIDATION_ERROR', message: 'Please enter both your username and password.' };
+    }
+    if (AuthenticationService.isLoginThrottled(cleanId)) {
+      return { ok: false, code: 'LOGIN_THROTTLED', message: 'Terlalu banyak percobaan login pada akun ini. Silakan tunggu 1 menit, lalu coba lagi.' };
     }
 
     const store = this.userRepo.loadAllWithMode(true);
@@ -595,6 +642,7 @@ class AuthenticationService {
       JSON.stringify({ token: token, userId: matched.userId, username: matched.username, issuedAt: issuedAt, authMethod: 'PASSWORD' }),
       PORTAL_CONFIG.SESSION_TTL_SECONDS
     );
+    AuthenticationService.trackSession(matched.userId, token);
     AuditLogRepository.write('LOGIN_SUCCESS', matched.username, matched.accessType, 'Storage: ' + store.mode);
     return this.buildSessionPayload(token, issuedAt, store.mode, matched);
   }

@@ -277,15 +277,15 @@
             return '<div class="kd-kpi-card accent-teal"><div><div class="kd-kpi-label">' + esc(k.label) + '</div><div class="kd-kpi-num">—</div></div>' + iconSvg(k.icon) + '</div>';
           }).join('');
           return '<section id="exec-sec-' + esc(def.id) + '" class="exec-slide-page exec-dash-slide" data-exec-id="' + esc(def.id) + '" data-exec-name="' + esc(def.name) + '">' +
-            '<div class="exec-slide-head"><div class="exec-slide-title-group"><span class="exec-section-num">' + num + '</span>' + iconSvg(def.icon) + '<h2 class="exec-slide-title">' + esc(def.name) + ' — Dashboard</h2><span class="exec-slide-sub">' + esc(def.description) + '</span></div>' +
+            '<div class="exec-slide-head"><div class="exec-slide-title-group"><span class="exec-section-num">' + num + '</span>' + iconSvg(def.icon) + '<h2 class="exec-slide-title">' + esc(def.name) + '</h2><span class="exec-slide-sub">' + esc(def.description) + '</span></div>' +
             '<button type="button" class="btn-secondary exec-jump-btn" style="height:30px;padding:0 10px;font-size:11.5px;" data-jump-target="exec-detail-' + esc(def.id) + '">' + iconSvg('arrow-down', 'icon-sm') + '<span>Lihat Detail Tabel</span></button></div>' +
             '<div class="exec-slide-body" id="execSlotBody-' + esc(def.id) + '"><div class="kd-shell" style="grid-template-rows:auto minmax(0, 1fr);"><div class="kpi-grid" style="margin-bottom:0;">' + kpis + '</div>' +
-            '<div class="kd-row2"><div class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('trending-up') + '<span>Primary Trend Visualization</span></div><span class="slot-tag">exec-slot-' + esc(def.id) + '</span></div><div class="kd-card-body"><div class="blueprint-zone compact" style="min-height:100%;">' + iconSvg('bar-chart-2') + '<div class="blueprint-title">' + esc(def.name) + ' — 1-Page Executive Dashboard Slot</div></div></div></div>' +
-            '<div class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('pie-chart') + '<span>Distribution &amp; Breakdown</span></div><span class="slot-tag">chart-secondary</span></div><div class="kd-card-body"><div class="blueprint-zone compact" style="min-height:100%;">' + iconSvg('pie-chart') + '<div class="blueprint-title">Executive Category Breakdown</div></div></div></div></div></div></div></section>' +
+            '<div class="kd-row2"><div class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('trending-up') + '<span>Tren</span></div></div><div class="kd-card-body"><div class="blueprint-zone compact" style="min-height:100%;">' + iconSvg('bar-chart-2') + '<div class="blueprint-title">' + esc(def.name) + ' belum memiliki data</div></div></div></div>' +
+            '<div class="kd-card"><div class="kd-card-head"><div class="kd-card-title">' + iconSvg('pie-chart') + '<span>Distribusi</span></div></div><div class="kd-card-body"><div class="blueprint-zone compact" style="min-height:100%;">' + iconSvg('pie-chart') + '<div class="blueprint-title">Belum ada data</div></div></div></div></div></div></div></section>' +
             '<section id="exec-detail-' + esc(def.id) + '" class="exec-slide-page exec-detail-slide" data-exec-id="' + esc(def.id) + '" data-exec-name="' + esc(def.name) + ' · Details">' +
-            '<div class="exec-slide-head"><div class="exec-slide-title-group"><span class="exec-section-num">' + num + 'B</span>' + iconSvg('clipboard-list') + '<h2 class="exec-slide-title">' + esc(def.name) + ' — Details Table</h2><span class="exec-slide-sub">Rincian daftar data pendukung dari dashboard ' + esc(def.name) + '</span></div>' +
+            '<div class="exec-slide-head"><div class="exec-slide-title-group"><span class="exec-section-num">' + num + 'B</span>' + iconSvg('clipboard-list') + '<h2 class="exec-slide-title">' + esc(def.name) + ' — Detail</h2><span class="exec-slide-sub">Rincian daftar data pendukung dari dashboard ' + esc(def.name) + '</span></div>' +
             '<button type="button" class="btn-secondary exec-jump-btn" style="height:30px;padding:0 10px;font-size:11.5px;" data-jump-target="exec-sec-' + esc(def.id) + '">' + iconSvg('arrow-up', 'icon-sm') + '<span>Kembali ke Dashboard</span></button></div>' +
-            '<div class="exec-slide-body" id="execDetailBody-' + esc(def.id) + '"><div class="exec-detail-card"><div class="exec-detail-scroll"><table class="shell-table"><thead><tr><th>Record ID</th><th>Tanggal</th><th>Kategori</th><th>Deskripsi / Subjek</th><th>PIC</th><th>Status</th></tr></thead><tbody><tr><td colspan="6" class="shell-table-empty">' + iconSvg('clipboard-list', 'icon-lg') + '<div class="blueprint-title" style="margin-top:4px;">' + esc(def.name) + ' — Executive Details Table Slot</div></td></tr></tbody></table></div></div></div></section>';
+            '<div class="exec-slide-body" id="execDetailBody-' + esc(def.id) + '"><div class="exec-detail-card"><div class="exec-detail-scroll"><table class="shell-table"><thead><tr><th>Record ID</th><th>Tanggal</th><th>Kategori</th><th>Deskripsi / Subjek</th><th>PIC</th><th>Status</th></tr></thead><tbody><tr><td colspan="6" class="shell-table-empty">' + iconSvg('clipboard-list', 'icon-lg') + '<div class="blueprint-title" style="margin-top:4px;">' + esc(def.name) + ' belum memiliki data</div></td></tr></tbody></table></div></div></div></section>';
         }).join('');
 
         this.app.dom.workspaceCanvas.querySelectorAll('.exec-jump-btn').forEach((btn) => {
@@ -341,7 +341,6 @@
         this.user = null;
         this.navigation = [];
         this.assignmentsCatalog = [];
-        this.storageMode = '';
         this.activeRouteId = null;
         this.popoverOpen = false;
         this.passwordVisible = false;
@@ -354,11 +353,11 @@
           'bootScreen', 'loginView', 'loginLogoSlot', 'sidebarLogoSlot', 'loginForm', 'loginIdentifier',
           'loginPassword', 'loginSubmitBtn', 'loginError', 'loginErrorIcon', 'loginErrorText', 'togglePasswordBtn',
           'ssoLoginBtn', 'ssoBtnIcon', 'ssoBtnLabel', 'ssoDetectedHint',
-          'portalShell', 'portalTopbar', 'sidebarBackdrop', 'sidebarCloseBtn', 'sidebarToggleBtn', 'sidebarNav', 'sidebarVersion',
+          'portalShell', 'portalTopbar', 'sidebarBackdrop', 'sidebarCloseBtn', 'sidebarToggleBtn', 'sidebarNav',
           'breadcrumbSection', 'breadcrumbTitle', 'topbarAccessPill', 'themeToggleBtn', 'profileTriggerBtn',
           'topbarAvatar', 'topbarUserName', 'topbarUserRole', 'profileChevronIcon', 'profilePopover',
           'popoverAvatar', 'popoverName', 'popoverEmail', 'popoverUsername', 'popoverDivision', 'popoverRoles',
-          'popoverStorage', 'popoverChangePwdBtn', 'popoverKeyIcon', 'popoverLogoutBtn', 'popoverLogoutIcon',
+          'popoverChangePwdBtn', 'popoverKeyIcon', 'popoverLogoutBtn', 'popoverLogoutIcon',
           'modalOverlay', 'modalCard', 'modalTitleIcon', 'modalTitleText', 'modalCloseBtn', 'modalBody',
           'modalFooter', 'workspaceCanvas', 'toastContainer'
         ];
@@ -572,10 +571,14 @@
         this.token = session.token;
         this.user = session.user;
         this.navigation = session.navigation || [];
+        if (this.navigation.length) {
+          this.navigation = [{
+            id: 'grp-home', groupType: 'HOME', featureId: 'HOME', title: 'Beranda', roleBadges: [], defaultCollapsed: false,
+            items: [{ id: 'main-home', routeId: 'main-home', label: 'Main Page', icon: 'home', accessMode: '', roleContext: 'DASHBOARD', featureId: 'HOME' }]
+          }].concat(this.navigation);
+        }
         this.assignmentsCatalog = session.assignmentsCatalog || [];
-        this.storageMode = session.storageMode || 'GOOGLE_SHEETS';
 
-        if (this.bootstrap && this.bootstrap.appVersion) this.dom.sidebarVersion.textContent = 'v' + this.bootstrap.appVersion;
         const avColor = DomHelper.getAvatarColorClass(this.user.username || this.user.fullName);
         this.dom.topbarAvatar.className = 'avatar-circle ' + avColor;
         this.dom.topbarAvatar.textContent = this.user.initials;
@@ -588,7 +591,6 @@
         this.dom.popoverUsername.textContent = this.user.username;
         this.dom.popoverDivision.textContent = this.user.division;
         this.dom.popoverRoles.innerHTML = DomHelper.renderUserAccessPills(this.user, this.assignmentsCatalog);
-        this.dom.popoverStorage.textContent = this.storageMode === 'GOOGLE_SHEETS' ? 'Google Sheets' : 'ScriptProperties';
 
         this.sidebar.render(this.navigation, (routeId, navId, anchorId) => {
           if (routeId === 'exec-all' && this.activeRouteId === 'exec-all' && anchorId) {
@@ -629,7 +631,7 @@
        * the same page within 30 minutes; the server throttles again in case of several tabs.
        */
       trackPageView(routeId) {
-        if (!this.token || !routeId || routeId === 'unassigned') return;
+        if (!this.token || !routeId || routeId === 'unassigned' || routeId === 'main-home') return;
         const now = Date.now();
         this._pageViewSentAt = this._pageViewSentAt || {};
         if (now - (this._pageViewSentAt[routeId] || 0) < 30 * 60 * 1000) return;
@@ -710,10 +712,10 @@
       renderUnassigned() {
         const esc = DomHelper.escapeHtml, iconSvg = IconRegistry.svg;
         this.dom.workspaceCanvas.innerHTML =
-          '<div class="page-header-row"><div class="page-title-block"><h1>Welcome, ' + esc(this.user.fullName) + '</h1><p>Your HiPortal account is active. Operational assignments and role menus will appear once configured by the Administrator.</p></div></div>' +
+          '<div class="page-header-row"><div class="page-title-block"><h1>Selamat datang, ' + esc(this.user.fullName) + '</h1><p>Akun Anda sudah aktif. Menu akan muncul setelah hak akses diatur Admin.</p></div></div>' +
           '<section class="slot-card"><div class="slot-card-body"><div class="blueprint-zone">' + iconSvg('shield-check') +
-          '<div class="blueprint-title">Awaiting Assignment &amp; Role Setup from Administrator</div>' +
-          '<button type="button" id="unassignedChangePwdBtn" class="btn-primary" style="margin-top:10px;">' + iconSvg('key', 'icon-sm') + '<span>Change Default Password</span></button></div></div></section>';
+          '<div class="blueprint-title">Menunggu pengaturan hak akses dari Admin</div>' +
+          '<button type="button" id="unassignedChangePwdBtn" class="btn-primary" style="margin-top:10px;">' + iconSvg('key', 'icon-sm') + '<span>Ganti Password</span></button></div></div></section>';
         document.getElementById('unassignedChangePwdBtn')?.addEventListener('click', () => this.openChangePasswordModal());
       }
 
@@ -722,9 +724,8 @@
         this.dom.workspaceCanvas.innerHTML =
           '<div class="page-header-row"><div class="page-title-block"><h1>' + esc(def.name + ' — ' + item.label) + '</h1><p>' + esc(def.description) + '</p></div>' +
           '<div class="page-meta-stamp">' + iconSvg('clock', 'icon-sm') + '<span>' + esc(DomHelper.formatLocalWibStamp()) + '</span></div></div>' +
-          '<div class="scope-banner"><div class="scope-banner-left">' + iconSvg(def.icon) + '<div class="scope-banner-text"><strong>' + esc(def.name) + ' · ' + esc(item.label) + ':</strong> Modular OOP plug-in slot ready for this assignment.</div></div><span class="scope-chip">' + esc(item.accessMode) + '</span></div>' +
-          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg(item.icon) + '<span>' + esc(def.name + ' — ' + item.label) + '</span></div><span class="slot-tag">' + esc(routeId) + '</span></div>' +
-          '<div class="slot-card-body"><div class="blueprint-zone">' + iconSvg('layers') + '<div class="blueprint-title">Ready for OOP Module Attachment</div><div class="blueprint-desc">Follow the <code>Module_Korespondensi_*</code> pattern and register via <code>PortalModules.register(\'' + esc(routeId) + '\', fn)</code>.</div></div></div></section>';
+          '<section class="slot-card"><div class="slot-card-body"><div class="blueprint-zone">' + iconSvg('layers') + '<div class="blueprint-title">Halaman ini belum tersedia</div>' +
+          '</div></div></section>';
       }
 
       bindGlobalEvents() {

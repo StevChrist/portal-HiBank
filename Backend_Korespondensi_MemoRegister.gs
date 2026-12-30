@@ -9,7 +9,7 @@
  *     AML = kode divisi, ROMAWI = bulan, YYYY = tahun
  * - Appends the register row (No, Bulan, Nomor Surat, CIF, File Original, Owner, Jenis Surat, ...)
  * - Columns are located by HEADER NAME (not position), so re-ordering columns in the sheet is safe.
- * - LockService guarantees two Makers saving at the same moment never get the same number.
+ * - PortalLock membuat Maker bergantian mengambil nomor; setelah ditulis, nomor diperiksa lagi terhadap input manual di Sheet.
  * - Local preview (no SpreadsheetApp) falls back to an in-memory register.
  */
 
@@ -19,7 +19,9 @@ const MEMO_REGISTER_CONFIG = Object.freeze({
   DIVISION_CODE: 'AML',
   DEFAULT_JENIS_SURAT: 'BMKPT', // Bank Mayora Kepatuhan
   SEQUENCE_SCOPE: 'DAY',       // 'DAY' = urut kembali ke 01 tiap tanggal baru, 'MONTH' = urut per bulan
-  LOCK_WAIT_MS: 20000,
+  PEEK_CACHE_SECONDS: 8,
+  CACHE_NEXT: 'HIPORTAL_MEMO_NEXT',
+  CACHE_LAYOUT: 'HIPORTAL_MEMO_LAYOUT',
   HEADERS: Object.freeze({
     no: 'no',
     bulan: 'bulan',
@@ -147,8 +149,10 @@ class MemoRegisterService {
           const body = sheet.getRange(headerRow + 1, 1, lastRow - headerRow, lastCol).getDisplayValues();
           body.forEach(function (row, i) {
             const nomor = String(row[cols.nomor - 1] || '').trim();
-            if (!nomor) return;
-            numbers.push(nomor);
+            // Baris yang sedang diisi manual (nomor belum ada) tetap dianggap terpakai agar tidak tertimpa.
+            const used = nomor || [cols.cif, cols.fileOriginal, cols.owner].some(function (c) { return c && String(row[c - 1] || '').trim(); });
+            if (!used) return;
+            if (nomor) numbers.push(nomor);
             lastDataRow = headerRow + 1 + i;
             if (cols.no) { const n = parseInt(row[cols.no - 1], 10); if (!isNaN(n)) maxNo = Math.max(maxNo, n); }
           });
@@ -164,13 +168,68 @@ class MemoRegisterService {
     return MemoRegisterService._memory;
   }
 
-  /** Preview of the next number (no lock, nothing written). */
-  static peekNext() {
-    const parts = MemoRegisterService.todayParts();
+  static columnLetter(n) {
+    let out = '';
+    for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) out = String.fromCharCode(65 + (x - 1) % 26) + out;
+    return out;
+  }
+
+  /**
+   * Membaca hanya kolom "Nomor Surat" dalam satu permintaan, sehingga input manual di Sheet langsung ikut terhitung.
+   * @returns {Array<{row:number, nomor:string}>|null} null = letak kolom berubah atau Sheets API tidak tersedia
+   */
+  static readNumberColumn(layout) {
+    if (!layout || typeof Sheets === 'undefined') return null;
     try {
-      const reg = MemoRegisterService.openRegister();
-      const numbers = reg.mode === 'sheet' ? reg.numbers : MemoRegisterService.memoryRows().map(function (r) { return r.nomor; });
-      return { ok: true, nomor: MemoRegisterService.formatNumber(parts, MemoRegisterService.nextSequence(numbers, parts)), source: reg.mode };
+      const col = MemoRegisterService.columnLetter(layout.col);
+      const res = Sheets.Spreadsheets.Values.get(MEMO_REGISTER_CONFIG.SPREADSHEET_ID, "'" + layout.tab.replace(/'/g, "''") + "'!" + col + '1:' + col);
+      const values = res.values || [];
+      const head = values[layout.headerRow - 1];
+      if (!head || MemoRegisterService.normalizeHeader(head[0]) !== MEMO_REGISTER_CONFIG.HEADERS.nomor) return null;
+      const out = [];
+      values.forEach(function (v, i) {
+        const nomor = String((v && v[0]) || '').trim();
+        if (i >= layout.headerRow && nomor) out.push({ row: i + 1, nomor: nomor });
+      });
+      return out;
+    } catch (e) {
+      Logger.log('Memo readNumberColumn: ' + e.message);
+      return null;
+    }
+  }
+
+  static layoutOf(reg) {
+    return { tab: reg.sheet.getName(), headerRow: reg.headerRow, col: reg.cols.nomor };
+  }
+
+  static currentNumbers() {
+    const cache = CacheService.getScriptCache();
+    let layout = null;
+    try { layout = JSON.parse(cache.get(MEMO_REGISTER_CONFIG.CACHE_LAYOUT) || 'null'); } catch (e) { layout = null; }
+    const quick = MemoRegisterService.readNumberColumn(layout);
+    if (quick) return quick.map(function (x) { return x.nomor; });
+
+    const reg = MemoRegisterService.openRegister();
+    if (reg.mode !== 'sheet') return MemoRegisterService.memoryRows().map(function (r) { return r.nomor; });
+    cache.put(MEMO_REGISTER_CONFIG.CACHE_LAYOUT, JSON.stringify(MemoRegisterService.layoutOf(reg)), 21600);
+    return reg.numbers;
+  }
+
+  /**
+   * Nomor berikutnya untuk ditampilkan di form (tidak menulis apa pun).
+   * Hasil dipakai bersama selama beberapa detik, jadi banyak form terbuka tetap hanya satu kali membaca Sheet.
+   */
+  static peekNext(fresh) {
+    const parts = MemoRegisterService.todayParts();
+    const prefix = MemoRegisterService.pad2(parts.day) + '.';
+    const suffix = '/' + MemoRegisterService.romanMonth(parts.month0) + '/' + parts.year;
+    try {
+      const cache = CacheService.getScriptCache();
+      const hit = fresh ? null : cache.get(MEMO_REGISTER_CONFIG.CACHE_NEXT);
+      if (hit && hit.indexOf(prefix) === 0 && hit.slice(-suffix.length) === suffix) return { ok: true, nomor: hit };
+      const nomor = MemoRegisterService.formatNumber(parts, MemoRegisterService.nextSequence(MemoRegisterService.currentNumbers(), parts));
+      cache.put(MEMO_REGISTER_CONFIG.CACHE_NEXT, nomor, MEMO_REGISTER_CONFIG.PEEK_CACHE_SECONDS);
+      return { ok: true, nomor: nomor };
     } catch (e) {
       return { ok: false, message: e.message };
     }
@@ -184,12 +243,11 @@ class MemoRegisterService {
    * @returns {{ok:boolean, nomor?:string, requested?:string, changed?:boolean, row?:number, source?:string, message?:string}}
    */
   static reserve(meta) {
-    const m = meta || {};
-    const lock = (typeof LockService !== 'undefined') ? LockService.getScriptLock() : null;
-    if (lock) {
-      try { lock.waitLock(MEMO_REGISTER_CONFIG.LOCK_WAIT_MS); }
-      catch (e) { return { ok: false, message: 'Sheet Memo sedang dipakai pengguna lain. Silakan coba simpan lagi beberapa detik lagi.' }; }
-    }
+    // Antrean khusus Memo, supaya penyimpanan modul lain tidak ikut menunggu.
+    return PortalLock.run('KORES_MEMO', function () { return MemoRegisterService.reserveLocked(meta || {}); });
+  }
+
+  static reserveLocked(m) {
     try {
       const parts = MemoRegisterService.todayParts();
       const reg = MemoRegisterService.openRegister();
@@ -208,29 +266,72 @@ class MemoRegisterService {
         return MemoRegisterService.withChange({ ok: true, nomor: nomor, row: rows.length, source: 'memory' }, m.expected);
       }
 
-      const nomor = MemoRegisterService.formatNumber(parts, MemoRegisterService.nextSequence(reg.numbers, parts));
-      const row = reg.lastDataRow + 1;
+      let nomor = MemoRegisterService.formatNumber(parts, MemoRegisterService.nextSequence(reg.numbers, parts));
       const c = reg.cols, sh = reg.sheet;
+      const cells = {};
+      const plan = function (col, val) { if (col && val !== '') cells[col] = val; };
+      plan(c.no, reg.maxNo + 1);
+      plan(c.bulan, values.bulan);
+      plan(c.nomor, nomor);
+      plan(c.cif, values.cif);
+      plan(c.fileOriginal, values.fileOriginal);
+      plan(c.owner, values.owner);
+      plan(c.jenis, values.jenis);
       const put = function (col, val, asText) {
-        if (!col || val === '' || val === null || val === undefined) return;
+        if (!col || val === '') return;
         const cell = sh.getRange(row, col);
         if (asText) cell.setNumberFormat('@');
         cell.setValue(val);
       };
-      put(c.no, reg.maxNo + 1, false);
-      put(c.bulan, values.bulan, false);
+
+      let row = 0;
+      if (sh.getLastRow() === reg.lastDataRow) {
+        // appendRow memilih baris kosong saat menulis, jadi baris yang baru saja diisi manual tidak tertimpa.
+        const width = Math.max.apply(null, Object.keys(cells).map(Number));
+        const line = [];
+        for (let k = 1; k <= width; k++) line.push(cells[k] === undefined ? '' : cells[k]);
+        sh.appendRow(line);
+        SpreadsheetApp.flush();
+        row = MemoRegisterService.findAppendedRow(sh, reg, nomor, values.owner);
+      }
+      if (!row) {
+        // Sheet memiliki baris yang sudah disiapkan di bawah data: isi baris kosong pertama.
+        row = reg.lastDataRow + 1;
+        while (row <= sh.getLastRow() && String(sh.getRange(row, c.nomor).getValue() || '').trim()) row++;
+        Object.keys(cells).forEach(function (col) { put(Number(col), cells[col], false); });
+      }
       put(c.nomor, nomor, true);
-      put(c.cif, values.cif, true);
-      put(c.fileOriginal, values.fileOriginal, false);
-      put(c.owner, values.owner, false);
-      put(c.jenis, values.jenis, false);
+      put(c.cif, values.cif, true); // sebagai teks agar angka nol di depan tidak hilang
       SpreadsheetApp.flush();
+
+      // Seseorang bisa mengetik nomor yang sama langsung di Sheet pada detik yang sama: periksa, lalu geser bila perlu.
+      const layout = MemoRegisterService.layoutOf(reg);
+      for (let i = 0; i < 3; i++) {
+        const others = (MemoRegisterService.readNumberColumn(layout) || []).filter(function (x) { return x.row !== row; }).map(function (x) { return x.nomor; });
+        const same = function (x) { return x.replace(/\s+/g, '').toUpperCase() === nomor; };
+        if (!others.some(same)) break;
+        nomor = MemoRegisterService.formatNumber(parts, MemoRegisterService.nextSequence(others, parts));
+        put(c.nomor, nomor, true);
+        SpreadsheetApp.flush();
+      }
       return MemoRegisterService.withChange({ ok: true, nomor: nomor, row: row, source: 'sheet' }, m.expected);
     } catch (e) {
       return { ok: false, message: e.message };
     } finally {
-      if (lock) { try { lock.releaseLock(); } catch (e2) { /* ignore */ } }
+      CacheService.getScriptCache().remove(MEMO_REGISTER_CONFIG.CACHE_NEXT);
     }
+  }
+
+  static findAppendedRow(sheet, reg, nomor, owner) {
+    const start = reg.lastDataRow + 1;
+    const count = sheet.getLastRow() - start + 1;
+    if (count < 1) return 0;
+    const rows = sheet.getRange(start, 1, count, sheet.getLastColumn()).getDisplayValues();
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const sameOwner = !reg.cols.owner || String(rows[i][reg.cols.owner - 1] || '').trim() === owner;
+      if (sameOwner && String(rows[i][reg.cols.nomor - 1] || '').trim() === nomor) return start + i;
+    }
+    return 0;
   }
 
   static withChange(res, expected) {

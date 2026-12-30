@@ -1,0 +1,511 @@
+<style>
+  /* ==========================================================================
+     Module_Home_MainPageView.html — Main Page setelah login
+     ========================================================================== */
+  .hp-home { display: flex; flex-direction: column; gap: 14px; }
+
+  /* Carousel */
+  .hp-banner {
+    position: relative;
+    aspect-ratio: 6 / 1;
+    width: 100%;
+    min-height: 110px;
+    border: 1px solid var(--hibank-border);
+    border-radius: var(--radius-lg);
+    background: var(--hibank-surface);
+    overflow: hidden;
+  }
+  .hp-banner-slide {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: zoom-in;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.5s ease, visibility 0.5s;
+  }
+  .hp-banner-slide.active { opacity: 1; visibility: visible; }
+  .hp-banner-slide img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .hp-banner-dots {
+    position: absolute;
+    left: 50%;
+    bottom: 8px;
+    transform: translateX(-50%);
+    display: flex;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: rgba(1, 60, 67, 0.62);
+  }
+  .hp-banner-dot { padding: 8px 5px; border: none; background: none; cursor: pointer; }
+  .hp-banner-dot::before {
+    content: '';
+    display: block;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.55);
+    transition: width 0.2s ease, background 0.2s ease;
+  }
+  .hp-banner-dot.active::before { width: 20px; background: #FFFFFF; }
+  .hp-banner-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 100%;
+    padding: 12px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--hibank-ink-muted);
+  }
+  .hp-banner-loading { height: 100%; background: var(--hibank-surface-alt); }
+  .hp-banner-full { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; }
+
+  /* Kelola banner */
+  .hp-slot { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hibank-border); }
+  .hp-slot:last-child { border-bottom: none; }
+  .hp-slot-thumb {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 128px;
+    height: 60px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: var(--hibank-surface-alt);
+    font-size: 12px;
+    color: var(--hibank-ink-muted);
+    overflow: hidden;
+  }
+  .hp-slot-thumb img { width: 100%; height: 100%; object-fit: contain; }
+  .hp-slot-main { flex: 1; min-width: 0; }
+  .hp-slot-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+  /* Sapaan */
+  .hp-home-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    padding: 15px 20px;
+    border-radius: var(--radius-lg);
+    background: linear-gradient(100deg, var(--hibank-teal-nav), #047F8C);
+    color: #FFFFFF;
+  }
+  .hp-home-hero h1 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+  .hp-home-user { color: #FFC3A8; }
+  .hp-home-date { font-size: 13px; color: rgba(255, 255, 255, 0.9); }
+  .hp-home-hero .hp-home-manage {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 8px;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: #FFFFFF;
+    cursor: pointer;
+  }
+  .hp-home-hero .hp-home-manage:hover { background: rgba(255, 255, 255, 0.14); }
+  .hp-home-side { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+
+  /* Menu */
+  .hp-home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: 12px; }
+  .hp-home-grid.small { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+  .hp-home-card {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    padding: 14px;
+    border: 1px solid var(--hibank-border);
+    border-radius: var(--radius-lg);
+    background: var(--hibank-surface);
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  }
+  .hp-home-card:hover { border-color: var(--hp-accent); box-shadow: var(--shadow-md); transform: translateY(-2px); }
+  .hp-home-card-main { display: flex; align-items: center; gap: 11px; }
+  .hp-home-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    background: var(--hibank-surface-alt);
+    background: color-mix(in srgb, var(--hp-accent) 13%, transparent);
+    color: var(--hp-accent);
+  }
+  .hp-home-title {
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 14.5px;
+    font-weight: 700;
+    text-align: left;
+    color: var(--hibank-ink);
+    cursor: pointer;
+  }
+  .hp-home-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.4; color: var(--hibank-ink-muted); }
+  .hp-home-links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .hp-home-link {
+    padding: 5px 9px;
+    border: 1px solid var(--hibank-border);
+    border-radius: 8px;
+    background: var(--hibank-surface-alt);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--hibank-ink);
+    cursor: pointer;
+  }
+  .hp-home-link:hover { border-color: var(--hp-accent); color: var(--hp-accent); }
+  .hp-home-more { border-style: dashed; background: none; color: var(--hibank-ink-muted); }
+  .hp-home-title:focus-visible,
+  .hp-home-link:focus-visible,
+  .hp-home-manage:focus-visible,
+  .hp-banner-dot:focus-visible { outline: 2px solid var(--hibank-orange); outline-offset: 2px; }
+  .hp-banner-slide:focus-visible { outline: 2px solid var(--hibank-orange); outline-offset: -3px; }
+
+  @media (max-width: 640px) {
+    .hp-home-hero { padding: 13px 15px; }
+    .hp-home-hero h1 { font-size: 18px; }
+    .hp-slot { align-items: flex-start; }
+    .hp-slot-thumb { width: 84px; height: 48px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hp-banner-slide, .hp-home-card { transition: none; }
+    .hp-home-card:hover { transform: none; }
+  }
+</style>
+
+<script>
+  /**
+   * Module_Home_MainPageView.html
+   * HiPortal — PT Bank Hibank Indonesia
+   *
+   * Main Page setelah login: carousel gambar, sapaan sesuai jam, dan card menu.
+   * Card dibuat dari navigation yang dikirim server untuk user tersebut, yaitu menu yang
+   * diatur Admin di User Management. Hak akses tetap diperiksa server di setiap halaman.
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, GasRpcClient, IconRegistry, modules } = HiPortal.core;
+
+    if (!IconRegistry.PATHS.home) {
+      IconRegistry.PATHS.home = '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>';
+    }
+    if (!IconRegistry.PATHS.image) {
+      IconRegistry.PATHS.image = '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>';
+    }
+
+    const SLOT_COUNT = 3;
+    const SLIDE_MS = 6000;
+    const LINKS_SHOWN = 3;
+    const MAX_GIF_BYTES = 2 * 1024 * 1024;
+    const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+    const DESKRIPSI = {
+      ADMIN: 'Kelola user, hak akses, dan audit log.',
+      EXECUTIVE: 'Ringkasan seluruh dashboard AML.',
+      RISK_RATING: 'Sebaran tingkat risiko nasabah.',
+      KORESPONDENSI: 'Surat masuk, balasan, dan nomor memo.',
+      PENGKINIAN_DATA: 'Target dan progres pengkinian per cabang.',
+      ADVISORY: 'Kajian dan due diligence.',
+      TUNDA: 'Penundaan transaksi dan berita acara.',
+      LTKT: 'Laporan transaksi keuangan tunai.',
+      LTKL: 'Laporan transaksi keuangan luar negeri.'
+    };
+
+    /** Memakai jam perangkat user, sehingga cabang WITA mendapat sapaan sesuai waktu setempat. */
+    function getSapaan(date) {
+      const jam = date.getHours();
+      if (jam >= 4 && jam < 11) return 'Selamat Pagi';
+      if (jam >= 11 && jam < 15) return 'Selamat Siang';
+      if (jam >= 15 && jam < 18) return 'Selamat Sore';
+      return 'Selamat Malam';
+    }
+
+    function readAsDataUrl(file) {
+      return new Promise(function (resolve, reject) {
+        const reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result)); };
+        reader.onerror = function () { reject(new Error('File gambar tidak dapat dibaca.')); };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    /** GIF dikirim apa adanya supaya tetap bergerak; gambar lain diperkecil agar halaman tetap ringan. */
+    async function prepareImage(file) {
+      if (IMAGE_TYPES.indexOf(file.type) === -1) throw new Error('Format harus JPG, PNG, WEBP, atau GIF.');
+      if (file.type === 'image/gif') {
+        if (file.size > MAX_GIF_BYTES) throw new Error('Ukuran GIF maksimal 2 MB.');
+        return readAsDataUrl(file);
+      }
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        img.src = url;
+        try { await img.decode(); } catch (e) { throw new Error('File gambar tidak dapat dibaca.'); }
+        const scale = Math.min(1, 1600 / img.naturalWidth, 1600 / img.naturalHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const g = canvas.getContext('2d');
+        g.fillStyle = '#FFFFFF';
+        g.fillRect(0, 0, canvas.width, canvas.height);
+        g.drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', 0.86);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    class HomeCarousel {
+      constructor(ctx, root, manageBtn) {
+        this.ctx = ctx;
+        this.root = root;
+        this.manageBtn = manageBtn;
+        this.isAdmin = Boolean(ctx.user && ctx.user.isAdmin);
+        this.index = 0;
+        this.timer = null;
+        this.paused = false;
+        const self = this;
+        root.addEventListener('mouseenter', function () { self.paused = true; });
+        root.addEventListener('mouseleave', function () { self.paused = false; });
+        if (manageBtn) manageBtn.addEventListener('click', function () { self.openManager(); });
+      }
+
+      async load(force) {
+        if (force) HomeCarousel.slides = null;
+        if (HomeCarousel.slides) { this.render(); return; }
+        this.root.innerHTML = '<div class="hp-banner-loading"></div>';
+        try {
+          const res = await GasRpcClient.call('apiHomeListBanners', this.ctx.token);
+          if (!res || !res.ok) throw new Error((res && res.message) || 'Gagal memuat banner.');
+          HomeCarousel.slides = res.slides;
+        } catch (e) {
+          // Banner hanya pelengkap: kegagalannya tidak boleh mengganggu menu.
+          this.root.classList.add('hidden');
+          return;
+        }
+        if (this.root.isConnected) this.render();
+      }
+
+      render() {
+        const self = this, esc = DomHelper.escapeHtml;
+        const slides = HomeCarousel.slides || [];
+        this.stop();
+        this.root.classList.toggle('hidden', !slides.length && !this.isAdmin);
+        if (!slides.length) {
+          this.root.innerHTML = this.isAdmin
+            ? '<div class="hp-banner-empty"><span>Belum ada gambar campaign atau berita. Hanya Admin yang melihat kotak ini.</span>' +
+              '<button type="button" class="btn-secondary">' + IconRegistry.svg('image', 'icon-sm') + '<span>Tambah gambar</span></button></div>'
+            : '';
+          const add = this.root.querySelector('button');
+          if (add) add.addEventListener('click', function () { self.openManager(); });
+          return;
+        }
+        this.root.innerHTML = slides.map(function (s, i) {
+          const name = s.title || 'Informasi ' + (i + 1);
+          return '<button type="button" class="hp-banner-slide" title="Klik untuk memperbesar" aria-label="Perbesar: ' + esc(name) + '"><img src="' + esc(s.src) + '" alt="' + esc(name) + '" /></button>';
+        }).join('') + (slides.length > 1
+          ? '<div class="hp-banner-dots">' + slides.map(function (s, i) {
+              return '<button type="button" class="hp-banner-dot" aria-label="Tampilkan gambar ' + (i + 1) + ' dari ' + slides.length + '"></button>';
+            }).join('') + '</div>'
+          : '');
+        this.root.querySelectorAll('.hp-banner-slide').forEach(function (el, i) {
+          el.addEventListener('click', function () { self.openFull(slides[i], i); });
+        });
+        this.root.querySelectorAll('.hp-banner-dot').forEach(function (el, i) {
+          el.addEventListener('click', function () { self.show(i); self.start(); });
+        });
+        this.show(Math.min(this.index, slides.length - 1));
+        this.start();
+      }
+
+      show(i) {
+        this.index = i;
+        this.root.querySelectorAll('.hp-banner-slide').forEach(function (el, n) { el.classList.toggle('active', n === i); });
+        this.root.querySelectorAll('.hp-banner-dot').forEach(function (el, n) {
+          el.classList.toggle('active', n === i);
+          el.setAttribute('aria-current', n === i ? 'true' : 'false');
+        });
+      }
+
+      start() {
+        const self = this, total = (HomeCarousel.slides || []).length;
+        this.stop();
+        if (total < 2 || (global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+        this.timer = setInterval(function () {
+          if (self.paused || document.hidden || self.root.querySelector(':focus-visible')) return;
+          self.show((self.index + 1) % total);
+        }, SLIDE_MS);
+      }
+
+      stop() { clearInterval(this.timer); this.timer = null; }
+
+      openFull(slide, i) {
+        const esc = DomHelper.escapeHtml, name = slide.title || 'Informasi ' + (i + 1);
+        this.ctx.openModal({
+          icon: 'image', title: name, wide: true, scrollable: true,
+          bodyHtml: '<img class="hp-banner-full" src="' + esc(slide.src) + '" alt="' + esc(name) + '" />'
+        });
+      }
+
+      openManager() {
+        const self = this, ctx = this.ctx, esc = DomHelper.escapeHtml;
+        const slides = HomeCarousel.slides || [];
+        const rows = [];
+        for (let i = 0; i < SLOT_COUNT; i++) {
+          const s = slides.find(function (x) { return x.slot === i; });
+          rows.push('<div class="hp-slot" data-slot="' + i + '"><div class="hp-slot-thumb">' + (s ? '<img src="' + esc(s.src) + '" alt="" />' : 'Kosong') + '</div>' +
+            '<div class="hp-slot-main"><input type="text" class="form-input" maxlength="80" aria-label="Judul slide ' + (i + 1) + '" placeholder="Judul slide ' + (i + 1) + ' (opsional)" value="' + esc(s ? s.title : '') + '" />' +
+            '<div class="hp-slot-actions"><button type="button" class="btn-secondary" data-act="pick"><span>' + (s ? 'Ganti gambar' : 'Pilih gambar') + '</span></button>' +
+            (s ? '<button type="button" class="btn-secondary" data-act="remove"><span>Hapus</span></button>' : '') + '</div></div></div>');
+        }
+        ctx.openModal({
+          icon: 'image', title: 'Kelola Banner', scrollable: true,
+          bodyHtml: '<p class="form-hint" style="margin:0;">Format JPG, PNG, WEBP, atau GIF (GIF maksimal 2 MB). Ukuran yang pas: 1600 × 266 piksel. Gambar terlihat oleh semua user portal, jadi jangan memuat data nasabah.</p>' +
+            '<div class="form-alert hidden" data-banner-error></div>' + rows.join('') +
+            '<input type="file" accept=".jpg,.jpeg,.png,.webp,.gif" class="hidden" data-banner-file />',
+          onMount: function (body) {
+            const fileEl = body.querySelector('[data-banner-file]'), errEl = body.querySelector('[data-banner-error]');
+            let slot = 0;
+            const run = async function (label, job) {
+              const buttons = body.querySelectorAll('button');
+              errEl.classList.add('hidden');
+              buttons.forEach(function (b) { b.disabled = true; });
+              const btn = body.querySelector('[data-slot="' + slot + '"] [data-act="pick"] span');
+              const old = btn.textContent;
+              btn.textContent = label;
+              try {
+                const res = await job();
+                if (!res || !res.ok) throw new Error((res && res.message) || 'Gagal menyimpan banner.');
+                ctx.showToast(res.message);
+                await self.load(true);
+                if (body.isConnected && body.querySelector('[data-banner-file]') === fileEl) self.openManager();
+              } catch (e) {
+                btn.textContent = old;
+                buttons.forEach(function (b) { b.disabled = false; });
+                errEl.textContent = e.message;
+                errEl.classList.remove('hidden');
+              }
+            };
+            body.querySelectorAll('[data-act]').forEach(function (b) {
+              b.addEventListener('click', function () {
+                slot = Number(b.closest('[data-slot]').getAttribute('data-slot'));
+                if (b.getAttribute('data-act') === 'pick') { fileEl.click(); return; }
+                if (b.getAttribute('data-sure')) { run('Menghapus…', function () { return GasRpcClient.call('apiHomeRemoveBanner', ctx.token, slot); }); return; }
+                b.setAttribute('data-sure', '1');
+                b.querySelector('span').textContent = 'Yakin hapus?';
+              });
+            });
+            fileEl.addEventListener('change', function () {
+              const file = fileEl.files && fileEl.files[0];
+              fileEl.value = '';
+              if (!file) return;
+              const title = body.querySelector('[data-slot="' + slot + '"] input').value.trim();
+              run('Mengunggah…', async function () {
+                const dataUrl = await prepareImage(file);
+                return GasRpcClient.call('apiHomeSaveBanner', ctx.token, { slot: slot, title: title, base64: dataUrl.slice(dataUrl.indexOf(',') + 1) });
+              });
+            });
+          }
+        });
+      }
+    }
+    HomeCarousel.slides = null;
+
+    class MainHomeView {
+      mount(ctx) {
+        const esc = DomHelper.escapeHtml;
+        const user = ctx.user || {};
+        const catalog = ctx.assignmentsCatalog || [];
+        const groups = ((HiPortal.app && HiPortal.app.navigation) || []).filter(function (g) {
+          return g.groupType !== 'HOME' && g.items && g.items.length;
+        });
+
+        const cards = groups.map(function (g, gi) {
+          const key = g.assignmentId || g.featureId || g.groupType || '';
+          const def = catalog.find(function (a) { return a.id === g.assignmentId; });
+          const icon = key === 'ADMIN' ? 'users' : (key === 'EXECUTIVE' ? 'bar-chart-2' : ((def && def.icon) || g.items[0].icon));
+          const desc = DESKRIPSI[key] || (def && def.description) || '';
+          // Sisa menu baru disembunyikan bila memang lebih dari satu, supaya tombol "lainnya" tidak percuma.
+          const shown = g.items.length > LINKS_SHOWN + 1 ? LINKS_SHOWN : g.items.length;
+          return '<article class="hp-home-card" data-home-group="' + gi + '" style="--hp-accent:var(--feat-' + esc(key) + ', var(--hibank-teal));">' +
+            '<div class="hp-home-card-main"><span class="hp-home-icon">' + IconRegistry.svg(icon) + '</span>' +
+            '<div><button type="button" class="hp-home-title">' + esc(g.title) + '</button>' +
+            '<p class="hp-home-desc">' + esc(desc) + '</p></div></div>' +
+            (g.items.length > 1
+              ? '<div class="hp-home-links">' + g.items.map(function (it, ii) {
+                  return '<button type="button" class="hp-home-link' + (ii >= shown ? ' hidden' : '') + '" data-home-item="' + ii + '">' + esc(it.label) + '</button>';
+                }).join('') + (shown < g.items.length ? '<button type="button" class="hp-home-link hp-home-more" data-home-more>+' + (g.items.length - shown) + ' lainnya</button>' : '') + '</div>'
+              : '') +
+            '</article>';
+        });
+        // Menu tanpa submenu dikelompokkan sendiri supaya tinggi card dalam satu baris seragam.
+        const gridHtml = function (isMulti, cls) {
+          const html = cards.filter(function (c, gi) { return (groups[gi].items.length > 1) === isMulti; }).join('');
+          return html ? '<div class="hp-home-grid' + cls + '">' + html + '</div>' : '';
+        };
+
+        ctx.container.innerHTML =
+          '<div class="hp-home">' +
+          '<section class="hp-banner" aria-label="Campaign dan berita AML"></section>' +
+          '<section class="hp-home-hero"><h1>Hi, <span data-home-sapaan></span> ' +
+          '<span class="hp-home-user">@' + esc(user.username || user.fullName || 'user') + '</span></h1>' +
+          '<div class="hp-home-side"><span class="hp-home-date" data-home-date></span>' +
+          (user.isAdmin ? '<button type="button" class="hp-home-manage">' + IconRegistry.svg('image', 'icon-sm') + '<span>Kelola Banner</span></button>' : '') +
+          '</div></section>' +
+          gridHtml(true, '') + gridHtml(false, ' small') + '</div>';
+
+        ctx.container.querySelectorAll('.hp-home-card').forEach(function (card) {
+          card.addEventListener('click', function (evt) {
+            const more = evt.target.closest('[data-home-more]');
+            if (more) {
+              const first = card.querySelector('.hp-home-link.hidden');
+              card.querySelectorAll('.hp-home-link.hidden').forEach(function (el) { el.classList.remove('hidden'); });
+              more.remove();
+              if (first) first.focus();
+              return;
+            }
+            const group = groups[Number(card.getAttribute('data-home-group'))];
+            const link = evt.target.closest('[data-home-item]');
+            const item = group.items[link ? Number(link.getAttribute('data-home-item')) : 0];
+            ctx.navigateToRoute(item.routeId, item.id, item.anchorId || null);
+          });
+        });
+
+        // Halaman yang dibiarkan terbuka tetap menampilkan sapaan dan tanggal yang sesuai.
+        const sapaanEl = ctx.container.querySelector('[data-home-sapaan]'), dateEl = ctx.container.querySelector('[data-home-date]');
+        const tick = function () {
+          const now = new Date();
+          sapaanEl.textContent = getSapaan(now);
+          dateEl.textContent = now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        };
+        tick();
+        const timer = setInterval(tick, 60000);
+
+        const carousel = new HomeCarousel(ctx, ctx.container.querySelector('.hp-banner'), ctx.container.querySelector('.hp-home-manage'));
+        carousel.load(false);
+        ctx.registerCleanup(function () { clearInterval(timer); carousel.stop(); });
+      }
+    }
+
+    const mainHomeView = new MainHomeView();
+    HiPortal.views.mainHome = mainHomeView;
+    modules.register('main-home', function (ctx) { mainHomeView.mount(ctx); });
+  })(window);
+</script>
