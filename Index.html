@@ -351,26 +351,9 @@
     <!-- Core OOP Client Framework (Strict Dependency Order) -->
     <?!= include('Client_Core_BaseFrameworkAndUtilities'); ?>
     <?!= include('Client_Core_ReusableChartComponents'); ?>
-    <?!= include('Client_Admin_UserManagementStoreAndView'); ?>
 
     <!-- Assignment Modules (Attach new assignments here!) -->
     <?!= include('Module_Home_MainPageView'); ?>
-    <?!= include('Module_Korespondensi_ClientStoreAndAnalyticsEngine'); ?>
-    <?!= include('Module_Korespondensi_DashboardAndExecutiveView'); ?>
-    <?!= include('Module_Korespondensi_PdfAutofill'); ?>
-    <?!= include('Module_Korespondensi_MakerWorkpagesView'); ?>
-    <?!= include('Module_Korespondensi_ReviewerQueueAndModalView'); ?>
-    <?!= include('Module_Pengkinian_ClientStoreAndAnalyticsEngine'); ?>
-    <?!= include('Module_Pengkinian_DashboardAndExecutiveView'); ?>
-    <?!= include('Module_Pengkinian_WorkpaperAndModalsView'); ?>
-    <?!= include('Module_Tunda_ClientStoreAndAnalyticsEngine'); ?>
-    <?!= include('Module_Tunda_DashboardAndExecutiveView'); ?>
-    <?!= include('Module_Tunda_OperationalToolsView'); ?>
-    <?!= include('Module_Tunda_AgingDanEditorView'); ?>
-    <?!= include('Module_RegReports_ClientStoreAndAnalyticsEngine'); ?>
-    <?!= include('Module_RegReports_DashboardsAndExecutiveView'); ?>
-    <?!= include('Module_Advisory_ClientStoreAndAnalyticsEngine'); ?>
-    <?!= include('Module_Advisory_DashboardAndWorkpagesView'); ?>
 
     <!-- Portal Shell Router & Bootstrapping Controller (Loads last so all stores/views are registered) -->
     <?!= include('Client_Core_PortalAppRouterAndShellController'); ?>

@@ -1,0 +1,189 @@
+<script>
+  /**
+   * Module_Tunda_LogCabangView.html
+   * HiPortal — PT Bank Hibank Indonesia
+   *
+   * Halaman Kantor Cabang: Input BA Penundaan, dan Riwayat Log Cabang (juga dipakai tim AML).
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, GasRpcClient } = HiPortal.core;
+    const esc = DomHelper.escapeHtml;
+    const icon = function (n) { return IconRegistry.svg(n, 'icon-sm'); };
+    const rupiah = function (n) { return 'Rp ' + Math.round(Number(n) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.'); };
+    const memuat = function (t) { return '<div class="shell-card" style="display:flex;align-items:center;gap:12px;"><div class="spinner"></div><span>' + t + '</span></div>'; };
+    const waktu = function (s) { const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?/.exec(s || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] + (m[4] ? ' ' + m[4] : '') : s || '—'; };
+    const idBaru = function () { return global.crypto && global.crypto.randomUUID ? global.crypto.randomUUID() : 'LC-' + Date.now() + '-' + Math.random().toString(36).slice(2, 12); };
+
+    /** Memanggil server; kegagalan jaringan dikembalikan sebagai { ok:false } agar tombol selalu kembali aktif. */
+    async function panggil(nama) {
+      try { return (await GasRpcClient.call.apply(GasRpcClient, arguments)) || { ok: false, message: 'Server tidak menjawab.' }; } catch (e) { return { ok: false, message: e.message || 'Koneksi terputus.' }; }
+    }
+
+    async function unduhBa(ctx, id, tombol) {
+      tombol.disabled = true;
+      const r = await panggil('apiTundaCabangUnduhBa', ctx.token, id);
+      tombol.disabled = false;
+      if (!r.ok) { ctx.showToast(r.message, true); return; }
+      const biner = global.atob(r.base64), b = new Uint8Array(biner.length);
+      for (let i = 0; i < biner.length; i++) b[i] = biner.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([b], { type: 'application/pdf' })), a = document.createElement('a');
+      a.href = url; a.download = /\.pdf$/i.test(r.nama) ? r.nama : r.nama + '.pdf';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 400);
+    }
+
+    /* ==================== INPUT BA PENUNDAAN ==================== */
+    const PETUGAS = [['manager', 'Nama Manager', 1], ['jabatanManager', 'Jabatan Manager'], ['zona', 'Zona Waktu'], ['cs', 'Nama CS (saksi)', 1], ['jabatanCs', 'Jabatan CS'], ['alamatCs', 'Alamat CS'], ['alamatKantor', 'Alamat Kantor', 0, 'tf-lebar']];
+    const NASABAH = [['nama', 'Nama Nasabah', 1], ['tempatLahir', 'Tempat Lahir'], ['tglLahir', 'Tanggal Lahir'], ['pekerjaan', 'Pekerjaan'], ['alamatNasabah', 'Alamat Nasabah', 0, 'tf-dua']];
+
+    class FormCabangView {
+      async mount(ctx) {
+        const root = ctx.container;
+        root.innerHTML = memuat('Memuat form…');
+        const awal = await panggil('apiTundaCabangForm', ctx.token);
+        if (!root.isConnected) return;
+        if (!awal.ok) { root.innerHTML = '<div class="shell-card">' + esc(awal.message) + '</div>'; return; }
+        this.isiForm(ctx, awal);
+      }
+
+      isiForm(ctx, awal) {
+        const root = ctx.container;
+        let id = idBaru();
+        const input = function (k) {
+          return '<div class="form-group ' + (k[3] || '') + '"><label class="form-label" for="tf_' + k[0] + '">' + k[1] + (k[2] ? ' *' : '') + '</label>' +
+            (k[0] === 'zona' ? '<select class="form-select" id="tf_zona" data-k="zona"><option>WIB</option><option>WITA</option><option>WIT</option></select>' : '<input class="form-input" id="tf_' + k[0] + '" data-k="' + k[0] + '" maxlength="300" autocomplete="off"' + (k[2] ? ' required' : '') + ' />') + '</div>';
+        };
+        const kartu = function (ikon, judul, isi) { return '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + icon(ikon) + '<span>' + judul + '</span></div></div><div class="slot-card-body">' + isi + '</div></section>'; };
+
+        root.innerHTML = '<div class="page-header-row"><div class="page-title-block"><h1>Input BA Penundaan</h1><p>Lengkapi data, lalu Berita Acara dibuat otomatis dalam bentuk PDF.</p></div></div>' +
+          (awal.catatan ? '<div class="info-callout" style="margin-bottom:12px;">' + esc(awal.catatan) + '</div>' : '') +
+          '<form class="tf-form" novalidate>' +
+          kartu('building', 'Kantor Cabang', '<div class="tf-grid"><div class="form-group"><label class="form-label" for="tf_cabang">Kantor Cabang *</label><select class="form-select" id="tf_cabang" data-k="cabang"' + (awal.terkunci ? ' disabled' : '') + '>' +
+            (awal.terkunci ? '' : '<option value="">Pilih cabang</option>') + awal.pilihanCabang.map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('') + '</select></div>' +
+            '<div class="form-group"><label class="form-label" for="tf_noSurat">Nomor Surat BA *</label><input class="form-input" id="tf_noSurat" data-k="noSurat" maxlength="120" autocomplete="off" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="tf_tglTunda">Tanggal &amp; Jam Tunda *</label><input type="datetime-local" class="form-input" id="tf_tglTunda" data-k="tglTunda" required /></div>' + PETUGAS.map(input).join('') + '</div>') +
+          kartu('user', 'Nasabah', '<div class="tf-grid"><div class="form-group"><label class="form-label" for="tf_cif">No CIF *</label><div class="tf-cif"><input class="form-input" id="tf_cif" data-k="cif" inputmode="numeric" maxlength="20" autocomplete="off" required /><button type="button" class="btn-secondary" data-aksi="cif">' + icon('search') + '<span>Cari</span></button></div></div>' + NASABAH.map(input).join('') + '</div>') +
+          kartu('banknote', 'Transaksi', '<div class="tf-grid"><div class="form-group"><label class="form-label" for="tf_norek">No Rekening *</label><input class="form-input" id="tf_norek" data-k="norek" inputmode="numeric" maxlength="20" autocomplete="off" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="tf_nominal">Nilai Nominal (Rp)</label><input class="form-input" id="tf_nominal" data-k="nominal" inputmode="numeric" maxlength="22" autocomplete="off" /></div>' +
+            '<div class="form-group"><label class="form-label" for="tf_jenis">Jenis Transaksi</label><input class="form-input" id="tf_jenis" data-k="jenis" value="Saldo Rekening" maxlength="120" /></div>' +
+            '<div class="form-group tf-lebar"><label class="form-label" for="tf_info">Informasi Lain</label><input class="form-input" id="tf_info" data-k="info" value="Pemblokiran Debit &amp; Kredit" maxlength="300" /></div>' +
+            '<div class="tf-lebar"><div class="form-label">Pertimbangan penundaan</div>' + Object.keys(awal.pertimbangan).map(function (k) { return '<label class="tf-cek"><input type="checkbox" data-p="' + k + '" checked /><span>' + esc(awal.pertimbangan[k]) + '</span></label>'; }).join('') + '</div></div>') +
+          '<div class="tf-kaki"><span class="tf-status" role="status"></span><button type="button" class="btn-secondary" data-aksi="kosong">Kosongkan</button><button type="submit" class="btn-primary">' + icon('file-plus') + '<span>Simpan &amp; Buat BA</span></button></div></form>';
+
+        const el = function (k) { return root.querySelector('[data-k="' + k + '"]'); };
+        const status = function (t) { root.querySelector('.tf-status').textContent = t; };
+        const isi = function (d) { Object.keys(d).forEach(function (k) { const e = el(k); if (e && k !== 'cabang') e.value = d[k]; }); };
+        const pakaiMaster = function () {
+          const m = awal.master.filter(function (x) { return x.cabang.toLowerCase().replace(/[^a-z0-9]/g, '') === el('cabang').value.toLowerCase().replace(/[^a-z0-9]/g, ''); })[0];
+          isi(m || { manager: '', jabatanManager: 'Operation Manager', cs: '', jabatanCs: 'Customer Service', alamatCs: '', alamatKantor: '', zona: 'WIB' });
+        };
+        const sekarang = function () { const d = new Date(); el('tglTunda').value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+        pakaiMaster(); sekarang();
+        el('cabang').addEventListener('change', pakaiMaster);
+        el('nominal').addEventListener('input', function (e) { e.target.value = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); });
+
+        const btnCif = root.querySelector('[data-aksi="cif"]');
+        const cariCif = async function () {
+          if (btnCif.disabled) return;
+          btnCif.disabled = true; status('Mencari CIF…');
+          const r = await panggil('apiTundaCabangCif', ctx.token, el('cif').value);
+          btnCif.disabled = false; status('');
+          if (r.ok) { isi(r.data); ctx.showToast('Data nasabah terisi.'); el('norek').focus(); } else ctx.showToast(r.message, true);
+        };
+        btnCif.addEventListener('click', cariCif);
+        el('cif').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); cariCif(); } });
+
+        const kosongkan = function () {
+          ['noSurat', 'cif', 'norek', 'nominal'].concat(NASABAH.map(function (n) { return n[0]; })).forEach(function (k) { el(k).value = ''; });
+          id = idBaru(); sekarang();
+        };
+        root.querySelector('[data-aksi="kosong"]').addEventListener('click', kosongkan);
+
+        root.querySelector('form').addEventListener('submit', async function (e) {
+          e.preventDefault();
+          const salah = Array.prototype.filter.call(root.querySelectorAll('[required]'), function (x) { return !x.value.trim(); })[0];
+          if (salah || !el('cabang').value) { (salah || el('cabang')).focus(); ctx.showToast('Lengkapi kolom bertanda *.', true); return; }
+          const d = { id: id, pertimbangan: Array.prototype.map.call(root.querySelectorAll('[data-p]:checked'), function (c) { return c.getAttribute('data-p'); }).join('') };
+          root.querySelectorAll('[data-k]').forEach(function (x) { d[x.getAttribute('data-k')] = x.value; });
+          d.tglTunda = d.tglTunda.replace('T', ' ').slice(0, 16);
+          const btn = root.querySelector('[type="submit"]');
+          btn.disabled = true; status('Menyimpan dan membuat Berita Acara…');
+          const r = await panggil('apiTundaCabangSimpan', ctx.token, d);
+          btn.disabled = false; status('');
+          if (!r.ok) { ctx.showToast(r.message, true); return; } // id tidak berubah, jadi mencoba lagi tidak membuat baris ganda
+          kosongkan();
+          ctx.openModal({
+            icon: r.baGagal ? 'alert-circle' : 'check-circle', title: r.baGagal ? 'Data tersimpan, BA belum jadi' : 'Berita Acara selesai',
+            bodyHtml: '<p style="margin:0 0 6px;"><strong>' + esc(r.item.noSurat) + '</strong> · ' + esc(r.item.nama) + '</p><p style="margin:0;">' + esc(r.message) + '</p>',
+            footerHtml: '<button type="button" class="btn-secondary" data-m="riwayat">Lihat Riwayat</button>' + (r.item.adaBa ? '<button type="button" class="btn-primary" data-m="unduh">' + icon('download') + '<span>Unduh PDF</span></button>' : ''),
+            onMount: function (body, footer) {
+              footer.querySelector('[data-m="riwayat"]').addEventListener('click', function () { ctx.closeModal(); ctx.navigateToRoute('assign-TUNDA-log-cabang', 'assign-TUNDA-log-cabang'); });
+              const u = footer.querySelector('[data-m="unduh"]');
+              if (u) u.addEventListener('click', function () { unduhBa(ctx, r.item.id, u); });
+            }
+          });
+        });
+      }
+    }
+
+    /* ==================== RIWAYAT LOG CABANG ==================== */
+    class RiwayatCabangView {
+      async mount(ctx) {
+        const root = ctx.container, st = { cari: '', cabang: '', status: '', hal: 1 }, PER = 15;
+        root.innerHTML = memuat('Memuat riwayat…');
+        let data = await panggil('apiTundaCabangRiwayat', ctx.token);
+        if (!root.isConnected) return;
+        if (!data.ok) { root.innerHTML = '<div class="shell-card">' + esc(data.message) + '</div>'; return; }
+
+        const saring = function () {
+          const q = st.cari.toLowerCase();
+          return data.items.filter(function (r) {
+            return (!st.cabang || r.cabang === st.cabang) && (!st.status || (st.status === 'ada') === Boolean(r.adaBa || r.linkLama)) && (!q || [r.noSurat, r.nama, r.cif, r.norek, r.cabang].join(' ').toLowerCase().indexOf(q) !== -1);
+          });
+        };
+        const cabang = Array.from(new Set(data.items.map(function (r) { return r.cabang; }))).sort();
+        root.innerHTML = '<div class="page-header-row"><div class="page-title-block"><h1>Riwayat Log Cabang</h1><p>' + (data.cabang ? 'Penundaan yang dicatat ' + esc(data.cabang) + '.' : 'Penundaan yang dicatat semua Kantor Cabang.') + (data.total > data.items.length ? ' Menampilkan ' + data.items.length + ' data terbaru dari ' + data.total + '.' : '') + '</p></div>' +
+          '<button type="button" class="topbar-icon-btn" data-aksi="muat" title="Muat ulang data" aria-label="Muat ulang data">' + icon('refresh-cw') + '</button></div>' +
+          '<div class="um-toolbar td-filter"><div class="um-search-wrap"><span class="input-icon-left">' + icon('search') + '</span><input class="form-input with-left-icon" data-f="cari" placeholder="Cari nomor surat, nama, CIF, norek" aria-label="Cari" /></div>' +
+          (data.cabang ? '' : '<select class="form-select" data-f="cabang" aria-label="Kantor Cabang"><option value="">Semua Cabang</option>' + cabang.map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('') + '</select>') +
+          '<select class="form-select" data-f="status" aria-label="Status BA"><option value="">Semua status BA</option><option value="ada">BA tersedia</option><option value="belum">BA belum dibuat</option></select></div>' +
+          '<div class="slot-card"><div class="shell-table-wrap"><table class="shell-table tf-tabel"><thead><tr><th>Nomor Surat</th>' + (data.cabang ? '' : '<th>Cabang</th>') + '<th>Nasabah</th><th>No Rekening</th><th class="td-num">Nominal</th><th>Waktu Tunda</th><th>Berita Acara</th></tr></thead><tbody></tbody></table></div><div class="exec-pager-bar"></div></div>';
+
+        const isi = function () {
+          const list = saring(), hal = Math.max(1, Math.ceil(list.length / PER));
+          st.hal = Math.min(st.hal, hal);
+          root.querySelector('tbody').innerHTML = list.slice((st.hal - 1) * PER, st.hal * PER).map(function (r) {
+            const ba = r.adaBa ? '<button type="button" class="td-link" data-unduh="' + esc(r.id) + '">Unduh PDF</button>' + (r.docUrl ? ' · <a class="td-link" href="' + esc(r.docUrl) + '" target="_blank" rel="noopener">Buka Google Docs</a>' : '')
+              : /^https:\/\//.test(r.linkLama) ? '<a class="td-link" href="' + esc(r.linkLama) + '" target="_blank" rel="noopener">Buka berkas lama</a>'
+                : r.bolehBuat ? '<button type="button" class="btn-secondary td-pager-btn" data-buat="' + esc(r.id) + '">Buat BA</button>' : '<span class="td-kosong">Belum dibuat</span>';
+            return '<tr><td><strong>' + esc(r.noSurat) + '</strong><div class="tf-kecil">Diinput ' + esc(waktu(r.waktuInput)) + (r.oleh ? ' · ' + esc(r.oleh) : '') + '</div></td>' + (data.cabang ? '' : '<td>' + esc(r.cabang) + '</td>') +
+              '<td>' + esc(r.nama) + '<div class="tf-kecil td-mono">CIF ' + esc(r.cif) + '</div></td><td class="td-mono">' + esc(r.norek) + '</td><td class="td-num">' + esc(rupiah(r.nominal)) + '</td><td class="td-tgl">' + esc(waktu(r.tglTunda)) + ' ' + esc(r.zona) + '</td><td>' + ba + '</td></tr>';
+          }).join('') || '<tr><td colspan="7" class="shell-table-empty">' + (data.items.length ? 'Tidak ada data yang cocok dengan pencarian.' : 'Belum ada penundaan yang dicatat.') + '</td></tr>';
+          root.querySelector('.exec-pager-bar').innerHTML = '<span>' + list.length + ' data · halaman ' + st.hal + ' dari ' + hal + '</span><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary td-pager-btn" data-hal="-1"' + (st.hal <= 1 ? ' disabled' : '') + '>Sebelumnya</button><button type="button" class="btn-secondary td-pager-btn" data-hal="1"' + (st.hal >= hal ? ' disabled' : '') + '>Berikutnya</button></div>';
+        };
+        isi();
+
+        root.querySelectorAll('[data-f]').forEach(function (e) { e.addEventListener(e.tagName === 'INPUT' ? 'input' : 'change', function () { st[e.getAttribute('data-f')] = e.value.trim(); st.hal = 1; isi(); }); });
+        root.querySelector('[data-aksi="muat"]').addEventListener('click', () => this.mount(ctx));
+        root.querySelector('.slot-card').addEventListener('click', async function (e) {
+          const b = e.target.closest('[data-hal],[data-unduh],[data-buat]');
+          if (!b) return;
+          if (b.dataset.hal) { st.hal += Number(b.dataset.hal); isi(); return; }
+          if (b.dataset.unduh) { unduhBa(ctx, b.dataset.unduh, b); return; }
+          b.disabled = true; b.textContent = 'Membuat…';
+          const r = await panggil('apiTundaCabangBuatBa', ctx.token, b.dataset.buat);
+          ctx.showToast(r.ok && r.baGagal ? 'Berita Acara masih gagal dibuat. Hubungi tim AML bila berulang.' : r.message, !r.ok || r.baGagal);
+          if (r.ok && r.item.adaBa) data.items.forEach(function (x) { if (x.id === r.item.id) x.adaBa = true; });
+          if (root.isConnected) isi();
+        });
+      }
+    }
+
+    const form = new FormCabangView(), riwayat = new RiwayatCabangView();
+    global.PortalModules.register('assign-TUNDA-form-cabang', function (ctx) { return form.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-log-cabang', function (ctx) { return riwayat.mount(ctx); });
+  })(window);
+</script>

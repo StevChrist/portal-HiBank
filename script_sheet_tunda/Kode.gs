@@ -9,10 +9,14 @@
  * 2. Paste semua isi file ini > Save, lalu muat ulang Sheet Tunda. Menu "HiPortal" muncul di atas.
  * 3. Klik menu HiPortal > 1. Siapkan tab, lalu 2. Hitung sekarang, lalu 3. Aktifkan hitung otomatis.
  *
+ * Menu tambahan:
+ * - Kumpulkan email IASC: mencari email IASC tiap nasabah di Gmail akun ini, hasilnya di tab "Cache_Email_IASC" dan disetujui lewat HiPortal.
+ * - Salin data dari hiTunda: menambahkan baris Log_Cabang dan Cache_Email_IASC lama yang belum ada di sini. Sheet lama hanya dibaca.
+ *
  * Tab "Penundaan" hanya dibaca. Satu-satunya perubahan di sana adalah judul kolom "Justifikasi QA"
  * di kolom kosong paling kanan bila kolom itu belum ada. Script ini tidak mengirim data ke mana pun.
  */
-const TUNDA_TAB = { data: 'Penundaan', rekap: 'Rekap_Tunda', info: 'Rekap_Info', onboard: 'Cust Onboard', libur: 'Days Off' };
+const TUNDA_TAB = { data: 'Penundaan', rekap: 'Rekap_Tunda', info: 'Rekap_Info', onboard: 'Cust Onboard', libur: 'Days Off', email: 'Cache_Email_IASC', cabang: 'Log_Cabang' };
 const TUNDA_KOLOM_QA = 'Justifikasi QA';
 
 /** Kolom dicari lewat judulnya, jadi aman bila posisi kolom bergeser. */
@@ -43,8 +47,16 @@ const TUNDA_REKAP_JUDUL = [
   'Tgl_KAOPS', 'Tgl_Tunda', 'Jam_Tunda', 'Tgl_Email_BA', 'Tgl_Buka', 'Tgl_Lapor', 'Catatan_Lapor',
   'Umur_Rekening', 'Modus', 'No_Register',
   'Hari_KAOPS_BA', 'Hari_Tunda_BA', 'Hari_KAOPS_Tunda', 'Hari_Tunda_Lapor',
-  'Jumlah_Norek', 'Justifikasi_QA'
+  'Jumlah_Norek', 'Justifikasi_QA', 'Tgl_IASC', 'Waktu_Email_IASC', 'No_Tindak_Lanjut'
 ];
+
+/** Judul tab Cache_Email_IASC. Dibaca HiPortal, jangan diganti. */
+const TUNDA_EMAIL_JUDUL = [
+  'Row_Key', 'Tgl_IASC_Masuk', 'Timestamp_Notif_Email', 'Norek', 'Nama_Nasabah', 'No_Tindak_Lanjut_IASC', 'Layer',
+  'Tgl_Transaksi_Email', 'Subjek', 'Thread_ID', 'Match_Type', 'Status_Verifikasi', 'Snippet_Email'
+];
+const TUNDA_EMAIL_BATCH = 150;      // nasabah per putaran
+const TUNDA_EMAIL_DETIK = 240;      // berhenti sebelum batas 6 menit Apps Script
 
 const TUNDA_UMUR = [
   { maks: 1, label: '1. <= 1 hari' },
@@ -62,6 +74,12 @@ function onOpen() {
     .addItem('3. Aktifkan hitung otomatis (tiap 1 jam)', 'aktifkanOtomatis')
     .addSeparator()
     .addItem('Matikan hitung otomatis', 'matikanOtomatis')
+    .addSeparator()
+    .addItem('Kumpulkan email IASC sekarang', 'kumpulkanEmailSekarang')
+    .addItem('Aktifkan kumpulkan email otomatis (tiap 1 jam)', 'aktifkanEmailOtomatis')
+    .addItem('Matikan kumpulkan email otomatis', 'matikanEmailOtomatis')
+    .addSeparator()
+    .addItem('Salin data dari hiTunda...', 'salinDariHiTunda')
     .addToUi();
 }
 
@@ -95,19 +113,19 @@ function hitungSekarang() {
 }
 
 function aktifkanOtomatis() {
-  hapusTrigger_();
+  hapusTrigger_('hitungRekap');
   ScriptApp.newTrigger('hitungRekap').timeBased().everyHours(1).create();
   pesan_('Hitung otomatis aktif setiap 1 jam.');
 }
 
 function matikanOtomatis() {
-  hapusTrigger_();
+  hapusTrigger_('hitungRekap');
   pesan_('Hitung otomatis dimatikan.');
 }
 
-function hapusTrigger_() {
+function hapusTrigger_(fungsi) {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'hitungRekap') ScriptApp.deleteTrigger(t);
+    if (t.getHandlerFunction() === fungsi) ScriptApp.deleteTrigger(t);
   });
 }
 
@@ -131,7 +149,7 @@ function hitungRekap() {
     // Jam dibaca sebagai teks tampilan karena sel waktu dikembalikan sebagai tanggal tahun 1899.
     const jam = nBaris > 0 && kol.jam !== -1 ? sh.getRange(2, kol.jam + 1, nBaris, 1).getDisplayValues() : [];
     const libur = hariLibur_(ss, tz);
-    const hasil = susunRekap_(nilai, jam, kol, libur, tz);
+    const hasil = susunRekap_(nilai, jam, kol, libur, tz, emailDisetujui_(ss));
 
     const rekap = ss.getSheetByName(TUNDA_TAB.rekap) || ss.insertSheet(TUNDA_TAB.rekap);
     const lebar = TUNDA_REKAP_JUDUL.length;
@@ -160,7 +178,7 @@ function hitungRekap() {
   }
 }
 
-function susunRekap_(nilai, jam, kol, libur, tz) {
+function susunRekap_(nilai, jam, kol, libur, tz, email) {
   const ambil = function (r, k) { return kol[k] === -1 ? '' : r[kol[k]]; };
   const teks = function (r, k) { return teks_(ambil(r, k)); };
   const tgl = function (r, k) { return iso_(ambil(r, k), tz); };
@@ -176,12 +194,14 @@ function susunRekap_(nilai, jam, kol, libur, tz) {
     const nama = teks(r, 'nama'), norek = teks(r, 'norek');
     const kaops = tgl(r, 'kaopsTgl'), tunda = tgl(r, 'tunda'), ba = tgl(r, 'ba'), buka = tgl(r, 'buka'), lapor = tgl(r, 'lapor');
     if (!nama && !norek && !kaops && !tunda && !lapor) return;
+    const em = email.norek[kunciNorek_(norek)] || email.nama[kunciNama_(nama)] || {};
     out.push([
       i + 2, teks(r, 'no') || String(i + 1), nama, teks(r, 'cif'), norek, teks(r, 'cabang') || 'Belum diisi', teks(r, 'batch'), saldo_(ambil(r, 'saldo')),
       kaops, tunda, jam[i] ? teks_(jam[i][0]) : '', ba, buka, lapor, lapor ? '' : teks(r, 'lapor'),
       umurRekening_(teks(r, 'umur'), buka, tunda || lapor), teks(r, 'modusClean') || teks(r, 'modus') || 'Belum diisi', teks(r, 'register'),
       hariKerja_(kaops, ba, libur), hariKerja_(tunda, ba, libur), hariKerja_(kaops, tunda, libur), hariKerja_(tunda, lapor, libur),
-      jumlahNorek[kunciNorek_(norek)] || 0, teks(r, 'qa')
+      jumlahNorek[kunciNorek_(norek)] || 0, teks(r, 'qa'),
+      em.iasc || '', em.waktu || '', em.ntl || ''
     ].map(function (v) { return /^[=+]/.test(String(v)) ? "'" + v : String(v); })); // teks berawalan = tidak boleh menjadi rumus
   });
   return out;
@@ -276,4 +296,191 @@ function saldo_(v) {
   const desimal = /^([\d.,]+)[.,](\d{2})$/.exec(s);
   if (desimal) return parseFloat(desimal[1].replace(/\D/g, '') + '.' + desimal[2]) || 0;
   return parseFloat(s.replace(/[^0-9\-]/g, '')) || 0;
+}
+
+/* ==================== EMAIL IASC ==================== */
+
+function kunciNama_(v) {
+  return String(v || '').toUpperCase().replace(/\b(BPK|BAPAK|IBU|SDR|SDRI|TN|NY|NN|PT|CV|UD)\b\.?/g, ' ').replace(/[^A-Z0-9]/g, '');
+}
+
+function angka_(v) { return String(v || '').replace(/\D/g, ''); }
+
+function tabEmail_(ss) {
+  let sh = ss.getSheetByName(TUNDA_TAB.email);
+  if (!sh) sh = ss.insertSheet(TUNDA_TAB.email);
+  if (sh.getLastRow() === 0) sh.getRange(1, 1, 1, TUNDA_EMAIL_JUDUL.length).setValues([TUNDA_EMAIL_JUDUL]).setFontWeight('bold');
+  return sh;
+}
+
+/** Email berstatus APPROVED yang paling awal untuk tiap norek. Nama hanya dipakai bila norek pada email kosong. */
+function emailDisetujui_(ss) {
+  const hasil = { norek: {}, nama: {} };
+  const sh = ss.getSheetByName(TUNDA_TAB.email);
+  if (!sh || sh.getLastRow() < 2) return hasil;
+  sh.getRange(2, 1, sh.getLastRow() - 1, TUNDA_EMAIL_JUDUL.length).getDisplayValues().forEach(function (r) {
+    if (r[11] !== 'APPROVED') return;
+    const d = { iasc: r[1], waktu: r[2], ntl: r[5] };
+    const norek = kunciNorek_(r[3]), peta = norek ? hasil.norek : hasil.nama, k = norek || kunciNama_(r[4]);
+    if (k && (!peta[k] || (d.waktu || d.iasc) < (peta[k].waktu || peta[k].iasc))) peta[k] = d;
+  });
+  return hasil;
+}
+
+function kumpulkanEmailSekarang() {
+  const r = kumpulkanEmailIasc();
+  pesan_(r.baru + ' email baru dari ' + r.diperiksa + ' nasabah.' + (r.sisa ? ' Masih ada ' + r.sisa + ' nasabah, jalankan lagi atau aktifkan otomatis.' : ' Semua nasabah sudah diperiksa.'));
+}
+
+function aktifkanEmailOtomatis() {
+  hapusTrigger_('kumpulkanEmailIasc');
+  ScriptApp.newTrigger('kumpulkanEmailIasc').timeBased().everyHours(1).create();
+  pesan_('Pengumpulan email IASC aktif setiap 1 jam.');
+}
+
+function matikanEmailOtomatis() {
+  hapusTrigger_('kumpulkanEmailIasc');
+  pesan_('Pengumpulan email IASC otomatis dimatikan.');
+}
+
+/** Bekerja sebagian demi sebagian: putaran berikutnya melanjutkan dari nasabah terakhir. Nasabah yang emailnya sudah ada dilewati. */
+function kumpulkanEmailIasc() {
+  const kunci = LockService.getScriptLock();
+  if (!kunci.tryLock(1000)) return { baru: 0, diperiksa: 0, sisa: 0 };
+  try {
+    const mulai = Date.now(), ss = SpreadsheetApp.getActiveSpreadsheet(), props = PropertiesService.getDocumentProperties();
+    const sh = tabEmail_(ss), punya = {}, ada = {};
+    if (sh.getLastRow() > 1) {
+      sh.getRange(2, 1, sh.getLastRow() - 1, 5).getDisplayValues().forEach(function (r) {
+        ada[r[0]] = true;
+        if (r[3]) punya[angka_(r[3])] = true; else punya[kunciNama_(r[4])] = true;
+      });
+    }
+    const target = targetEmail_(ss).filter(function (t) { return !punya[t.norek || kunciNama_(t.nama)]; });
+    let posisi = Number(props.getProperty('EMAIL_IASC_POSISI')) || 0;
+    if (posisi >= target.length) posisi = 0;
+
+    const baru = [];
+    let n = 0;
+    while (posisi + n < target.length && n < TUNDA_EMAIL_BATCH && Date.now() - mulai < TUNDA_EMAIL_DETIK * 1000) {
+      cariEmail_(target[posisi + n]).forEach(function (r) { if (!ada[r[0]]) { ada[r[0]] = true; baru.push(r); } });
+      n++;
+    }
+    if (baru.length) {
+      const awal = sh.getLastRow() + 1;
+      if (sh.getMaxRows() < awal + baru.length) sh.insertRowsAfter(sh.getMaxRows(), baru.length + 100);
+      sh.getRange(awal, 1, baru.length, TUNDA_EMAIL_JUDUL.length).setNumberFormat('@').setValues(baru);
+    }
+    // Nasabah yang baru saja ditemukan hilang dari daftar pada putaran berikutnya, jadi posisi dikurangi sebanyak itu.
+    const ketemu = {};
+    baru.forEach(function (r) { ketemu[angka_(r[3]) || kunciNama_(r[4])] = true; });
+    const sisa = target.length - posisi - n;
+    props.setProperty('EMAIL_IASC_POSISI', String(sisa > 0 ? Math.max(0, posisi + n - Object.keys(ketemu).length) : 0));
+    return { baru: baru.length, diperiksa: n, sisa: Math.max(0, sisa) };
+  } finally {
+    kunci.releaseLock();
+  }
+}
+
+function targetEmail_(ss) {
+  const sh = tabPenundaan_(ss), n = sh.getLastRow() - 1;
+  if (n < 1) return [];
+  const kol = petaKolom_(sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0]), sudah = {};
+  return sh.getRange(2, 1, n, sh.getLastColumn()).getDisplayValues().map(function (r) {
+    return { nama: kol.nama === -1 ? '' : teks_(r[kol.nama]), norek: kol.norek === -1 ? '' : angka_(teks_(r[kol.norek])) };
+  }).filter(function (t) {
+    const k = t.norek.length >= 6 ? t.norek : kunciNama_(t.nama);
+    if (t.norek.length < 6) t.norek = '';
+    if (k.length < 4 || sudah[k]) return false;
+    sudah[k] = true;
+    return true;
+  }).reverse(); // data terbaru lebih dulu
+}
+
+function cariEmail_(t) {
+  const sejak = Utilities.formatDate(new Date(Date.now() - 400 * 86400000), 'Asia/Jakarta', 'yyyy/MM/dd');
+  const ekor = ' ("IASC" OR "Berita Acara" OR "BA") in:anywhere after:' + sejak + ' -in:chats -subject:"Pembatasan Akses" -subject:"Strategi Penyelesaian Backlog" -subject:"Transaction Monitoring"';
+  const nama = t.nama.replace(/"/g, ' ').trim();
+  let threads = t.norek ? GmailApp.search('"' + t.norek + '"' + ekor, 0, 5) : [];
+  if (!threads.length && kunciNama_(nama).length >= 4) threads = GmailApp.search('"' + nama + '"' + ekor, 0, 3);
+  const hasil = [];
+  threads.forEach(function (th) {
+    th.getMessages().forEach(function (msg) {
+      const isi = msg.getPlainBody() || '', subjek = msg.getSubject() || '', semua = subjek + ' ' + isi;
+      const adaNorek = Boolean(t.norek) && angka_(semua).indexOf(t.norek) !== -1;
+      const adaNama = kunciNama_(nama).length >= 4 && kunciNama_(semua).indexOf(kunciNama_(nama)) !== -1;
+      if (!adaNorek && !adaNama) return;
+      const d = rincianEmail_(msg.getBody() || '', isi, t);
+      const ntl = d.ntl || (/(?:IASC_)?(20\d{10,16})/.exec(semua) || [])[1] || '';
+      const m = /^(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/.exec(ntl);
+      const waktu = Utilities.formatDate(msg.getDate(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm');
+      const potong = Math.max(0, isi.indexOf(t.norek || nama) - 120);
+      hasil.push([
+        msg.getId() + '_' + (t.norek || kunciNama_(nama)), m ? m[1] + '-' + m[2] + '-' + m[3] : waktu.slice(0, 10), waktu, t.norek, t.nama, ntl, d.layer || '', d.tglTrx || '',
+        subjek, th.getId(), adaNorek && adaNama ? 'EXACT_NOREK_NAMA' : adaNorek ? 'NOREK_ONLY' : 'NAMA_ONLY', 'PENDING', isi.replace(/\s+/g, ' ').substr(potong, 380)
+      ].map(function (v) { v = String(v); return /^[=+]/.test(v) ? "'" + v : v; }));
+    });
+  });
+  return hasil;
+}
+
+/** Mengambil nomor tindak lanjut, layer, dan tanggal transaksi dari baris tabel email yang memuat nasabah ini. */
+function rincianEmail_(html, isi, t) {
+  const bersih = function (s) { return s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/\s+/g, ' ').trim(); };
+  let kol = null;
+  const baris = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+  for (let i = 0; i < baris.length; i++) {
+    const sel = (baris[i].match(/<t[dh][\s\S]*?<\/t[dh]>/gi) || []).map(bersih);
+    const judul = sel.map(function (s) { return s.toUpperCase(); });
+    const cari = function (pola) { return judul.findIndex(function (j) { return pola.test(j); }); };
+    if (cari(/ACCOUNT/) !== -1 && cari(/TINDAK LANJUT|NAME/) !== -1) {
+      kol = { acc: cari(/ACCOUNT/), nama: cari(/NAME/), ntl: cari(/TINDAK LANJUT/), layer: cari(/LAYER/), trx: cari(/TANGGAL TRANSAKSI|TRANSACTION DATE|TRX DATE/) };
+      continue;
+    }
+    if (!kol) continue;
+    const cocok = t.norek ? angka_(sel[kol.acc]) === t.norek : kol.nama !== -1 && kunciNama_(sel[kol.nama]) === kunciNama_(t.nama);
+    if (cocok) return { ntl: angka_(sel[kol.ntl]), layer: sel[kol.layer] || '', tglTrx: sel[kol.trx] || '' };
+  }
+  return {};
+}
+
+/* ==================== PINDAHAN DARI hiTunda ==================== */
+
+/** Menambahkan baris lama yang belum ada di sini. Aman dijalankan berulang. Sheet hiTunda tidak diubah. */
+function salinDariHiTunda() {
+  const ui = SpreadsheetApp.getUi();
+  const jwb = ui.prompt('Salin data dari hiTunda', 'Tempel link Google Sheet hiTunda yang berisi tab Log_Cabang atau Cache_Email_IASC:', ui.ButtonSet.OK_CANCEL);
+  if (jwb.getSelectedButton() !== ui.Button.OK) return;
+  const id = (/[-\w]{25,}/.exec(jwb.getResponseText()) || [])[0];
+  if (!id) { ui.alert('Link tidak dikenali.'); return; }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (id === ss.getId()) { ui.alert('Itu adalah Sheet ini sendiri, tidak ada yang perlu disalin.'); return; }
+  const hasil = salinTabLama_(SpreadsheetApp.openById(id), ss);
+  ui.alert(hasil.length ? hasil.join('\n') : 'Tab Log_Cabang dan Cache_Email_IASC tidak ditemukan di Sheet tersebut.');
+}
+
+function salinTabLama_(asal, ss) {
+  const hasil = [];
+  // [tab, jumlah kolom yang disalin, kolom pembeda antarbaris]
+  [[TUNDA_TAB.cabang, 22, [0, 9, 15]], [TUNDA_TAB.email, 13, [0]]].forEach(function (c) {
+    const dari = asal.getSheetByName(c[0]);
+    if (!dari || dari.getLastRow() < 2) return;
+    const lebar = Math.min(c[1], dari.getLastColumn());
+    const data = dari.getRange(1, 1, dari.getLastRow(), lebar).getDisplayValues();
+    let ke = ss.getSheetByName(c[0]);
+    if (!ke) ke = ss.insertSheet(c[0]);
+    if (ke.getLastRow() === 0) ke.getRange(1, 1, 1, lebar).setValues([data[0]]).setFontWeight('bold');
+    const kunci = function (r) { return c[2].map(function (i) { return String(r[i] || '').replace(/^'/, '').trim(); }).join('|'); };
+    const ada = {};
+    if (ke.getLastRow() > 1) ke.getRange(2, 1, ke.getLastRow() - 1, lebar).getDisplayValues().forEach(function (r) { ada[kunci(r)] = true; });
+    const baru = data.slice(1).filter(function (r) { return r.join('') && !ada[kunci(r)]; })
+      .map(function (r) { return r.map(function (v) { return /^[=+]/.test(v) ? "'" + v : v; }); });
+    if (baru.length) {
+      const awal = ke.getLastRow() + 1;
+      if (ke.getMaxRows() < awal + baru.length) ke.insertRowsAfter(ke.getMaxRows(), baru.length + 100);
+      ke.getRange(awal, 1, baru.length, lebar).setNumberFormat('@').setValues(baru);
+    }
+    hasil.push(c[0] + ': ' + baru.length + ' baris disalin, ' + (data.length - 1 - baru.length) + ' sudah ada.');
+  });
+  return hasil;
 }

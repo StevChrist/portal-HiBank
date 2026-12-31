@@ -16,6 +16,7 @@ const TUNDA_CONFIG = Object.freeze({
   SHEET_KERTAS_KERJA: 'Kertas Kerja Penundaan',
   SHEET_REVISI: 'Log_Review_Revisi',
   SHEET_UNDUHAN: 'Log_Unduhan_Email',
+  SHEET_UNDUHAN_CADANGAN: 'Log_Berita_Acara', // dipakai bila Log_Unduhan_Email berisi data hiTunda
   // Dihitung oleh script di Sheet Tunda (script_sheet_tunda/Kode.gs)
   SHEET_REKAP: 'Rekap_Tunda',
   SHEET_REKAP_INFO: 'Rekap_Info',
@@ -170,7 +171,9 @@ const TUNDA_REKAP_KOLOM = Object.freeze([
   ['kaopsIso', 'Tgl_KAOPS'], ['tglTundaIso', 'Tgl_Tunda'], ['jamTunda', 'Jam_Tunda'], ['baIso', 'Tgl_Email_BA'], ['bukaIso', 'Tgl_Buka'],
   ['laporIso', 'Tgl_Lapor'], ['catatanLapor', 'Catatan_Lapor'], ['aging', 'Umur_Rekening'], ['modus', 'Modus'], ['nomorRegister', 'No_Register'],
   ['h1', 'Hari_KAOPS_BA'], ['h2', 'Hari_Tunda_BA'], ['h3', 'Hari_KAOPS_Tunda'], ['h4', 'Hari_Tunda_Lapor'],
-  ['jumlahNorek', 'Jumlah_Norek'], ['justifikasi', 'Justifikasi_QA']
+  ['jumlahNorek', 'Jumlah_Norek'], ['justifikasi', 'Justifikasi_QA'],
+  // Dari email IASC yang sudah diverifikasi. Kosong bila script Sheet masih versi lama.
+  ['iascIso', 'Tgl_IASC', true], ['iascEmail', 'Waktu_Email_IASC', true], ['noTindakLanjut', 'No_Tindak_Lanjut', true]
 ]);
 
 class TundaFormatter {
@@ -351,12 +354,12 @@ class TundaDataRepository {
 
   readRekap(ss) {
     const sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_REKAP);
-    if (!sh || sh.getLastRow() < 1 || sh.getLastColumn() < TUNDA_REKAP_KOLOM.length) return null;
+    if (!sh || sh.getLastRow() < 1) return null;
     const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
     const idx = TUNDA_REKAP_KOLOM.map(function (k) { return vals[0].indexOf(k[1]); });
-    if (idx.indexOf(-1) !== -1) return null;
+    if (idx.some(function (i, n) { return i === -1 && !TUNDA_REKAP_KOLOM[n][2]; })) return null;
     return vals.slice(1).filter(function (r) { return r[idx[0]] !== ''; }).map(function (r) {
-      return idx.map(function (i) { return String(r[i]).replace(/^'/, ''); });
+      return idx.map(function (i) { return i === -1 ? '' : String(r[i]).replace(/^'/, ''); });
     });
   }
 
@@ -399,7 +402,7 @@ class TundaDataRepository {
         iso(r, 'kaopsTgl'), tunda, jam[i] ? TundaFormatter.text(jam[i][0]) : '', iso(r, 'ba'), buka, lapor, lapor ? '' : text(r, 'lapor'),
         TUNDA_CONFIG.AGING_BUCKETS.indexOf(umurSheet) !== -1 ? umurSheet : TundaFormatter.computeAgingBucket(TundaFormatter.parseDateStrict(buka), TundaFormatter.parseDateStrict(tunda || lapor)),
         text(r, 'modusClean') || text(r, 'modus') || 'Belum diisi', text(r, 'register'),
-        '', '', '', '', hitung[keyNorek(r)] || 0, text(r, 'qa')
+        '', '', '', '', hitung[keyNorek(r)] || 0, text(r, 'qa'), '', '', ''
       ].map(String));
     });
     return out;
@@ -703,25 +706,16 @@ class TundaDataRepository {
     return true;
   }
 
+  /** Tab daftar Berita Acara. Tab bernama sama milik hiTunda (judul kolom berbeda) tidak pernah diubah. */
   ensureBeritaAcaraSheet(ss) {
-    let sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_UNDUHAN);
     const headers = TUNDA_CONFIG.BERITA_ACARA_HEADERS;
-    if (!sh) {
-      sh = ss.insertSheet(TUNDA_CONFIG.SHEET_UNDUHAN);
-      sh.getRange(1, 1, 1, headers.length).setValues([headers]);
-      BaseSheetRepository.styleHeaderRow(sh, headers.length);
-      return sh;
-    }
+    const cocok = function (sh) { return sh.getLastRow() === 0 || String(sh.getRange(1, 1).getValue()).trim().toLowerCase() === 'dedup_key'; };
+    let sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_UNDUHAN);
+    if (sh && !cocok(sh)) sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_UNDUHAN_CADANGAN) || ss.insertSheet(TUNDA_CONFIG.SHEET_UNDUHAN_CADANGAN);
+    if (!sh) sh = ss.insertSheet(TUNDA_CONFIG.SHEET_UNDUHAN);
     if (sh.getLastRow() === 0) {
       sh.getRange(1, 1, 1, headers.length).setValues([headers]);
       BaseSheetRepository.styleHeaderRow(sh, headers.length);
-    } else {
-      const firstCell = String(sh.getRange(1, 1).getValue() || '').trim().toLowerCase();
-      if (firstCell !== 'dedup_key') {
-        sh.clearContents();
-        sh.getRange(1, 1, 1, headers.length).setValues([headers]);
-        BaseSheetRepository.styleHeaderRow(sh, headers.length);
-      }
     }
     return sh;
   }

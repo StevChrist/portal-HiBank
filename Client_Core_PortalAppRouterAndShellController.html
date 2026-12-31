@@ -157,6 +157,11 @@
           return;
         }
         this.dom.sidebarNav.innerHTML = navigation.map((group) => {
+          if (group.groupType === 'HOME') {
+            const home = group.items[0];
+            return '<div class="nav-single"><button type="button" class="nav-item-btn" title="' + esc(home.label) + '" data-nav-id="' + esc(home.id) + '" data-route-id="' + esc(home.routeId) + '">' +
+              IconRegistry.svg(home.icon) + '<span class="nav-item-label">' + esc(home.label) + '</span></button></div>';
+          }
           const feat = group.featureId || group.assignmentId || group.groupType || 'KORESPONDENSI';
           const itemsHtml = group.items.map(function (item) {
             const itemFeat = item.featureId || item.assignmentId || feat;
@@ -250,6 +255,50 @@
       }
     }
 
+    /**
+     * Memuat kode halaman saat dibutuhkan (Backend_Core_ModulAplikasi). Tiap bagian diunduh sekali per kunjungan,
+     * dan permintaan yang sama tidak dikirim dua kali.
+     */
+    class ModuleLoader {
+      constructor(app) { this.app = app; this.proses = {}; }
+
+      /** Bagian yang dibutuhkan sebuah halaman, sesuai urutan muat. */
+      static bagian(routeId) {
+        if (routeId === 'admin-users') return ['ADMIN'];
+        if (routeId === 'admin-maintenance') return ['ADMIN_MAINTENANCE'];
+        const m = /^(?:assign|exec-slot|exec-detail)-([A-Z_]+)(?:-([a-z-]+))?$/.exec(String(routeId || ''));
+        if (!m) return [];
+        if (m[1] === 'RISK_RATING' || m[1] === 'LTKT' || m[1] === 'LTKL') return ['REG_REPORTS'];
+        if (m[1] !== 'TUNDA') return [m[1]];
+        if (!m[2] || m[2] === 'dashboard') return ['TUNDA'];
+        if (m[2] === 'form-cabang' || m[2] === 'log-cabang') return ['TUNDA_CABANG'];
+        if (m[2] === 'lampiran-email' || m[2] === 'verifikasi-email') return ['TUNDA_EMAIL'];
+        return ['TUNDA', 'TUNDA_ALAT'];
+      }
+
+      siap(routeId) { return ModuleLoader.bagian(routeId).every((n) => this.proses[n] === true); }
+
+      async muat(nama) {
+        if (this.proses[nama] === true) return;
+        if (!this.proses[nama]) {
+          this.proses[nama] = GasRpcClient.call('apiMuatModul', this.app.token, nama).then((res) => {
+            if (!res || !res.ok) throw new Error((res && res.message) || 'Halaman gagal dimuat.');
+            res.skrip.forEach(function (js) {
+              const el = document.createElement('script');
+              el.textContent = js; // tetap di dokumen karena dipakai saat mengunduh dashboard .HTML
+              document.body.appendChild(el);
+            });
+            this.proses[nama] = true;
+          }).catch((err) => { delete this.proses[nama]; throw err; });
+        }
+        await this.proses[nama];
+      }
+
+      async muatRute(routeId) {
+        for (const n of ModuleLoader.bagian(routeId)) await this.muat(n);
+      }
+    }
+
     class ExecutiveSlidesController {
       constructor(app) {
         this.app = app;
@@ -292,20 +341,7 @@
           btn.addEventListener('click', () => this.scrollTo(btn.getAttribute('data-jump-target')));
         });
 
-        list.forEach((def) => {
-          const ctxBase = this.app.buildContext(null);
-          ['exec-slot-', 'exec-detail-'].forEach((prefix) => {
-            const key = prefix + def.id;
-            const targetId = (prefix === 'exec-slot-' ? 'execSlotBody-' : 'execDetailBody-') + def.id;
-            if (modules.has(key)) {
-              const mountEl = document.getElementById(targetId);
-              if (mountEl) {
-                mountEl.innerHTML = '';
-                modules.render(key, Object.assign({}, ctxBase, { container: mountEl, assignment: def }));
-              }
-            }
-          });
-        });
+        this.muatSlide(list, initialAnchorId);
 
         if (typeof global.IntersectionObserver === 'function') {
           this.observer = new global.IntersectionObserver((entries) => {
@@ -326,6 +362,26 @@
         if (initialAnchorId) setTimeout(() => this.scrollTo(initialAnchorId), 40);
         else if (list.length) { this.app.sidebar.highlight('exec-nav-' + list[0].id); this.app.dom.breadcrumbTitle.textContent = list[0].name; }
       }
+
+      /** Mengisi dashboard satu per satu, dimulai dari yang sedang dituju. */
+      async muatSlide(list, anchorId) {
+        const seq = this.app.routeSeq, ctxBase = this.app.buildContext(null);
+        const dituju = function (def) { return anchorId === 'exec-sec-' + def.id || anchorId === 'exec-detail-' + def.id; };
+        const urut = list.filter(dituju).concat(list.filter(function (d) { return !dituju(d); }));
+        for (const def of urut) {
+          const slot = [['exec-slot-', 'execSlotBody-'], ['exec-detail-', 'execDetailBody-']].map(function (x) { return { key: x[0] + def.id, el: document.getElementById(x[1] + def.id) }; });
+          if (!this.app.moduleLoader.siap('exec-slot-' + def.id)) slot.forEach(function (x) { if (x.el) x.el.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:10px;"><div class="spinner"></div><span>Memuat…</span></div>'; });
+          let gagal = '';
+          try { await this.app.moduleLoader.muatRute('exec-slot-' + def.id); } catch (err) { gagal = err.message; }
+          if (seq !== this.app.routeSeq) return; // pengguna sudah berpindah halaman
+          slot.forEach(function (x) {
+            if (!x.el) return;
+            if (gagal || !modules.has(x.key)) { x.el.innerHTML = '<div class="shell-card">' + DomHelper.escapeHtml(gagal || 'Halaman ini belum tersedia') + '</div>'; return; }
+            x.el.innerHTML = '';
+            modules.render(x.key, Object.assign({}, ctxBase, { container: x.el, assignment: def }));
+          });
+        }
+      }
     }
 
     class PortalApplication {
@@ -335,6 +391,7 @@
         this.sidebar = new SidebarController(this.dom);
         this.modal = new ModalController(this.dom, () => this.setPopoverOpen(false));
         this.executive = new ExecutiveSlidesController(this);
+        this.moduleLoader = new ModuleLoader(this);
 
         this.bootstrap = null;
         this.token = null;
@@ -432,60 +489,19 @@
         if (fill) fill.style.width = '0%';
       }
 
-      getPrimaryPreloadStore() {
-        if (!this.user || !HiPortal.stores) return null;
-        const u = this.user;
-        if (u.isAdmin && HiPortal.stores.admin) return HiPortal.stores.admin;
-        const assign = u.assignments || {};
-        if (assign.KORESPONDENSI && HiPortal.stores.korespondensi) return HiPortal.stores.korespondensi;
-        if (assign.PENGKINIAN_DATA && HiPortal.stores.pengkinian) return HiPortal.stores.pengkinian;
-        if (assign.TUNDA && HiPortal.stores.tunda) return HiPortal.stores.tunda;
-        if ((assign.RISK_RATING || assign.LTKT || assign.LTKL) && HiPortal.stores.regReports) return HiPortal.stores.regReports;
-        if (assign.ADVISORY && HiPortal.stores.advisory) return HiPortal.stores.advisory;
-        if (u.isExecutive && HiPortal.stores.korespondensi) return HiPortal.stores.korespondensi;
-        return null;
-      }
-
+      /** Layar masuk ditutup begitu Main Page tampil. Data halaman lain dimuat di latar belakang. */
       async finishPostLoginLoader(seq) {
-        if (seq !== this._loaderSeq) return;
         const fill = document.getElementById('postLoginProgressFill');
         const overlay = document.getElementById('postLoginLoader');
-        if (!overlay) return;
-
+        if (seq !== this._loaderSeq || !overlay) return;
         const wait = function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
-        setTimeout(() => {
-          if (seq === this._loaderSeq && fill) fill.style.width = '38%';
-        }, 700);
-        setTimeout(() => {
-          if (seq === this._loaderSeq && fill) fill.style.width = '62%';
-        }, 1800);
-        setTimeout(() => {
-          if (seq === this._loaderSeq && fill) fill.style.width = '82%';
-        }, 3200);
-        setTimeout(() => {
-          if (seq === this._loaderSeq && fill) fill.style.width = '92%';
-        }, 4500);
-
-        const store = this.getPrimaryPreloadStore();
-        const token = this.token;
-        const preloadPromise = (store && token && typeof store.ensureLoaded === 'function' && (!store.isFresh || !store.isFresh()))
-          ? Promise.race([
-              store.ensureLoaded(token, false).catch(function () {}),
-              wait(10000)
-            ])
-          : Promise.resolve();
-
-        await Promise.all([wait(5000), preloadPromise]);
-        if (seq !== this._loaderSeq) return;
-
+        await wait(60);
         if (fill) fill.style.width = '100%';
-        await wait(350);
+        await wait(500);
         if (seq !== this._loaderSeq) return;
-
         overlay.classList.add('is-fading');
         await wait(320);
         if (seq !== this._loaderSeq) return;
-
         overlay.classList.add('hidden');
         overlay.classList.remove('is-fading');
         if (fill) fill.style.width = '0%';
@@ -653,6 +669,7 @@
 
       async handleLogout() {
         this.hidePostLoginLoaderImmediate();
+        HiPortal.views.infoMaintenance.tutup();
         const tok = this.token;
         if (this._activeViewCleanup) { try { this._activeViewCleanup(); } catch (e) {} this._activeViewCleanup = null; }
         this.executive.disconnect();
@@ -667,41 +684,47 @@
       }
 
       /**
-       * Silently warms permitted OOP Client Stores in background after login so clicking
-       * any Korespondensi or Admin menu renders in <15ms with ZERO waiting spinner!
+       * Memuat kode dan data halaman yang boleh dibuka user di latar belakang setelah login,
+       * supaya menu langsung tampil saat diklik.
        */
       prefetchAllowedStores() {
         const token = this.token;
         if (!token || !this.user) return;
         const user = this.user;
         const has = function (id) { return user.isAdmin || user.isExecutive || Boolean((user.assignments || {})[id]); };
+        const tunda = (user.assignments || {}).TUNDA || [];
+        const timTunda = user.isAdmin || user.isExecutive || tunda.some(function (r) { return r !== 'KANTOR_CABANG'; });
+        // [bagian kode, nama store]. Kode halaman dimuat dulu, lalu datanya.
         const queue = [];
-        if (has('KORESPONDENSI')) queue.push(HiPortal.stores.korespondensi);
-        if (has('PENGKINIAN_DATA')) queue.push(HiPortal.stores.pengkinian);
-        if (has('TUNDA')) queue.push(HiPortal.stores.tunda);
-        if (has('RISK_RATING') || has('LTKT') || has('LTKL')) queue.push(HiPortal.stores.regReports);
-        if (has('ADVISORY')) queue.push(HiPortal.stores.advisory);
-        if (user.isAdmin) queue.push(HiPortal.stores.admin);
-        // One store at a time (not 4 parallel executions): with many people logging in together the
-        // Apps Script concurrency quota stays free for the page each user is actually looking at.
-        // A store the current page already requested simply joins that in-flight request.
-        const runNext = () => {
-          if (this.token !== token || !queue.length) return;
-          const store = queue.shift();
-          if (!store || store.isFresh()) { runNext(); return; }
-          store.ensureLoaded(token, false).catch(function () {}).then(runNext);
+        if (has('KORESPONDENSI')) queue.push(['KORESPONDENSI', 'korespondensi']);
+        if (has('PENGKINIAN_DATA')) queue.push(['PENGKINIAN_DATA', 'pengkinian']);
+        if (has('TUNDA')) queue.push(timTunda ? ['TUNDA', 'tunda'] : ['TUNDA_CABANG', '']);
+        if (has('RISK_RATING') || has('LTKT') || has('LTKL')) queue.push(['REG_REPORTS', 'regReports']);
+        if (has('ADVISORY')) queue.push(['ADVISORY', 'advisory']);
+        if (user.isAdmin) queue.unshift(['ADMIN', 'admin']);
+        // Satu per satu, supaya kuota eksekusi Apps Script tetap tersedia saat banyak orang masuk bersamaan.
+        const runNext = async () => {
+          const q = queue.shift();
+          if (!q || this.token !== token) return;
+          try {
+            await this.moduleLoader.muat(q[0]);
+            const store = q[1] && HiPortal.stores[q[1]];
+            if (store && this.token === token && !store.isFresh()) await store.ensureLoaded(token, false);
+          } catch (e) { /* halaman akan mencoba lagi saat dibuka */ }
+          runNext();
         };
-        setTimeout(runNext, 600);
+        setTimeout(runNext, 400);
       }
 
-      enterSession(session) {
+      /** dilanjutkan = sesi tersimpan yang dibuka lagi, bukan login baru. */
+      enterSession(session, dilanjutkan) {
         const loaderSeq = this.showPostLoginLoader();
         this.token = session.token;
         this.user = session.user;
         this.navigation = session.navigation || [];
         if (this.navigation.length) {
           this.navigation = [{
-            id: 'grp-home', groupType: 'HOME', featureId: 'HOME', title: 'Beranda', roleBadges: [], defaultCollapsed: false,
+            id: 'grp-home', groupType: 'HOME', featureId: 'HOME', title: 'Main Page', roleBadges: [], defaultCollapsed: false,
             items: [{ id: 'main-home', routeId: 'main-home', label: 'Main Page', icon: 'home', accessMode: '', roleContext: 'DASHBOARD', featureId: 'HOME' }]
           }].concat(this.navigation);
         }
@@ -741,7 +764,7 @@
         }
 
         this.prefetchAllowedStores();
-        this.finishPostLoginLoader(loaderSeq);
+        this.finishPostLoginLoader(loaderSeq).then(() => HiPortal.views.infoMaintenance.cek(this, session.token, Boolean(dilanjutkan)));
       }
 
       findNavMeta(routeId, navItemId) {
@@ -778,6 +801,7 @@
         this.setPopoverOpen(false);
         this.setCanvasMode('default');
         const seq = ++this.routeSeq;
+        this.dom.breadcrumbSection.parentNode.classList.toggle('tanpa-grup', routeId === 'main-home');
 
         if (routeId === 'unassigned') {
           this.applyRouteAccent('STAFF', 'ADMIN');
@@ -797,6 +821,15 @@
           this.dom.breadcrumbTitle.textContent = item.label;
           this.dom.topbarAccessPill.textContent = item.accessMode;
 
+          if (routeId !== 'exec-all' && !this.moduleLoader.siap(routeId)) {
+            this.dom.workspaceCanvas.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;"><div class="spinner"></div><span>Memuat halaman…</span></div>';
+            try { await this.moduleLoader.muatRute(routeId); } catch (err) {
+              if (seq === this.routeSeq) this.dom.workspaceCanvas.innerHTML = '<div class="shell-card">' + DomHelper.escapeHtml(err.message) + ' Klik menu lagi untuk mencoba ulang.</div>';
+              return;
+            }
+            if (seq !== this.routeSeq) return; // pengguna sudah berpindah halaman
+          }
+
           if (routeId === 'admin-users') {
             await HiPortal.views.adminUsers.mount(this.buildContext({ routeId: routeId, title: item.label }), false);
             return;
@@ -807,17 +840,7 @@
             return;
           }
           if (modules.has(routeId)) {
-            if (
-              routeId === 'assign-KORESPONDENSI-dashboard' ||
-              routeId === 'assign-PENGKINIAN_DATA-dashboard' ||
-              routeId === 'assign-TUNDA-dashboard' ||
-              routeId === 'assign-RISK_RATING-dashboard' ||
-              routeId === 'assign-LTKT-dashboard' ||
-              routeId === 'assign-LTKL-dashboard' ||
-              routeId === 'assign-ADVISORY-dashboard'
-            ) {
-              this.setCanvasMode('dash-fullpage');
-            }
+            if (/-dashboard$/.test(routeId)) this.setCanvasMode('dash-fullpage');
             InteractiveTooltip.hide();
             this.dom.workspaceCanvas.innerHTML = '';
             modules.render(routeId, this.buildContext({ routeId: routeId, title: item.label, sectionTitle: group.title, accessMode: item.accessMode, featureId: featId }));
@@ -930,7 +953,7 @@
         }
         if (sessionPromise) {
           const session = await sessionPromise;
-          if (session && session.ok) { this.enterSession(session); return; }
+          if (session && session.ok) { this.enterSession(session, true); return; }
           SafeStorage.remove(STORAGE_KEYS.SESSION_TOKEN);
         }
         this.showLoginScreen('');

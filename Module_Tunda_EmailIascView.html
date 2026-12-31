@@ -1,0 +1,255 @@
+<script>
+  /**
+   * Module_Tunda_EmailIascView.html
+   * HiPortal — PT Bank Hibank Indonesia
+   *
+   * Lampiran Email (cari, pratinjau, simpan, gabung PDF, jadwal unduh BA) dan Verifikasi Email IASC.
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, GasRpcClient } = HiPortal.core;
+    const esc = DomHelper.escapeHtml;
+    const icon = function (n) { return IconRegistry.svg(n, 'icon-sm'); };
+    const waktu = function (s) { const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(s || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] + (m[4] ? ' ' + m[4] : '') : s || '—'; };
+    const ukuran = function (kb) { return kb >= 1024 ? (kb / 1024).toFixed(1).replace('.', ',') + ' MB' : kb + ' KB'; };
+    async function panggil(nama) {
+      try { return (await GasRpcClient.call.apply(GasRpcClient, arguments)) || { ok: false, message: 'Server tidak menjawab.' }; } catch (e) { return { ok: false, message: e.message || 'Koneksi terputus.' }; }
+    }
+    const bytes = function (b64) { const s = global.atob(b64), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; };
+    const tipe = function (nama) { return /\.pdf$/i.test(nama) ? 'application/pdf' : /\.png$/i.test(nama) ? 'image/png' : 'image/jpeg'; };
+
+    /* ==================== LAMPIRAN EMAIL ==================== */
+    const JENIS = { BA: ['Berita Acara', 'td-aging-ok'], ZIP: ['ZIP', 'td-aging-warn'], PERIKSA: ['Perlu dicek', 'td-aging-crit'], LAIN: ['Lainnya', ''] };
+
+    class LampiranEmailView {
+      async mount(ctx) {
+        const root = ctx.container, hari = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+        const st = { items: [], pilih: new Set(), jenis: '', sembunyi: true, sudahCari: false };
+        const kunci = function (x) { return x.msgId + ':' + x.idx + (x.entri === undefined ? '' : ':' + x.entri); };
+
+        root.innerHTML = '<div class="page-header-row"><div class="page-title-block"><h1>Lampiran Email</h1><p>Cari lampiran email berlabel IASC, lalu simpan ke folder Drive hari ini.</p></div></div>' +
+          '<div class="slot-card"><div class="slot-card-body"><form class="um-toolbar td-filter" style="margin:0;"><label class="tf-kecil">Dari <input type="date" class="form-input" data-f="dari" value="' + hari + '" max="' + hari + '" /></label><label class="tf-kecil">Sampai <input type="date" class="form-input" data-f="sampai" value="' + hari + '" max="' + hari + '" /></label>' +
+          '<label class="tf-kecil">Jam mulai <input type="time" class="form-input" data-f="jamDari" value="00:00" /></label><label class="tf-kecil">Jam akhir <input type="time" class="form-input" data-f="jamSampai" value="23:59" /></label><button type="submit" class="btn-primary">' + icon('search') + '<span>Cari</span></button></form></div></div>' +
+          '<div class="slot-card" data-hasil></div><div class="slot-card" data-auto></div>';
+        const hasil = root.querySelector('[data-hasil]');
+
+        const tampil = function () {
+          const l = st.items.filter(function (x) { return (!st.jenis || x.jenis === st.jenis) && (!st.sembunyi || !x.tersimpan); });
+          return l;
+        };
+        const gambar = function () {
+          const l = tampil(), n = st.pilih.size;
+          hasil.innerHTML = '<div class="slot-card-header"><div class="slot-card-title">' + icon('mail') + '<span>' + (st.sudahCari ? l.length + ' lampiran' : 'Hasil pencarian') + '</span></div><div class="um-toolbar">' +
+            '<select class="form-select" data-s="jenis" aria-label="Jenis"><option value="">Semua jenis</option>' + Object.keys(JENIS).map(function (j) { return '<option value="' + j + '"' + (st.jenis === j ? ' selected' : '') + '>' + JENIS[j][0] + '</option>'; }).join('') + '</select>' +
+            '<label class="tf-kecil"><input type="checkbox" data-s="sembunyi"' + (st.sembunyi ? ' checked' : '') + ' /> Sembunyikan yang sudah disimpan</label></div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table tf-tabel"><thead><tr><th style="width:34px;"><input type="checkbox" data-semua aria-label="Pilih semua"' + (l.length && l.every(function (x) { return st.pilih.has(kunci(x)); }) ? ' checked' : '') + ' /></th><th>Lampiran</th><th>Jenis</th><th>Email</th><th class="td-num">Ukuran</th><th></th></tr></thead><tbody>' +
+            (l.map(function (x) {
+              const k = kunci(x);
+              return '<tr><td><input type="checkbox" data-pilih="' + esc(k) + '" aria-label="Pilih ' + esc(x.nama) + '"' + (st.pilih.has(k) ? ' checked' : '') + ' /></td><td class="tf-potong"><strong>' + esc(x.nama) + '</strong>' + (x.dariZip ? '<div class="tf-kecil">dari ' + esc(x.dariZip) + '</div>' : '') + (x.tersimpan ? '<div class="tf-kecil">Sudah disimpan</div>' : '') + '</td>' +
+                '<td><span class="td-aging-pill ' + JENIS[x.jenis][1] + '">' + JENIS[x.jenis][0] + '</span></td><td class="tf-potong">' + esc(x.subjek) + '<div class="tf-kecil">' + esc(waktu(x.waktu)) + ' WIB</div></td><td class="td-num">' + ukuran(x.kb) + '</td><td><button type="button" class="td-link" data-buka="' + esc(k) + '">' + (x.jenis === 'ZIP' ? 'Lihat isi' : 'Pratinjau') + '</button></td></tr>';
+            }).join('') || '<tr><td colspan="6" class="shell-table-empty">' + (st.sudahCari ? 'Tidak ada lampiran yang cocok.' : 'Pilih tanggal, lalu klik Cari.') + '</td></tr>') + '</tbody></table></div>' +
+            '<div class="exec-pager-bar"><span class="tf-status" role="status">' + (n ? n + ' dipilih' : (st.terpotong ? 'Email terlalu banyak, sebagian tidak tampil. Persempit rentang tanggal.' : '')) + '</span><div class="um-toolbar"><input class="form-input" data-batch placeholder="Nama subfolder (opsional)" maxlength="60" style="width:190px;" value="' + esc(st.batch || '') + '" />' +
+            '<button type="button" class="btn-secondary" data-aksi="gabung"' + (n > 1 ? '' : ' disabled') + '>' + icon('layers') + '<span>Gabung PDF</span></button><button type="button" class="btn-primary" data-aksi="simpan"' + (n ? '' : ' disabled') + '>' + icon('folder') + '<span>Simpan ke Drive</span></button></div></div>';
+        };
+        gambar();
+
+        root.querySelector('form').addEventListener('submit', async function (e) {
+          e.preventDefault();
+          const f = {}, b = e.target.querySelector('button');
+          e.target.querySelectorAll('[data-f]').forEach(function (x) { f[x.dataset.f] = x.value; });
+          b.disabled = true; hasil.classList.add('td-memuat');
+          const r = await panggil('apiTundaCariLampiran', ctx.token, f);
+          b.disabled = false; hasil.classList.remove('td-memuat');
+          if (!r.ok) { ctx.showToast(r.message, true); return; }
+          st.items = r.items; st.pilih.clear(); st.sudahCari = true; st.terpotong = r.terpotong;
+          gambar();
+        });
+
+        const cari = function (k) { return st.items.filter(function (x) { return kunci(x) === k; })[0]; };
+        const kirim = function (x) { return { msgId: x.msgId, idx: x.idx, entri: x.entri }; };
+        const status = function (t) { const s = hasil.querySelector('.tf-status'); if (s) s.textContent = t; };
+        hasil.addEventListener('input', function (e) { if (e.target.matches('[data-batch]')) st.batch = e.target.value; });
+        hasil.addEventListener('change', function (e) {
+          const t = e.target;
+          if (t.matches('[data-s="jenis"]')) st.jenis = t.value;
+          else if (t.matches('[data-s="sembunyi"]')) st.sembunyi = t.checked;
+          else if (t.matches('[data-semua]')) tampil().forEach(function (x) { if (t.checked) st.pilih.add(kunci(x)); else st.pilih.delete(kunci(x)); });
+          else if (t.dataset.pilih) { if (t.checked) st.pilih.add(t.dataset.pilih); else st.pilih.delete(t.dataset.pilih); } else return;
+          gambar();
+        });
+        hasil.addEventListener('click', async (e) => {
+          const b = e.target.closest('[data-buka],[data-aksi]');
+          if (!b || b.disabled) return;
+          if (b.dataset.buka) {
+            const x = cari(b.dataset.buka);
+            b.disabled = true;
+            if (x.jenis === 'ZIP') {
+              const r = await panggil('apiTundaLihatZip', ctx.token, x.msgId, x.idx);
+              if (!r.ok) { b.disabled = false; ctx.showToast(r.message, true); return; }
+              // Isi ZIP menggantikan baris ZIP-nya, jadi tiap berkas dapat dipilih sendiri.
+              st.items.splice.apply(st.items, [st.items.indexOf(x), 1].concat(r.isi.map(function (i) { return Object.assign({}, x, { entri: i.entri, nama: i.nama, kb: i.kb, jenis: i.jenis, dariZip: x.nama }); })));
+              st.pilih.delete(kunci(x));
+              if (!r.isi.length) ctx.showToast('ZIP tidak berisi PDF atau gambar.', true);
+              gambar();
+              return;
+            }
+            const r = await panggil('apiTundaAmbilLampiran', ctx.token, kirim(x));
+            b.disabled = false;
+            if (!r.ok) { ctx.showToast(r.message, true); return; }
+            const url = URL.createObjectURL(new Blob([bytes(r.base64)], { type: tipe(r.nama) }));
+            ctx.openModal({ icon: 'file-text', title: x.nama, wide: true, bodyHtml: tipe(r.nama) === 'application/pdf' ? '<iframe title="Pratinjau" src="' + url + '" style="width:100%;height:66vh;border:0;"></iframe>' : '<img alt="' + esc(x.nama) + '" src="' + url + '" style="max-width:100%;display:block;margin:auto;" />' });
+            setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+            return;
+          }
+          const pilih = st.items.filter(function (x) { return st.pilih.has(kunci(x)); });
+          hasil.querySelectorAll('[data-aksi]').forEach(function (x) { x.disabled = true; });
+          if (b.dataset.aksi === 'simpan') await this.simpan(ctx, st, pilih, kirim, status);
+          else await this.gabung(ctx, st, pilih, kirim, status);
+          if (root.isConnected) gambar();
+        });
+        this.auto(ctx, root.querySelector('[data-auto]'));
+      }
+
+      /** Dikirim 5 berkas per panggilan: aman dari batas waktu dan kemajuannya terlihat. */
+      async simpan(ctx, st, pilih, kirim, status) {
+        let ok = 0, gagal = [], folder = '';
+        for (let i = 0; i < pilih.length; i += 5) {
+          status('Menyimpan ' + Math.min(i + 5, pilih.length) + ' dari ' + pilih.length + '…');
+          const bagian = pilih.slice(i, i + 5);
+          const r = await panggil('apiTundaSimpanLampiran', ctx.token, { items: bagian.map(kirim), batch: st.batch });
+          if (!r.berhasil) { gagal.push(r.message); break; }
+          folder = r.folder || folder; ok += r.berhasil.length;
+          r.gagal.forEach(function (g) { gagal.push(g.pesan); });
+          bagian.forEach(function (x) {
+            if (r.berhasil.some(function (y) { return y.msgId === x.msgId && y.idx === x.idx && (y.entri === undefined || y.entri === null ? undefined : y.entri) === x.entri; })) { x.tersimpan = true; st.pilih.delete(x.msgId + ':' + x.idx + (x.entri === undefined ? '' : ':' + x.entri)); }
+          });
+        }
+        ctx.showToast(ok + ' berkas tersimpan' + (folder ? ' di folder ' + folder : '') + (gagal.length ? ', gagal: ' + gagal[0] : '.'), gagal.length > 0);
+      }
+
+      async gabung(ctx, st, pilih, kirim, status) {
+        try {
+          if (pilih.some(function (x) { return x.jenis === 'ZIP'; })) throw new Error('Buka isi ZIP dulu, lalu pilih berkasnya.');
+          status('Menyiapkan penggabung PDF…');
+          await HiPortal.app.moduleLoader.muatRute('assign-TUNDA-pdf-tools');
+          const PDFLib = await HiPortal.views.tundaOps.muatPdfLib(), doc = await PDFLib.PDFDocument.create();
+          for (let i = 0; i < pilih.length; i++) {
+            status('Menggabungkan ' + (i + 1) + ' dari ' + pilih.length + '…');
+            const r = await panggil('apiTundaAmbilLampiran', ctx.token, kirim(pilih[i]));
+            if (!r.ok) throw new Error(pilih[i].nama + ': ' + r.message);
+            const b = bytes(r.base64);
+            if (tipe(r.nama) === 'application/pdf') {
+              const src = await PDFLib.PDFDocument.load(b);
+              (await doc.copyPages(src, src.getPageIndices())).forEach(function (p) { doc.addPage(p); });
+            } else {
+              const g = tipe(r.nama) === 'image/png' ? await doc.embedPng(b) : await doc.embedJpg(b), p = doc.addPage([595, 842]), s = Math.min(555 / g.width, 802 / g.height, 1);
+              p.drawImage(g, { x: (595 - g.width * s) / 2, y: (842 - g.height * s) / 2, width: g.width * s, height: g.height * s });
+            }
+          }
+          status('Menyimpan hasil gabungan…');
+          const r = await panggil('apiTundaSaveMergedPdf', ctx.token, { base64Pdf: await doc.saveAsBase64(), folderTarget: '' });
+          if (!r.ok) throw new Error(r.message);
+          st.pilih.clear();
+          ctx.showToast(r.message);
+        } catch (e) { ctx.showToast(e.message || 'PDF gagal digabung.', true); }
+      }
+
+      async auto(ctx, el, menit) {
+        const r = await panggil.apply(null, menit === undefined ? ['apiTundaAutoBa', ctx.token] : ['apiTundaAutoBa', ctx.token, menit]);
+        if (!el.isConnected) return;
+        if (menit !== undefined) ctx.showToast(r.ok ? (r.menit ? 'Unduh otomatis aktif.' : 'Unduh otomatis dimatikan.') : r.message, !r.ok);
+        if (!r.ok) { if (menit === undefined) el.innerHTML = '<div class="slot-card-body tf-kecil">' + esc(r.message) + '</div>'; else this.auto(ctx, el); return; }
+        el.innerHTML = '<div class="slot-card-header"><div class="slot-card-title">' + icon('clock') + '<span>Unduh Berita Acara Otomatis</span></div><div class="um-toolbar"><select class="form-select" aria-label="Jadwal">' +
+          [[0, 'Mati'], [15, 'Setiap 15 menit'], [30, 'Setiap 30 menit'], [60, 'Setiap 1 jam']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === r.menit ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select><button type="button" class="btn-secondary">' + icon('check-circle') + '<span>Cek kelengkapan</span></button></div></div>' +
+          '<div class="slot-card-body tf-kecil">' + (r.riwayat.map(function (x) { return '<div>' + (x.ok ? '✓ ' : '✕ ') + esc(waktu(x.waktu)) + ' — ' + esc(x.pesan || (x.ok ? 'Selesai' : 'Gagal')) + '</div>'; }).join('') || 'Belum ada riwayat unduhan otomatis.') + '</div>';
+        el.querySelector('select').addEventListener('change', (e) => { e.target.disabled = true; this.auto(ctx, el, Number(e.target.value)); });
+        el.querySelector('button').addEventListener('click', async function (e) {
+          const b = e.currentTarget; b.disabled = true;
+          const c = await panggil('apiTundaCekKelengkapanBa', ctx.token);
+          b.disabled = false;
+          ctx.showToast(c.ok ? (c.hilang ? c.hilang + ' dari ' + c.total + ' BA tidak ada di folder Drive: ' + c.contoh.slice(0, 3).join(', ') : 'Lengkap. ' + c.total + ' BA ada di folder Drive.') : c.message, !c.ok || c.hilang > 0);
+        });
+      }
+    }
+
+    /* ==================== VERIFIKASI EMAIL IASC ==================== */
+    const COCOK = { EXACT_NOREK_NAMA: ['Norek dan nama cocok', 'td-aging-ok'], NOREK_ONLY: ['Hanya norek cocok', 'td-aging-warn'], NAMA_ONLY: ['Hanya nama cocok', 'td-aging-crit'], MANUAL_VERIFIED: ['Diisi manual', ''] };
+    const STATUS = [['PENDING', 'Menunggu'], ['APPROVED', 'Disetujui'], ['REJECTED', 'Ditolak']];
+
+    class VerifikasiEmailView {
+      async mount(ctx) {
+        const root = ctx.container, st = { status: 'PENDING', cari: '', halaman: 1 }, pilih = new Set();
+        let urut = 0, tunda = 0;
+        root.innerHTML = '<div class="page-header-row"><div class="page-title-block"><h1>Verifikasi Email IASC</h1><p>Email yang disetujui mengisi tanggal IASC dan nomor tindak lanjut pada rekap berikutnya.</p></div><button type="button" class="btn-secondary" data-aksi="tambah">' + icon('edit-3') + '<span>Tambah manual</span></button></div>' +
+          '<div class="um-toolbar td-filter"><div class="td-subtabs" role="tablist" style="margin:0;"></div><div class="um-search-wrap"><span class="input-icon-left">' + icon('search') + '</span><input class="form-input with-left-icon" placeholder="Cari nama, norek, nomor tindak lanjut" aria-label="Cari" /></div></div><div class="slot-card" data-isi></div>';
+        const isi = root.querySelector('[data-isi]');
+        isi.innerHTML = '<div class="slot-card-body"><div class="spinner"></div></div>';
+
+        const muat = async function () {
+          const n = ++urut;
+          isi.classList.add('td-memuat');
+          const r = await panggil('apiTundaVerifikasi', ctx.token, st);
+          if (n !== urut || !root.isConnected) return; // sudah ada permintaan yang lebih baru
+          isi.classList.remove('td-memuat');
+          if (!r.ok) { isi.innerHTML = '<div class="slot-card-body">' + esc(r.message) + '</div>'; return; }
+          if (st.halaman > r.jumlahHalaman) { st.halaman = r.jumlahHalaman; muat(); return; }
+          pilih.clear();
+          root.querySelector('.td-subtabs').innerHTML = STATUS.map(function (s) { return '<button type="button" class="td-subtab-btn' + (s[0] === st.status ? ' active' : '') + '" data-status="' + s[0] + '">' + s[1] + ' (' + r.jumlah[s[0]] + ')</button>'; }).join('');
+          isi.innerHTML = (r.adaTab ? '' : '<div class="info-callout" style="margin:12px;">Email belum dikumpulkan. Buka Sheet Tunda, lalu pilih menu <strong>HiPortal &gt; Kumpulkan email IASC sekarang</strong>.</div>') +
+            '<div class="shell-table-wrap"><table class="shell-table tf-tabel"><thead><tr><th style="width:34px;"><input type="checkbox" data-semua aria-label="Pilih semua" /></th><th>Nasabah</th><th>Tindak Lanjut IASC</th><th>Email</th><th>Kecocokan</th></tr></thead><tbody>' +
+            (r.items.map(function (x) {
+              const c = COCOK[x.cocok] || [x.cocok, ''];
+              return '<tr><td><input type="checkbox" data-pilih="' + esc(x.key) + '" aria-label="Pilih" /></td><td><strong>' + esc(x.nama || '—') + '</strong><div class="tf-kecil td-mono">' + esc(x.norek || '—') + '</div></td><td class="td-mono">' + esc(x.ntl || '—') + '<div class="tf-kecil">' + esc(waktu(x.tglIasc)) + (x.layer ? ' · Layer ' + esc(x.layer) : '') + '</div></td>' +
+                '<td class="tf-potong">' + esc(x.subjek) + '<div class="tf-kecil">' + esc(waktu(x.waktuEmail)) + '</div>' + (x.cuplikan ? '<details class="tf-kecil"><summary>Cuplikan</summary>' + esc(x.cuplikan) + '</details>' : '') + '</td><td><span class="td-aging-pill ' + c[1] + '">' + esc(c[0]) + '</span></td></tr>';
+            }).join('') || '<tr><td colspan="5" class="shell-table-empty">Tidak ada data.</td></tr>') + '</tbody></table></div><div class="exec-pager-bar"><span>' + r.total + ' data · halaman ' + r.halaman + ' dari ' + r.jumlahHalaman + '</span><div class="um-toolbar">' +
+            '<button type="button" class="btn-secondary td-pager-btn" data-hal="-1"' + (r.halaman <= 1 ? ' disabled' : '') + '>Sebelumnya</button><button type="button" class="btn-secondary td-pager-btn" data-hal="1"' + (r.halaman >= r.jumlahHalaman ? ' disabled' : '') + '>Berikutnya</button>' +
+            STATUS.filter(function (s) { return s[0] !== st.status; }).reverse().map(function (s) { return '<button type="button" class="' + (s[0] === 'APPROVED' ? 'btn-primary' : 'btn-secondary') + ' td-pager-btn" data-jadi="' + s[0] + '" disabled>' + { APPROVED: 'Setujui', REJECTED: 'Tolak', PENDING: 'Kembalikan' }[s[0]] + '</button>'; }).join('') + '</div></div>';
+        };
+
+        root.querySelector('.td-subtabs').addEventListener('click', function (e) { const b = e.target.closest('[data-status]'); if (b) { st.status = b.dataset.status; st.halaman = 1; muat(); } });
+        root.querySelector('.um-search-wrap input').addEventListener('input', function (e) { st.cari = e.target.value; st.halaman = 1; clearTimeout(tunda); tunda = setTimeout(muat, 350); });
+        isi.addEventListener('change', function (e) {
+          if (e.target.matches('[data-semua]')) isi.querySelectorAll('[data-pilih]').forEach(function (c) { c.checked = e.target.checked; });
+          pilih.clear();
+          isi.querySelectorAll('[data-pilih]:checked').forEach(function (c) { pilih.add(c.dataset.pilih); });
+          isi.querySelectorAll('[data-jadi]').forEach(function (b) { b.disabled = !pilih.size; });
+        });
+        isi.addEventListener('click', async function (e) {
+          const b = e.target.closest('[data-hal],[data-jadi]');
+          if (!b || b.disabled) return;
+          if (b.dataset.hal) { st.halaman += Number(b.dataset.hal); muat(); return; }
+          isi.classList.add('td-memuat');
+          const r = await panggil('apiTundaVerifikasiUbah', ctx.token, Array.from(pilih), b.dataset.jadi);
+          ctx.showToast(r.ok ? r.jumlah + ' email diperbarui.' : r.message, !r.ok);
+          muat();
+        });
+        root.querySelector('[data-aksi="tambah"]').addEventListener('click', function () {
+          const kolom = [['norek', 'No Rekening'], ['nama', 'Nama Nasabah'], ['ntl', 'No Tindak Lanjut IASC'], ['waktuEmail', 'Waktu email IASC', 'datetime-local'], ['tglTrx', 'Tanggal transaksi', 'date']];
+          ctx.openModal({
+            icon: 'edit-3', title: 'Tambah data IASC', bodyHtml: '<div class="tf-grid" style="grid-template-columns:1fr;">' + kolom.map(function (k) { return '<div class="form-group"><label class="form-label" for="tv_' + k[0] + '">' + k[1] + '</label><input class="form-input" id="tv_' + k[0] + '" data-k="' + k[0] + '" type="' + (k[2] || 'text') + '" maxlength="120" /></div>'; }).join('') + '</div>',
+            footerHtml: '<button type="button" class="btn-primary" data-ok>Simpan</button>',
+            onMount: function (body, footer) {
+              const ok = footer.querySelector('[data-ok]');
+              ok.addEventListener('click', async function () {
+                const d = {};
+                body.querySelectorAll('[data-k]').forEach(function (x) { d[x.dataset.k] = x.value; });
+                ok.disabled = true;
+                const r = await panggil('apiTundaVerifikasiTambah', ctx.token, d);
+                ok.disabled = false;
+                if (!r.ok) { ctx.showToast(r.message, true); return; }
+                ctx.closeModal(); ctx.showToast('Data IASC ditambahkan.'); muat();
+              });
+            }
+          });
+        });
+        await muat();
+      }
+    }
+
+    const lampiran = new LampiranEmailView(), verifikasi = new VerifikasiEmailView();
+    global.PortalModules.register('assign-TUNDA-lampiran-email', function (ctx) { return lampiran.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-verifikasi-email', function (ctx) { return verifikasi.mount(ctx); });
+  })(window);
+</script>

@@ -260,6 +260,7 @@
         if (res && res.ok) {
           res.records = TundaClientStore.unpackRecords(res.recordColumns, res.recordRows);
           delete res.recordRows;
+          res.onboardDaily = (res.onboardDaily || []).map(function (o) { return { tglIso: o[0], monthKey: o[0].slice(0, 7), totalOnboard: Number(o[1]) || 0 }; });
         }
         return res;
       }
@@ -270,6 +271,7 @@
         return (rows || []).map(function (row) {
           const r = {};
           columns.forEach(function (c, i) { r[c] = row[i]; });
+          ['iascIso', 'iascEmail', 'noTindakLanjut'].forEach(function (k) { r[k] = r[k] || ''; });
           r.baris = Number(r.baris);
           r.saldo = Number(r.saldo) || 0;
           r.jumlahNorek = Number(r.jumlahNorek) || 0;
@@ -291,6 +293,47 @@
 
       getRecords() { return (this.data && this.data.records) || []; }
       getOnboardDaily() { return (this.data && this.data.onboardDaily) || []; }
+      getCapabilities() {
+        return (this.data && this.data.capabilities) || { canDashboard: true, canMaker: false, canReviewer: false, canXml: false, isViewOnly: true };
+      }
+
+      getAnalytics(filters) {
+        return TundaAnalyticsEngine.compute(this.getRecords(), this.getOnboardDaily(), filters);
+      }
+
+      downloadCsv(records, suffix, showToast) {
+        const rows = Array.isArray(records) ? records : this.getRecords();
+        const clean = function (v) { return String(v == null ? '' : v).replace(/[\r\n;"]+/g, ' ').trim(); };
+        let csv = 'PT BANK HIBANK INDONESIA — PENUNDAAN TRANSAKSI (IASC / TUNDA)\r\n';
+        csv += 'Waktu Unduh:;' + clean(DomHelper.formatExportTimestamp()) + '\r\n';
+        csv += 'No;Nama Nasabah;CIF;No Rekening;Cabang;Saldo Akhir;Tgl Tunda;Jam Tunda;Tgl Buka;Aging Rekening;Modus;No Register;Status\r\n';
+        rows.forEach(function (r, idx) {
+          csv += [
+            idx + 1, '"' + clean(r.nama) + '"', "'" + clean(r.cif), "'" + clean(r.norek),
+            '"' + clean(r.cabang) + '"', Math.round(Number(r.saldo || 0)),
+            '"' + clean(r.tglTundaDisplay) + '"', '"' + clean(r.jamTunda) + '"',
+            '"' + clean(r.bukaDisplay) + '"', '"' + clean(r.aging) + '"',
+            '"' + clean(r.modus) + '"', '"' + clean(r.nomorRegister) + '"', '"' + clean(r.statusLaporan) + '"'
+          ].join(';') + '\r\n';
+        });
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'HiPortal_Tunda_' + (suffix || 'Export') + '_' + DomHelper.formatFileTimestamp() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 350);
+        if (typeof showToast === 'function') showToast('File CSV Tunda berhasil diunduh.');
+      }
+    }
+
+    /** Data halaman kerja (kertas kerja, revisi, Berita Acara, tautan). Baru dimuat saat halaman kerja dibuka. */
+    class TundaWorkStore extends BaseClientStore {
+      constructor() { super('TundaWorkStore', 10 * 60 * 1000); }
+
+      async fetchFromServer(token) { return GasRpcClient.call('apiTundaWorkBundle', token); }
+
       getKertasKerja() { return (this.data && this.data.kertasKerja) || []; }
       getRevisiList() { return (this.data && this.data.revisiList) || []; }
       getLibraryLinks() { return (this.data && this.data.libraryLinks) || []; }
@@ -307,13 +350,7 @@
       }
       getReviewSession() { return (this.data && this.data.reviewSession) || null; }
       getSpreadsheetUrl() { return (this.data && this.data.spreadsheetUrl) || ''; }
-      getCapabilities() {
-        return (this.data && this.data.capabilities) || { canDashboard: true, canMaker: false, canReviewer: false, canXml: false, isViewOnly: true };
-      }
-
-      getAnalytics(filters) {
-        return TundaAnalyticsEngine.compute(this.getRecords(), this.getOnboardDaily(), filters);
-      }
+      getCapabilities() { return (this.data && this.data.capabilities) || {}; }
 
       addLocalKertasKerja(row) {
         if (!this.data || !row) return;
@@ -350,35 +387,10 @@
         if (res.folderUrl) this.data.beritaAcaraFolderUrl = res.folderUrl;
         this.notify();
       }
-
-      downloadCsv(records, suffix, showToast) {
-        const rows = Array.isArray(records) ? records : this.getRecords();
-        const clean = function (v) { return String(v == null ? '' : v).replace(/[\r\n;"]+/g, ' ').trim(); };
-        let csv = 'PT BANK HIBANK INDONESIA — PENUNDAAN TRANSAKSI (IASC / TUNDA)\r\n';
-        csv += 'Waktu Unduh:;' + clean(DomHelper.formatExportTimestamp()) + '\r\n';
-        csv += 'No;Nama Nasabah;CIF;No Rekening;Cabang;Saldo Akhir;Tgl Tunda;Jam Tunda;Tgl Buka;Aging Rekening;Modus;No Register;Status\r\n';
-        rows.forEach(function (r, idx) {
-          csv += [
-            idx + 1, '"' + clean(r.nama) + '"', "'" + clean(r.cif), "'" + clean(r.norek),
-            '"' + clean(r.cabang) + '"', Math.round(Number(r.saldo || 0)),
-            '"' + clean(r.tglTundaDisplay) + '"', '"' + clean(r.jamTunda) + '"',
-            '"' + clean(r.bukaDisplay) + '"', '"' + clean(r.aging) + '"',
-            '"' + clean(r.modus) + '"', '"' + clean(r.nomorRegister) + '"', '"' + clean(r.statusLaporan) + '"'
-          ].join(';') + '\r\n';
-        });
-        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'HiPortal_Tunda_' + (suffix || 'Export') + '_' + DomHelper.formatFileTimestamp() + '.csv';
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 350);
-        if (typeof showToast === 'function') showToast('File CSV Tunda berhasil diunduh.');
-      }
     }
 
     HiPortal.stores.tunda = new TundaClientStore();
+    HiPortal.stores.tundaWork = new TundaWorkStore();
     HiPortal.core.TundaAnalyticsEngine = TundaAnalyticsEngine;
   })(window);
 </script>

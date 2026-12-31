@@ -65,32 +65,59 @@
   .hp-banner-full { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; }
 
   /* Kelola banner */
-  .hp-slot { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hibank-border); }
-  .hp-slot:last-child { border-bottom: none; }
-  .hp-slot-thumb {
+  .hp-pustaka { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 10px; margin-top: 14px; }
+  .hp-gambar {
+    position: relative;
+    display: block;
+    padding: 8px;
+    border: 1px solid var(--hibank-border);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+  }
+  .hp-gambar.aktif { border-color: var(--hibank-teal); box-shadow: 0 0 0 1px var(--hibank-teal); }
+  .hp-gambar.penuh { cursor: not-allowed; }
+  .hp-gambar.penuh .hp-gambar-thumb { opacity: 0.5; }
+  .hp-gambar:focus-within { outline: 2px solid var(--hibank-orange); outline-offset: 2px; }
+  .hp-gambar-thumb {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 128px;
-    height: 60px;
-    flex-shrink: 0;
-    border-radius: 8px;
+    height: 64px;
+    border-radius: 6px;
     background: var(--hibank-surface-alt);
     font-size: 12px;
     color: var(--hibank-ink-muted);
     overflow: hidden;
   }
-  .hp-slot-thumb img { width: 100%; height: 100%; object-fit: contain; }
-  .hp-slot-main { flex: 1; min-width: 0; }
-  .hp-slot-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-
-  .hp-slot-name { font-size: 13px; color: var(--hibank-ink-muted); overflow-wrap: anywhere; }
+  .hp-gambar-thumb img { width: 100%; height: 100%; object-fit: contain; }
+  .hp-gambar-nama { display: block; margin-top: 7px; font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .hp-gambar-status { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--hibank-ink-muted); }
+  .hp-gambar-status input { margin: 0; accent-color: var(--hibank-teal); }
+  .hp-jumlah { margin-right: auto; font-size: 13px; color: var(--hibank-ink-muted); }
   .hp-folder { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-  .hp-folder .hp-slot-actions { margin-top: 0; }
+  .hp-folder-aksi { display: flex; flex-wrap: wrap; gap: 6px; }
   .hp-folder a { text-decoration: none; }
   .hp-folder-link { display: flex; gap: 8px; margin-top: 14px; }
   .hp-folder-link .form-input { flex: 1; min-width: 0; }
   .hp-skipped { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+
+  /* Popup dan halaman maintenance */
+  .mt-popup { z-index: 95; }
+  .mt-popup .modal-body { display: flex; flex-direction: column; gap: 16px; }
+  .mt-item strong { display: block; font-size: 14.5px; }
+  .mt-item time { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 600; color: var(--hibank-teal); }
+  .mt-item p, .mt-alasan { white-space: pre-line; overflow-wrap: anywhere; }
+  .mt-item p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; }
+  .mt-hitung { margin-right: auto; font-size: 12.5px; color: var(--hibank-ink-muted); }
+  .mt-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 14px; align-items: end; }
+  .mt-lebar { grid-column: 1 / -1; }
+  .mt-kaki { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+  .mt-alasan { max-width: 360px; }
+  .mt-status { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; background: var(--hibank-surface-alt); color: var(--hibank-ink-muted); }
+  .mt-BERLANGSUNG { background: var(--hibank-orange-soft); color: var(--hibank-orange); }
+  .mt-AKAN_DATANG { background: var(--hibank-teal-soft); color: var(--hibank-teal); }
+  @media (max-width: 1180px) { .mt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 560px) { .mt-grid { grid-template-columns: minmax(0, 1fr); } }
 
   /* Sapaan */
   .hp-home-hero {
@@ -125,8 +152,12 @@
   .hp-home-side { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
 
   /* Menu */
-  .hp-home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: 12px; }
-  .hp-home-grid.small { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+  .hp-home-menu { container-type: inline-size; display: flex; flex-direction: column; gap: 12px; }
+  .hp-home-grid { --batas: 4; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+  .hp-home-grid .hp-home-card { --k: min(var(--kolom), var(--batas)); box-sizing: border-box; width: calc((100% - (var(--k) - 1) * 12px) / var(--k) - 0.1px); }
+  @container (max-width: 1120px) { .hp-home-grid { --batas: 3; } }
+  @container (max-width: 820px) { .hp-home-grid { --batas: 2; } }
+  @container (max-width: 540px) { .hp-home-grid { --batas: 1; } }
   .hp-home-card {
     display: flex;
     flex-direction: column;
@@ -187,8 +218,6 @@
   @media (max-width: 640px) {
     .hp-home-hero { padding: 13px 15px; }
     .hp-home-hero h1 { font-size: 18px; }
-    .hp-slot { align-items: flex-start; }
-    .hp-slot-thumb { width: 84px; height: 48px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .hp-banner-slide, .hp-home-card { transition: none; }
@@ -209,7 +238,7 @@
     'use strict';
 
     const HiPortal = global.HiPortal;
-    const { DomHelper, GasRpcClient, IconRegistry, modules } = HiPortal.core;
+    const { DomHelper, GasRpcClient, IconRegistry, SafeStorage, modules } = HiPortal.core;
 
     if (!IconRegistry.PATHS.home) {
       IconRegistry.PATHS.home = '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>';
@@ -221,10 +250,13 @@
     const CAROUSEL_AKTIF = true;
     const SLIDE_MS = 6000;
     const LINKS_SHOWN = 3;
+    const MAKS_AKTIF = 3;
+    const POPUP_MS = 5000;
+    const KUNCI_INFO = 'hiportal_info_maintenance';
     const REFRESH_MS = 5 * 60 * 1000;
 
     const DESKRIPSI = {
-      ADMIN: 'Kelola user, hak akses, dan audit log.',
+      ADMIN: 'Kelola user, hak akses, dan jadwal maintenance.',
       EXECUTIVE: 'Ringkasan seluruh dashboard AML.',
       RISK_RATING: 'Sebaran tingkat risiko nasabah.',
       KORESPONDENSI: 'Surat masuk, balasan, dan nomor memo.',
@@ -278,7 +310,7 @@
           const res = await GasRpcClient.call('apiHomeListBanners', this.ctx.token);
           if (!res || !res.ok) throw new Error((res && res.message) || 'Gagal memuat banner.');
           HomeCarousel.slides = res.slides;
-          HomeCarousel.info = res;
+          HomeCarousel.pesan = res.message || '';
           HomeCarousel.loadedAt = Date.now();
         } catch (e) {
           // Banner hanya pelengkap: kegagalannya tidak boleh mengganggu menu.
@@ -296,7 +328,7 @@
         this.root.classList.toggle('hidden', !slides.length && !this.isAdmin);
         if (!slides.length) {
           this.root.innerHTML = this.isAdmin
-            ? '<div class="hp-banner-empty"><span>' + esc((HomeCarousel.info && HomeCarousel.info.message) || 'Belum ada gambar carousel. Hanya Admin yang melihat kotak ini.') + '</span>' +
+            ? '<div class="hp-banner-empty"><span>' + esc(HomeCarousel.pesan || 'Belum ada gambar carousel. Hanya Admin yang melihat kotak ini.') + '</span>' +
               '<button type="button" class="btn-secondary">' + IconRegistry.svg('image', 'icon-sm') + '<span>Kelola Banner</span></button></div>'
             : '';
           const add = this.root.querySelector('button');
@@ -350,61 +382,113 @@
         });
       }
 
-      openManager(notice) {
+      async openManager(notice) {
         const self = this, ctx = this.ctx, esc = DomHelper.escapeHtml;
-        const info = HomeCarousel.info || {}, slides = HomeCarousel.slides || [], skipped = info.skipped || [];
-        const rows = slides.map(function (s, i) {
-          return '<div class="hp-slot"><div class="hp-slot-thumb"><img src="' + esc(s.src) + '" alt="" /></div>' +
-            '<div class="hp-slot-main"><strong>Slide ' + (i + 1) + '</strong><div class="hp-slot-name">' + esc(s.title) + '</div></div></div>';
-        }).join('');
-        ctx.openModal({
-          icon: 'image', title: 'Kelola Banner', scrollable: true,
-          bodyHtml: '<p class="form-hint" style="margin:0;">Carousel menampilkan 3 gambar yang paling baru diunggah ke folder Drive. Untuk mengganti, unggah gambar baru atau hapus yang lama di folder itu.</p>' +
-            '<p class="form-hint" style="margin:0;">Format JPG, PNG, WEBP, atau GIF, maksimal 2 MB. Ukuran yang pas: 1600 × 266 piksel. Gambar terlihat oleh semua user portal, jadi jangan memuat data nasabah.</p>' +
-            '<div class="form-alert' + (notice || info.message ? '' : ' hidden') + '" data-banner-error>' + esc(notice || info.message || '') + '</div>' +
-            (info.folder
-              ? '<div class="hp-folder"><span>Folder: <strong>' + esc(info.folder.name) + '</strong></span><div class="hp-slot-actions">' +
-                '<a class="btn-secondary" href="' + esc(info.folder.url) + '" target="_blank" rel="noopener noreferrer"><span>Buka folder</span></a>' +
-                '<button type="button" class="btn-secondary" data-act="refresh"><span>Perbarui</span></button></div></div>' +
-                (rows || '<p class="form-hint">Belum ada gambar yang bisa ditampilkan di folder ini.</p>')
-              : '') +
-            (skipped.length ? '<div class="form-hint">Tidak ditampilkan:<ul class="hp-skipped">' + skipped.map(function (f) {
-              return '<li>' + esc(f.name) + ' (' + esc(f.reason) + ')</li>';
-            }).join('') + '</ul></div>' : '') +
-            '<div class="hp-folder-link"><input type="text" class="form-input" aria-label="Link folder Google Drive" placeholder="' + (info.folder ? 'Ganti folder: tempel link folder Drive' : 'Tempel link folder Drive') + '" data-banner-link />' +
-            '<button type="button" class="btn-secondary" data-act="save"><span>Simpan</span></button></div>',
-          onMount: function (body) {
-            const linkEl = body.querySelector('[data-banner-link]'), errEl = body.querySelector('[data-banner-error]');
-            const run = async function (btn, label, job) {
-              const buttons = body.querySelectorAll('button'), text = btn.querySelector('span'), old = text.textContent;
-              errEl.classList.add('hidden');
-              buttons.forEach(function (b) { b.disabled = true; });
-              text.textContent = label;
-              let failed = '';
-              try {
-                const res = job ? await job() : null;
-                if (job && (!res || !res.ok)) throw new Error((res && res.message) || 'Gagal menyimpan folder.');
-                if (res) ctx.showToast(res.message);
-                if (!(await self.load(true))) failed = 'Gambar gagal dimuat. Coba klik Perbarui lagi.';
-                if (body.isConnected && body.querySelector('[data-banner-link]') === linkEl) self.openManager(failed);
-              } catch (e) {
-                text.textContent = old;
-                buttons.forEach(function (b) { b.disabled = false; });
-                errEl.textContent = e.message;
-                errEl.classList.remove('hidden');
-              }
-            };
-            body.querySelector('[data-act="save"]').addEventListener('click', function () {
-              run(this, 'Menyimpan…', function () { return GasRpcClient.call('apiHomeSetBannerFolder', ctx.token, linkEl.value.trim()); });
+        const seq = this.managerSeq = (this.managerSeq || 0) + 1;
+        const buka = function (bodyHtml, footerHtml, onMount) {
+          ctx.openModal({ icon: 'image', title: 'Kelola Banner', wide: true, scrollable: true, bodyHtml: bodyHtml, footerHtml: footerHtml, onMount: onMount });
+        };
+        buka('<div data-banner-memuat style="display:flex;align-items:center;gap:12px;"><div class="spinner"></div><span>Memuat isi folder…</span></div>', '');
+        let lib;
+        try { lib = await GasRpcClient.call('apiHomeBannerLibrary', ctx.token); } catch (e) { lib = { ok: false, message: e.message }; }
+        if (seq !== this.managerSeq || !document.querySelector('[data-banner-memuat]')) return; // ditutup selagi memuat
+        lib = Object.assign({ items: [], aktif: [], skipped: [] }, lib);
+        let aktif = lib.aktif.slice();
+        const pesan = notice || lib.message || '';
+
+        buka('<p class="form-hint" style="margin:0;">Aktifkan 1 sampai ' + MAKS_AKTIF + ' gambar dari folder Drive. Gambar tampil sesuai urutan dipilih.</p>' +
+          '<p class="form-hint" style="margin:0;">Format JPG, PNG, WEBP, atau GIF, maksimal 2 MB. Ukuran yang pas: 1600 × 266 piksel. Gambar terlihat oleh semua user portal, jadi jangan memuat data nasabah.</p>' +
+          '<div class="form-alert' + (pesan ? '' : ' hidden') + '" role="alert" data-banner-error>' + esc(pesan) + '</div>' +
+          (lib.folder
+            ? '<div class="hp-folder"><span>Folder: <strong>' + esc(lib.folder.name) + '</strong></span><div class="hp-folder-aksi">' +
+              '<a class="btn-secondary" href="' + esc(lib.folder.url) + '" target="_blank" rel="noopener noreferrer"><span>Buka folder</span></a>' +
+              '<button type="button" class="btn-secondary" data-act="refresh"><span>Perbarui</span></button></div></div>' +
+              (lib.items.length ? '<div class="hp-pustaka">' + lib.items.map(function (g) {
+                return '<label class="hp-gambar" data-gambar="' + esc(g.id) + '"><span class="hp-gambar-thumb">…</span><span class="hp-gambar-nama">' + esc(g.title) + '</span>' +
+                  '<span class="hp-gambar-status"><input type="checkbox" /><span></span></span></label>';
+              }).join('') + '</div>' : '<p class="form-hint">Belum ada gambar yang bisa ditampilkan di folder ini.</p>')
+            : '') +
+          (lib.skipped.length ? '<div class="form-hint" style="margin-top:12px;">Tidak bisa dipakai:<ul class="hp-skipped">' + lib.skipped.map(function (f) {
+            return '<li>' + esc(f.name) + ' (' + esc(f.reason) + ')</li>';
+          }).join('') + '</ul></div>' : '') +
+          '<div class="hp-folder-link"><input type="text" class="form-input" aria-label="Link folder Google Drive" placeholder="' + (lib.folder ? 'Ganti folder: tempel link folder Drive' : 'Tempel link folder Drive') + '" data-banner-link />' +
+          '<button type="button" class="btn-secondary" data-act="folder"><span>' + (lib.folder ? 'Ganti folder' : 'Simpan folder') + '</span></button></div>',
+        lib.items.length ? '<span class="hp-jumlah" aria-live="polite"></span><button type="button" class="btn-primary" data-act="simpan"><span>Simpan pilihan</span></button>' : '',
+        function (body, footer) {
+          const linkEl = body.querySelector('[data-banner-link]'), errEl = body.querySelector('[data-banner-error]');
+          const kartu = Array.from(body.querySelectorAll('[data-gambar]')), simpan = footer.querySelector('[data-act="simpan"]');
+          let sibuk = false;
+          const gambar = function () {
+            kartu.forEach(function (el) {
+              const urut = aktif.indexOf(el.getAttribute('data-gambar')), cb = el.querySelector('input'), penuh = urut === -1 && aktif.length >= MAKS_AKTIF;
+              cb.checked = urut !== -1;
+              cb.disabled = penuh || sibuk;
+              el.classList.toggle('aktif', urut !== -1);
+              el.classList.toggle('penuh', penuh);
+              el.querySelector('.hp-gambar-status span').textContent = urut === -1 ? 'Nonaktif' : 'Aktif, urutan ' + (urut + 1);
             });
-            const refresh = body.querySelector('[data-act="refresh"]');
-            if (refresh) refresh.addEventListener('click', function () { run(this, 'Memuat…', null); });
-          }
+            if (!simpan) return;
+            footer.querySelector('.hp-jumlah').textContent = aktif.length ? aktif.length + ' dari ' + MAKS_AKTIF + ' aktif' : 'Aktifkan minimal 1 gambar';
+            simpan.disabled = sibuk || !aktif.length;
+          };
+          kartu.forEach(function (el) {
+            el.querySelector('input').addEventListener('change', function () {
+              const id = el.getAttribute('data-gambar');
+              aktif = this.checked ? aktif.concat([id]).slice(0, MAKS_AKTIF) : aktif.filter(function (x) { return x !== id; });
+              gambar();
+            });
+          });
+          gambar();
+          self.muatThumb(kartu);
+
+          const run = async function (btn, label, method, arg) {
+            const text = btn.querySelector('span'), old = text.textContent;
+            const tombol = Array.from(body.querySelectorAll('button')).concat(Array.from(footer.querySelectorAll('button')));
+            errEl.classList.add('hidden');
+            sibuk = true; gambar();
+            tombol.forEach(function (b) { b.disabled = true; });
+            text.textContent = label;
+            try {
+              const res = await GasRpcClient.call(method, ctx.token, arg);
+              if (!res || !res.ok) throw new Error((res && res.message) || 'Gagal menyimpan.');
+              ctx.showToast(res.message);
+              const termuat = await self.load(true);
+              if (!linkEl.isConnected) return;
+              if (method === 'apiHomeBannerSetAktif' && termuat) ctx.closeModal();
+              else self.openManager(termuat ? '' : 'Tersimpan, tetapi gambar gagal dimuat. Klik Perbarui.');
+            } catch (e) {
+              text.textContent = old;
+              tombol.forEach(function (b) { b.disabled = false; });
+              sibuk = false; gambar();
+              errEl.textContent = e.message;
+              errEl.classList.remove('hidden');
+              errEl.scrollIntoView({ block: 'nearest' });
+            }
+          };
+          if (simpan) simpan.addEventListener('click', function () { run(this, 'Menyimpan…', 'apiHomeBannerSetAktif', aktif); });
+          body.querySelector('[data-act="folder"]').addEventListener('click', function () { run(this, 'Menyimpan…', 'apiHomeSetBannerFolder', linkEl.value.trim()); });
+          const refresh = body.querySelector('[data-act="refresh"]');
+          if (refresh) refresh.addEventListener('click', function () { self.openManager(); });
         });
+      }
+
+      /** Gambar kecil dimuat bertahap dan berhenti bila jendela ditutup. */
+      async muatThumb(kartu) {
+        for (let i = 0; i < kartu.length; i += 6) {
+          const bagian = kartu.slice(i, i + 6);
+          let res = null;
+          try { res = await GasRpcClient.call('apiHomeBannerThumbs', this.ctx.token, bagian.map(function (el) { return el.getAttribute('data-gambar'); })); } catch (e) { /* nama gambar tetap terlihat */ }
+          if (!bagian[0].isConnected) return;
+          bagian.forEach(function (el) {
+            const src = res && res.ok && res.thumbs[el.getAttribute('data-gambar')], wadah = el.querySelector('.hp-gambar-thumb');
+            wadah.textContent = src ? '' : 'Tanpa pratinjau';
+            if (src) { const img = document.createElement('img'); img.src = src; img.alt = ''; wadah.appendChild(img); }
+          });
+        }
       }
     }
     HomeCarousel.slides = null;
-    HomeCarousel.info = null;
+    HomeCarousel.pesan = '';
     HomeCarousel.loadedAt = 0;
 
     class MainHomeView {
@@ -435,10 +519,12 @@
             '</article>';
         });
         // Menu tanpa submenu dikelompokkan sendiri supaya tinggi card dalam satu baris seragam.
-        const gridHtml = function (isMulti, cls) {
-          const html = cards.filter(function (c, gi) { return (groups[gi].items.length > 1) === isMulti; }).join('');
-          return html ? '<div class="hp-home-grid' + cls + '">' + html + '</div>' : '';
-        };
+        const isi = function (isMulti) { return cards.filter(function (c, gi) { return (groups[gi].items.length > 1) === isMulti; }); };
+        const banyak = isi(true), tunggal = isi(false);
+        // Jumlah kolom dipilih supaya baris terakhir tidak menyisakan satu card saja; baris yang kurang penuh rata tengah.
+        const n = banyak.length || tunggal.length;
+        const kolom = n > 3 && (n % 4 === 0 || n % 4 === 3) ? 4 : 3;
+        const gridHtml = function (list) { return list.length ? '<div class="hp-home-grid" style="--kolom:' + kolom + ';">' + list.join('') + '</div>' : ''; };
 
         ctx.container.innerHTML =
           '<div class="hp-home">' +
@@ -448,7 +534,7 @@
           '<div class="hp-home-side"><span class="hp-home-date" data-home-date></span>' +
           (user.isAdmin ? '<button type="button" class="hp-home-manage">' + IconRegistry.svg('image', 'icon-sm') + '<span>Kelola Banner</span></button>' : '') +
           '</div></section>' +
-          gridHtml(true, '') + gridHtml(false, ' small') + '</div>';
+          '<div class="hp-home-menu">' + gridHtml(banyak) + gridHtml(tunggal) + '</div></div>';
 
         ctx.container.querySelectorAll('.hp-home-card').forEach(function (card) {
           card.addEventListener('click', function (evt) {
@@ -483,6 +569,72 @@
         ctx.registerCleanup(function () { clearInterval(timer); carousel.stop(); });
       }
     }
+
+    /** Popup jadwal maintenance/update saat login. Tertutup sendiri setelah 5 detik atau lewat tombol Tutup. */
+    class InfoMaintenance {
+      /** Setelah login selalu tampil. Saat sesi lama dibuka lagi, hanya jadwal yang belum pernah dilihat. */
+      async cek(app, token, dilanjutkan) {
+        if (app.token !== token) return;
+        let res = null;
+        try { res = await GasRpcClient.call('apiMaintenanceInfo', token); } catch (e) { return; }
+        if (!res || !res.ok || app.token !== token) return;
+        const dilihat = String(SafeStorage.get(KUNCI_INFO) || '').split(',');
+        const items = res.items.filter(function (j) { return !dilanjutkan || dilihat.indexOf(j.kunci) === -1; });
+        if (!items.length) return;
+        SafeStorage.set(KUNCI_INFO, res.items.map(function (j) { return j.kunci; }).join(','));
+        this.buka(items);
+      }
+
+      /** "Sabtu, 2 Januari 2027, 22.00–23.30 WIB" atau rentang dua tanggal. */
+      rentang(j) {
+        const a = j.mulai.split(' '), b = j.selesai.split(' ');
+        const tgl = function (t, hari) {
+          const o = { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' };
+          if (hari) o.weekday = 'long';
+          return new Date(t + 'T00:00:00Z').toLocaleDateString('id-ID', o);
+        };
+        const jam = function (t) { return t.replace(':', '.'); };
+        return a[0] === b[0]
+          ? tgl(a[0], true) + ', ' + jam(a[1]) + '–' + jam(b[1]) + ' WIB'
+          : tgl(a[0]) + ' ' + jam(a[1]) + ' sampai ' + tgl(b[0]) + ' ' + jam(b[1]) + ' WIB';
+      }
+
+      buka(items) {
+        this.tutup();
+        const esc = DomHelper.escapeHtml, el = document.createElement('div');
+        el.className = 'modal-overlay mt-popup';
+        el.innerHTML = '<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="mtJudul"><div class="modal-header"><div class="modal-title" id="mtJudul">' + IconRegistry.svg('alert-circle') +
+          '<span>Informasi HiPortal</span></div></div><div class="modal-body">' + items.map((j) => {
+            const nama = j.jenis === 'UPDATE' ? 'Update' : 'Maintenance';
+            return '<div class="mt-item"><strong>' + (j.status === 'BERLANGSUNG' ? nama + ' sedang berlangsung' : 'Akan ada ' + nama.toLowerCase()) + '</strong><time>' + esc(this.rentang(j)) + '</time><p>' + esc(j.alasan) + '</p></div>';
+          }).join('') + '</div><div class="modal-footer"><span class="mt-hitung"></span><button type="button" class="btn-primary">Tutup</button></div></div>';
+        this.fokus = document.activeElement;
+        document.body.appendChild(el);
+        this.el = el;
+        const akhir = Date.now() + POPUP_MS, hitung = el.querySelector('.mt-hitung');
+        const tik = () => {
+          const sisa = Math.ceil((akhir - Date.now()) / 1000);
+          if (sisa <= 0) { this.tutup(); return; }
+          hitung.textContent = 'Tertutup dalam ' + sisa + ' detik';
+        };
+        tik();
+        this.timer = setInterval(tik, 200);
+        el.addEventListener('click', (e) => { if (e.target === el || e.target.closest('button')) this.tutup(); });
+        this.tombol = (e) => { if (e.key === 'Escape') { e.stopPropagation(); this.tutup(); } };
+        document.addEventListener('keydown', this.tombol, true);
+        el.querySelector('button').focus();
+      }
+
+      tutup() {
+        if (!this.el) return;
+        clearInterval(this.timer);
+        document.removeEventListener('keydown', this.tombol, true);
+        this.el.remove();
+        this.el = null;
+        if (this.fokus && this.fokus.isConnected) this.fokus.focus();
+      }
+    }
+    HiPortal.views.infoMaintenance = new InfoMaintenance();
 
     const mainHomeView = new MainHomeView();
     HiPortal.views.mainHome = mainHomeView;

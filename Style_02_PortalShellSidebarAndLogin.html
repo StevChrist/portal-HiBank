@@ -277,6 +277,8 @@
     margin-bottom: 10px;
   }
 
+  .nav-single { margin-bottom: 12px; }
+
   .nav-group-toggle {
     width: 100%;
     border: none;
@@ -532,6 +534,11 @@
       border: 1px solid transparent;
     }
 
+    .portal-shell.sidebar-closed .nav-single { margin: 0 0 6px; display: flex; justify-content: center; }
+    .portal-shell.sidebar-closed .nav-single .nav-item-btn { width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 10px; }
+    .portal-shell.sidebar-closed .nav-single .nav-item-label { display: none; }
+    .portal-shell.sidebar-closed .nav-single .icon { width: 20px; height: 20px; }
+
     .portal-shell.sidebar-closed .nav-group-left,
     .portal-shell.sidebar-closed .nav-group-chevron,
     .portal-shell.sidebar-closed .nav-list {
@@ -709,6 +716,8 @@
     gap: 8px;
     min-width: 0;
   }
+
+  .tanpa-grup .breadcrumb-section, .tanpa-grup .breadcrumb-sep { display: none; }
 
   .breadcrumb-section {
     font-size: 12.5px;

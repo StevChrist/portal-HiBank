@@ -21,48 +21,48 @@ class TundaBusinessService {
   syncBundle(token) {
     const auth = this.auth.requireAssignmentRole(token, 'TUNDA', 'DASHBOARD_ANY');
     if (!auth.ok) return auth;
-
     const user = auth.user;
-    const eff = AssignmentCatalog.getEffectiveAssignments(user.accessType, user.assignments);
-    const roles = eff.TUNDA || [];
-    const canMaker = user.isAdmin || roles.indexOf('MAKER') !== -1;
-    const canReviewer = user.isAdmin || roles.indexOf('REVIEWER') !== -1;
-    const canXml = canMaker || canReviewer;
+    if (!TundaAkses.timAml(user)) return { ok: false, code: 'FORBIDDEN', message: 'Data ini hanya untuk tim AML.' };
 
     const ds = this.repo.loadDashboardDataset();
-    const kertasKerja = this.repo.loadKertasKerja();
-    const revisiList = this.repo.loadRevisiList();
-    const beritaAcaraList = this.repo.loadBeritaAcaraList();
-    const beritaAcaraLastSync = this.repo.readPropJson(TUNDA_CONFIG.BERITA_ACARA_LASTSYNC_PROP) || '';
-    const reviewSession = this.repo.readPropJson(TUNDA_CONFIG.REVIEW_SESSION_PROP) || null;
-
     return {
       ok: true,
       storageMode: ds.mode,
       syncedAt: new Date().toISOString(),
-      spreadsheetUrl: this.repo.getSpreadsheetUrl(),
-      currentUserName: user.fullName || user.username,
-      capabilities: {
-        canDashboard: true,
-        canMaker: canMaker,
-        canReviewer: canReviewer,
-        canXml: canXml,
-        isViewOnly: !canMaker && !canReviewer
-      },
+      capabilities: this.capabilities(user),
       // Dikirim sebagai tabel supaya ringkas; TundaClientStore mengubahnya menjadi objek.
       recordColumns: TUNDA_REKAP_KOLOM.map(function (k) { return k[0]; }),
       recordRows: ds.rows,
       rekap: ds.rekap,
-      onboardDaily: ds.onboardDaily,
-      kertasKerja: kertasKerja,
-      revisiList: revisiList,
-      beritaAcaraList: beritaAcaraList,
-      beritaAcaraLastSync: beritaAcaraLastSync,
+      onboardDaily: ds.onboardDaily.map(function (o) { return [o.tglIso, o.totalOnboard]; })
+    };
+  }
+
+  capabilities(user) {
+    const roles = TundaAkses.rolesUser(user);
+    const canMaker = user.isAdmin || roles.indexOf('MAKER') !== -1;
+    const canReviewer = user.isAdmin || roles.indexOf('REVIEWER') !== -1;
+    return { canDashboard: true, canMaker: canMaker, canReviewer: canReviewer, canXml: canMaker || canReviewer, isViewOnly: !canMaker && !canReviewer };
+  }
+
+  /** Kertas kerja, revisi, Berita Acara, dan tautan. Dimuat saat halaman kerja dibuka, bukan bersama dashboard. */
+  workBundle(token) {
+    const auth = this.auth.requireAssignmentRole(token, 'TUNDA', TUNDA_ROLE_AML);
+    if (!auth.ok) return auth;
+    const caps = this.capabilities(auth.user);
+    const kerja = caps.canXml;
+    return {
+      ok: true,
+      capabilities: caps,
+      spreadsheetUrl: this.repo.getSpreadsheetUrl(),
+      kertasKerja: kerja ? this.repo.loadKertasKerja() : [],
+      revisiList: kerja ? this.repo.loadRevisiList() : [],
+      beritaAcaraList: kerja ? this.repo.loadBeritaAcaraList() : [],
+      beritaAcaraLastSync: this.repo.readPropJson(TUNDA_CONFIG.BERITA_ACARA_LASTSYNC_PROP) || '',
       beritaAcaraFolderUrl: 'https://drive.google.com/drive/folders/' + TUNDA_CONFIG.BERITA_ACARA_FOLDER_ID,
       beritaAcaraCategories: TUNDA_CONFIG.BERITA_ACARA_CATEGORIES,
-      reviewSession: reviewSession,
-      libraryLinks: TUNDA_CONFIG.LIBRARY_LINKS,
-      agingBuckets: TUNDA_CONFIG.AGING_BUCKETS
+      reviewSession: kerja ? this.repo.readPropJson(TUNDA_CONFIG.REVIEW_SESSION_PROP) || null : null,
+      libraryLinks: TUNDA_CONFIG.LIBRARY_LINKS
     };
   }
 
@@ -175,7 +175,9 @@ class TundaBusinessService {
       }
 
       // Combined Hybrid Query (2A Keyword Scan + 2B label:iasc), PDF & ZIP attachments
-      const query = '(label:iasc OR "Berita Acara" OR "BA Penundaan" OR "BA Pemblokiran" OR "BA Henti Sementara" OR "IASC") has:attachment (filename:pdf OR filename:zip) -subject:"Pembatasan Akses"';
+      // Setelah sinkronisasi pertama cukup membaca email 7 hari terakhir, jadi jauh lebih cepat.
+      const query = '(label:iasc OR "Berita Acara" OR "BA Penundaan" OR "BA Pemblokiran" OR "BA Henti Sementara" OR "IASC") has:attachment (filename:pdf OR filename:zip) -subject:"Pembatasan Akses"' +
+        (this.syncMasihBaru() ? ' newer_than:7d' : '');
       const threads = GmailApp.search(query, 0, 80);
 
       const newItems = [];
@@ -198,12 +200,18 @@ class TundaBusinessService {
         }
         seenDedup[dedupKey] = true;
 
-        let driveFile = driveFilesByName[baseName.toLowerCase()] || null;
+        // Nama sama tetapi ukuran berbeda berarti dokumen lain, jadi disimpan dengan nama bernomor.
+        const ukuran = blob.getBytes().length;
+        let namaSimpan = baseName, urut = 2;
+        while (driveFilesByName[namaSimpan.toLowerCase()] && driveFilesByName[namaSimpan.toLowerCase()].getSize() !== ukuran) {
+          namaSimpan = baseName.replace(/(\.pdf)$/i, ' (' + (urut++) + ')$1');
+        }
+        let driveFile = driveFilesByName[namaSimpan.toLowerCase()] || null;
         if (!driveFile) {
-          const pdfBlob = blob.setName(baseName);
+          const pdfBlob = blob.setName(namaSimpan);
           try { pdfBlob.setContentType('application/pdf'); } catch (eMime) { /* ignore */ }
           driveFile = targetFolder.createFile(pdfBlob);
-          driveFilesByName[baseName.toLowerCase()] = driveFile;
+          driveFilesByName[namaSimpan.toLowerCase()] = driveFile;
         }
 
         const fId = driveFile.getId();
@@ -213,7 +221,7 @@ class TundaBusinessService {
         newItems.push({
           dedupKey: dedupKey,
           namaBeritaAcara: baseName.replace(/\.pdf$/i, ''),
-          namaFile: baseName,
+          namaFile: namaSimpan,
           subjekEmail: subj.length > 120 ? subj.slice(0, 120) + '…' : subj,
           kategori: kategori,
           ukuranKb: sizeKb,
@@ -293,6 +301,12 @@ class TundaBusinessService {
     } catch (err) {
       return { ok: false, message: 'Gagal sinkronisasi Gmail/Drive Berita Acara: ' + err.message };
     }
+  }
+
+  /** True bila sinkronisasi terakhir belum lewat 5 hari. */
+  syncMasihBaru() {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(String(this.repo.readPropJson(TUNDA_CONFIG.BERITA_ACARA_LASTSYNC_PROP) || ''));
+    return Boolean(m) && Date.now() - new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime() < 5 * 86400000;
   }
 
   downloadBeritaAcaraPdf(token, fileId) {
@@ -878,7 +892,7 @@ class TundaBusinessService {
     if (mUrl && mUrl[1]) return DriveApp.getFolderById(mUrl[1]);
     if (/^[a-zA-Z0-9\-_]{25,}$/.test(input)) return DriveApp.getFolderById(input);
     let root;
-    try { root = DriveApp.getFolderById(fallbackId || TUNDA_CONFIG.ROOT_FOLDER_IASC_ID); } catch (e) { root = DriveApp.getRootFolder(); }
+    try { root = DriveApp.getFolderById(fallbackId || TUNDA_CONFIG.ROOT_FOLDER_IASC_ID); } catch (e) { throw new Error('Folder utama IASC tidak dapat dibuka. Periksa TUNDA_ROOT_FOLDER_IASC_ID.'); }
     if (!input) {
       const nm = TundaFormatter.formatTanggalIndo(new Date());
       const it = root.getFoldersByName(nm);
@@ -892,10 +906,6 @@ class TundaBusinessService {
 /* --- Apps Script Editor Toolbar Utilities --- */
 function setupTundaSheets() {
   return new TundaDataRepository().ensureEmptySheetStructure();
-}
-
-function tundaScheduledSyncBeritaAcara() {
-  return new TundaBusinessService().syncBeritaAcaraCore('AUTO_TRIGGER');
 }
 
 /** Optional: run once from Apps Script editor to auto-sync Shared Gmail Berita Acara every 15 minutes. */

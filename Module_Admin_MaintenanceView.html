@@ -1,0 +1,147 @@
+<script>
+  /**
+   * Module_Admin_MaintenanceView.html
+   * HiPortal — PT Bank Hibank Indonesia
+   *
+   * Halaman Admin untuk mengatur jadwal maintenance dan update yang muncul sebagai popup saat login.
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, GasRpcClient, modules } = HiPortal.core;
+    const esc = DomHelper.escapeHtml;
+    const icon = function (n) { return IconRegistry.svg(n, 'icon-sm'); };
+    const STATUS = { BERLANGSUNG: 'Berlangsung', AKAN_DATANG: 'Akan datang', SELESAI: 'Selesai' };
+
+    async function panggil() {
+      try { return (await GasRpcClient.call.apply(GasRpcClient, arguments)) || { ok: false, message: 'Server tidak menjawab.' }; } catch (e) { return { ok: false, message: e.message || 'Koneksi terputus.' }; }
+    }
+
+    class MaintenanceView {
+      mount(ctx) {
+        this.ctx = ctx;
+        this.root = ctx.container;
+        this.items = [];
+        this.editId = '';
+        const isian = function (k, label, tipe, atribut) {
+          return '<div class="form-group"><label class="form-label" for="mt_' + k + '">' + label + '</label><input class="form-input" type="' + tipe + '" id="mt_' + k + '" data-k="' + k + '" ' + (atribut || '') + ' /></div>';
+        };
+        this.root.innerHTML =
+          '<div class="page-header-row"><div class="page-title-block"><h1>Maintenance</h1><p>Jadwal tampil sebagai popup saat user login, sampai waktu selesainya lewat. Portal tetap bisa dipakai.</p></div></div>' +
+          '<section class="slot-card" style="margin-bottom:14px;"><div class="slot-card-header"><div class="slot-card-title">' + icon('clock') + '<span data-judul>Jadwal baru</span></div></div><div class="slot-card-body">' +
+          '<form novalidate><div class="form-alert hidden" role="alert"></div><div class="mt-grid">' +
+          '<div class="form-group"><label class="form-label" for="mt_jenis">Jenis</label><select class="form-select" id="mt_jenis" data-k="jenis"><option value="MAINTENANCE">Maintenance</option><option value="UPDATE">Update</option></select></div>' +
+          isian('tglMulai', 'Tanggal mulai', 'date') + isian('jamMulai', 'Jam mulai (WIB)', 'time') +
+          isian('tglSelesai', 'Tanggal selesai (opsional)', 'date') + isian('jamSelesai', 'Jam selesai (WIB)', 'time') +
+          '<div class="form-group mt-lebar"><label class="form-label" for="mt_alasan">Alasan</label><textarea class="form-textarea" id="mt_alasan" data-k="alasan" rows="3" maxlength="300"></textarea></div>' +
+          '</div><div class="mt-kaki"><button type="button" class="btn-secondary hidden" data-aksi="batal">Batal ubah</button><button type="button" class="btn-secondary" data-aksi="lihat">' + icon('eye') + '<span>Lihat popup</span></button>' +
+          '<button type="submit" class="btn-primary">' + icon('check-circle') + '<span>Simpan</span></button></div></form></div></section>' +
+          '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + icon('clipboard-list') + '<span>Daftar jadwal</span></div></div>' +
+          '<div class="shell-table-wrap"><table class="shell-table"><thead><tr><th>Status</th><th>Jenis</th><th>Waktu</th><th>Alasan</th><th>Oleh</th><th></th></tr></thead><tbody><tr><td colspan="6" class="shell-table-empty">Memuat…</td></tr></tbody></table></div></section>';
+
+        this.form = this.root.querySelector('form');
+        this.salah = this.root.querySelector('.form-alert');
+        this.form.addEventListener('submit', (e) => { e.preventDefault(); this.simpan(); });
+        this.root.addEventListener('click', this.klik = (e) => {
+          const b = e.target.closest('[data-aksi]');
+          if (!b) return;
+          const j = this.items.find(function (x) { return x.id === b.getAttribute('data-id'); });
+          if (b.dataset.aksi === 'batal') this.isi(null);
+          else if (b.dataset.aksi === 'lihat') this.pratinjau();
+          else if (b.dataset.aksi === 'ubah' && j) { this.isi(j); this.form.scrollIntoView({ block: 'center' }); }
+          else if (b.dataset.aksi === 'hapus' && j) this.tanyaHapus(j);
+        });
+        ctx.registerCleanup(() => this.root.removeEventListener('click', this.klik));
+        this.muat();
+      }
+
+      kolom(k) { return this.form.querySelector('[data-k="' + k + '"]'); }
+
+      isi(j) {
+        this.editId = j ? j.id : '';
+        this.form.reset();
+        this.salah.classList.add('hidden');
+        if (j) {
+          const a = j.mulai.split(' '), b = j.selesai.split(' ');
+          const nilai = { jenis: j.jenis, tglMulai: a[0], jamMulai: a[1], tglSelesai: b[0] === a[0] ? '' : b[0], jamSelesai: b[1], alasan: j.alasan };
+          Object.keys(nilai).forEach((k) => { this.kolom(k).value = nilai[k]; });
+        }
+        this.root.querySelector('[data-judul]').textContent = j ? 'Ubah jadwal' : 'Jadwal baru';
+        this.root.querySelector('[data-aksi="batal"]').classList.toggle('hidden', !j);
+      }
+
+      data() {
+        const d = { id: this.editId };
+        this.form.querySelectorAll('[data-k]').forEach(function (el) { d[el.dataset.k] = el.value.trim(); });
+        return d;
+      }
+
+      galat(pesan) { this.salah.textContent = pesan; this.salah.classList.remove('hidden'); }
+
+      pratinjau() {
+        const d = this.data();
+        if (!d.tglMulai || !d.jamMulai || !d.jamSelesai || !d.alasan) { this.galat('Isi tanggal, jam, dan alasan dulu.'); return; }
+        this.salah.classList.add('hidden');
+        HiPortal.views.infoMaintenance.buka([{ jenis: d.jenis, mulai: d.tglMulai + ' ' + d.jamMulai, selesai: (d.tglSelesai || d.tglMulai) + ' ' + d.jamSelesai, alasan: d.alasan, status: 'AKAN_DATANG' }]);
+      }
+
+      async simpan() {
+        const tombol = this.form.querySelector('[type="submit"]'), root = this.root, form = this.form;
+        this.salah.classList.add('hidden');
+        tombol.disabled = true;
+        const r = await panggil('apiMaintenanceSave', this.ctx.token, this.data());
+        tombol.disabled = false;
+        if (!root.contains(form)) return;
+        if (!r.ok) { this.galat(r.message); return; }
+        this.ctx.showToast(r.message);
+        this.isi(null);
+        this.muat();
+      }
+
+      async muat() {
+        const tbody = this.root.querySelector('tbody');
+        const r = await panggil('apiMaintenanceList', this.ctx.token);
+        if (!tbody.isConnected) return;
+        this.items = r.ok ? r.items : [];
+        tbody.innerHTML = this.items.map(function (j) {
+          return '<tr><td><span class="mt-status mt-' + j.status + '">' + STATUS[j.status] + '</span></td><td>' + (j.jenis === 'UPDATE' ? 'Update' : 'Maintenance') + '</td>' +
+            '<td>' + esc(HiPortal.views.infoMaintenance.rentang(j)) + '</td><td class="mt-alasan">' + esc(j.alasan) + '</td><td>' + esc(j.oleh) + '</td><td style="white-space:nowrap;">' +
+            (j.status === 'SELESAI' ? '' : '<button type="button" class="row-action-btn" data-aksi="ubah" data-id="' + esc(j.id) + '">' + icon('edit-3') + 'Ubah</button>') +
+            '<button type="button" class="row-action-btn danger" data-aksi="hapus" data-id="' + esc(j.id) + '">' + icon('trash-2') + 'Hapus</button></td></tr>';
+        }).join('') || '<tr><td colspan="6" class="shell-table-empty">' + esc(r.ok ? 'Belum ada jadwal.' : r.message) + '</td></tr>';
+      }
+
+      tanyaHapus(j) {
+        const ctx = this.ctx, self = this;
+        ctx.openModal({
+          icon: 'trash-2', title: 'Hapus jadwal',
+          bodyHtml: '<div class="form-alert hidden" role="alert"></div><p style="margin:0;font-size:13.5px;line-height:1.55;">Hapus jadwal <strong>' + esc(HiPortal.views.infoMaintenance.rentang(j)) + '</strong>? User tidak akan melihatnya lagi.</p>',
+          footerHtml: '<button type="button" class="btn-secondary">Batal</button><button type="button" class="btn-danger">Hapus</button>',
+          onMount: function (body, footer) {
+            footer.querySelector('.btn-secondary').addEventListener('click', ctx.closeModal);
+            footer.querySelector('.btn-danger').addEventListener('click', async function () {
+              this.disabled = true;
+              const r = await panggil('apiMaintenanceDelete', ctx.token, j.id);
+              if (!r.ok && r.code !== 'NOT_FOUND') {
+                this.disabled = false;
+                const el = body.querySelector('.form-alert');
+                if (el) { el.textContent = r.message; el.classList.remove('hidden'); }
+                return;
+              }
+              ctx.closeModal();
+              ctx.showToast(r.message);
+              if (!self.form.isConnected) return;
+              if (self.editId === j.id) self.isi(null);
+              self.muat();
+            });
+          }
+        });
+      }
+    }
+
+    const view = new MaintenanceView();
+    HiPortal.views.maintenance = view;
+    modules.register('admin-maintenance', function (ctx) { view.mount(ctx); });
+  })(window);
+</script>

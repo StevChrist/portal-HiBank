@@ -47,6 +47,8 @@ const PRODUCTION_RESOURCE_IDS = Object.freeze({
   TUNDA_BA_CABANG_TEMPLATE_ID: 'DUMMY_TUNDA_BA_CABANG_TEMPLATE_ID',
   TUNDA_REGISTER_BMKPT_SHEET_ID: 'DUMMY_TUNDA_REGISTER_BMKPT_SHEET_ID',
   TUNDA_LOG_CABANG_SHEET_ID: 'DUMMY_TUNDA_LOG_CABANG_SHEET_ID',
+  TUNDA_MASTER_CABANG_SHEET_ID: 'DUMMY_TUNDA_MASTER_CABANG_SHEET_ID',
+  TUNDA_MASTER_INDIVIDU_SHEET_ID: 'DUMMY_TUNDA_MASTER_INDIVIDU_SHEET_ID',
 
   // 5. hiPRISM — Risk Rating Customer, LTKT (CTR), LTKL (IFTI)
   HIPRISM_REG_REPORTS_SHEET_ID: 'DUMMY_HIPRISM_REG_REPORTS_SHEET_ID',
@@ -236,7 +238,7 @@ const ASSIGNMENTS_CATALOG = Object.freeze([
     accentDark: '#FB923C',
     dashboardOnly: false,
     tundaWorkflowMode: true,
-    allowedRoles: Object.freeze(['MAKER', 'REVIEWER', 'VIEW']),
+    allowedRoles: Object.freeze(['MAKER', 'REVIEWER', 'KANTOR_CABANG', 'VIEW']),
     description: 'Portal Otomasi Penundaan Transaksi (IASC), Monitoring Aging, Lookup DWH, Berita Acara, PDF, Reviewer & XML goAML.',
     execKpis: Object.freeze([
       { label: 'Total CIF Ditunda', icon: 'users', sub: 'Nasabah unik terlapor IASC' },
@@ -343,10 +345,12 @@ class AssignmentCatalog {
         const roleKey = String(r || '').trim().toUpperCase();
         if (roleKey === 'MAKER' || roleKey === 'REVIEWER' || roleKey === 'VIEW') seen[roleKey] = true;
         else if (roleKey === 'DASHBOARD') seen.VIEW = true;
+        else if (roleKey === 'KANTOR_CABANG' && def.tundaWorkflowMode) seen.KANTOR_CABANG = true;
       });
       const ordered = [];
       if (seen.MAKER) ordered.push('MAKER');
       if (seen.REVIEWER) ordered.push('REVIEWER');
+      if (seen.KANTOR_CABANG) ordered.push('KANTOR_CABANG');
       if (seen.VIEW) ordered.push('VIEW');
       if (ordered.length > 0) result[def.id] = ordered;
     }
@@ -362,7 +366,7 @@ class AssignmentCatalog {
           ? ['VIEW']
           : def.branchMakerMode
           ? ['REVIEWER', 'KANTOR_CABANG', 'VIEW']
-          : ['MAKER', 'REVIEWER', 'VIEW'];
+          : def.allowedRoles.slice();
       });
       return full;
     }
@@ -385,6 +389,9 @@ class AssignmentCatalog {
         items: [{
           id: 'admin-users', routeId: 'admin-users', label: 'User Management',
           icon: 'users', accessMode: 'Admin Only', roleContext: 'ADMIN', featureId: 'ADMIN'
+        }, {
+          id: 'admin-maintenance', routeId: 'admin-maintenance', label: 'Maintenance',
+          icon: 'clock', accessMode: 'Admin Only', roleContext: 'ADMIN', featureId: 'ADMIN'
         }]
       });
     }
@@ -468,41 +475,7 @@ class AssignmentCatalog {
             });
           }
         } else if (def.tundaWorkflowMode) {
-          items.push({
-            id: 'assign-TUNDA-aging', routeId: 'assign-TUNDA-aging', assignmentId: 'TUNDA', featureId: 'TUNDA',
-            label: 'Monitoring Aging', icon: 'clock', accessMode: 'Tunda · Aging & Cohort', roleContext: hasView && !hasMaker && !hasReviewer ? 'VIEW' : 'DASHBOARD'
-          });
-          if (hasMaker || hasReviewer) {
-            items.push({
-              id: 'assign-TUNDA-editor-log', routeId: 'assign-TUNDA-editor-log', assignmentId: 'TUNDA', featureId: 'TUNDA',
-              label: 'Editor Log', icon: 'edit-3', accessMode: 'Maker & Reviewer · Editor Log Penundaan', roleContext: hasMaker ? 'MAKER' : 'REVIEWER'
-            });
-          }
-          if (hasMaker) {
-            items.push(
-              { id: 'assign-TUNDA-cari-ba', routeId: 'assign-TUNDA-cari-ba', assignmentId: 'TUNDA', featureId: 'TUNDA', label: 'Berita Acara', icon: 'file-text', accessMode: 'Maker · Daftar Berita Acara', roleContext: 'MAKER' },
-              { id: 'assign-TUNDA-log-dwh', routeId: 'assign-TUNDA-log-dwh', assignmentId: 'TUNDA', featureId: 'TUNDA', label: 'Log & Lookup DWH', icon: 'database', accessMode: 'Maker · Log & Lookup DWH', roleContext: 'MAKER' },
-              { id: 'assign-TUNDA-laporan-csv', routeId: 'assign-TUNDA-laporan-csv', assignmentId: 'TUNDA', featureId: 'TUNDA', label: 'Buat Laporan & CSV', icon: 'file-plus', accessMode: 'Maker · Laporan Docs & CSV', roleContext: 'MAKER' },
-              { id: 'assign-TUNDA-rename-ba', routeId: 'assign-TUNDA-rename-ba', assignmentId: 'TUNDA', featureId: 'TUNDA', label: 'Rename Berkas BA', icon: 'edit-3', accessMode: 'Maker · Rename Berkas BA', roleContext: 'MAKER' },
-              { id: 'assign-TUNDA-pdf-tools', routeId: 'assign-TUNDA-pdf-tools', assignmentId: 'TUNDA', featureId: 'TUNDA', label: 'Alat Manajemen PDF', icon: 'layers', accessMode: 'Maker · Merge, Split & Kompres PDF', roleContext: 'MAKER' }
-            );
-          }
-          if (hasReviewer) {
-            items.push({
-              id: 'assign-TUNDA-reviewer', routeId: 'assign-TUNDA-reviewer', assignmentId: 'TUNDA', featureId: 'TUNDA',
-              label: 'Workspace Reviewer', icon: 'check-circle', accessMode: 'Reviewer · Split Screen & Revisi', roleContext: 'REVIEWER'
-            });
-          }
-          if (hasMaker || hasReviewer) {
-            items.push({
-              id: 'assign-TUNDA-xml-goaml', routeId: 'assign-TUNDA-xml-goaml', assignmentId: 'TUNDA', featureId: 'TUNDA',
-              label: 'XML goAML & Editor', icon: 'file-text', accessMode: 'Maker & Reviewer · XML goAML', roleContext: hasMaker ? 'MAKER' : 'REVIEWER'
-            });
-          }
-          items.push({
-            id: 'assign-TUNDA-library', routeId: 'assign-TUNDA-library', assignmentId: 'TUNDA', featureId: 'TUNDA',
-            label: 'Library', icon: 'briefcase', accessMode: 'Tunda · Link & Template', roleContext: 'VIEW'
-          });
+          items.splice.apply(items, [0, items.length].concat(TundaAkses.menu(roles)));
         } else if (!def.dashboardOnly) {
           if (hasMaker) {
             items.push({ id: 'assign-' + def.id + '-maker-workpaper', routeId: 'assign-' + def.id + '-maker-workpaper', assignmentId: def.id, featureId: def.id, label: 'Kertas Kerja', icon: 'file-plus', accessMode: 'Maker · Kertas Kerja', roleContext: 'MAKER' });
@@ -544,6 +517,16 @@ class AssignmentCatalog {
       };
     }
 
+    if (target === 'admin-maintenance') {
+      if (type !== ACCESS_TYPES.ADMIN) return null;
+      return {
+        routeId: 'admin-maintenance', pageKind: 'ADMIN_MAINTENANCE', roleContext: 'ADMIN', featureId: 'ADMIN',
+        sectionTitle: 'Administration', title: 'Maintenance',
+        shortDesc: 'Jadwal maintenance dan update yang tampil saat user login.',
+        accessMode: 'Admin Only'
+      };
+    }
+
     if (target === 'exec-all') {
       if (type !== ACCESS_TYPES.EXECUTIVE && type !== ACCESS_TYPES.ADMIN) return null;
       return {
@@ -554,7 +537,7 @@ class AssignmentCatalog {
       };
     }
 
-    const match = /^assign-([A-Z_]+)-(dashboard|kertas-kerja|cabang-maker|maker-workpaper|reviewer-bucket|maker-input|maker-master|maker-feedback|reviewer-queue|view-list|aging|cari-ba|log-dwh|laporan-csv|rename-ba|pdf-tools|reviewer|xml-goaml|library)$/.exec(target);
+    const match = /^assign-([A-Z_]+)-([a-z-]+)$/.exec(target);
     if (!match || type === ACCESS_TYPES.EXECUTIVE) return null;
 
     const assignmentId = match[1];
@@ -565,6 +548,8 @@ class AssignmentCatalog {
     const effective = AssignmentCatalog.getEffectiveAssignments(type, storedAssignments);
     const roles = effective[assignmentId] || [];
     if (!roles.length) return null;
+
+    if (def.tundaWorkflowMode) return TundaAkses.rute(def, roles, target);
 
     const defCopy = JSON.parse(JSON.stringify(def));
     const hasMaker = roles.indexOf('MAKER') !== -1;
@@ -614,33 +599,6 @@ class AssignmentCatalog {
         assignment: defCopy, sectionTitle: def.name, title: 'Input Pengkinian',
         shortDesc: 'Workspace Kantor Cabang untuk melihat daftar target pengkinian dan menginput hasil pengkinian P1–P3.',
         accessMode: 'Kantor Cabang · Maker'
-      };
-    }
-
-    const tundaRoutes = {
-      'aging':       { roles: ['MAKER', 'REVIEWER', 'VIEW'], title: 'Monitoring Aging', mode: 'Tunda · Monitoring Aging & Cohort', desc: 'Analisis Aging Onboard–Tunda, Cohort bulanan, dan daftar rekening saldo tinggi.' },
-      'editor-log':  { roles: ['MAKER', 'REVIEWER'],         title: 'Editor Log', mode: 'Maker & Reviewer · Editor Log Penundaan', desc: 'Cari dan lengkapi data yang masih kosong di log Penundaan.' },
-      'cari-ba':     { roles: ['MAKER'],                     title: 'Berita Acara', mode: 'Maker · Daftar Berita Acara', desc: 'Daftar otomatis lampiran PDF Berita Acara dari shared inbox Gmail yang tersimpan di Google Drive.' },
-      'log-dwh':     { roles: ['MAKER'],                     title: 'Log & Lookup DWH', mode: 'Maker · Log & Lookup DWH', desc: 'Standarisasi format tanggal & auto-lookup source_data.csv berdasarkan Nama Nasabah.' },
-      'laporan-csv': { roles: ['MAKER'],                     title: 'Buat Laporan & CSV', mode: 'Maker · Buat Laporan Docs & CSV', desc: 'Auto-generate nomor register BMKPT/MIUKK, surat Google Docs & Laporan_Tunda.csv.' },
-      'rename-ba':   { roles: ['MAKER'],                     title: 'Rename Berkas BA', mode: 'Maker · Rename Berkas BA', desc: 'Pencocokan otomatis nama file BA di Drive dengan urutan Kertas Kerja Penundaan.' },
-      'pdf-tools':   { roles: ['MAKER'],                     title: 'Alat Manajemen PDF', mode: 'Maker · Merge, Split & Kompres PDF', desc: 'Gabungkan, pisahkan halaman non-BA, dan kompres dokumen PDF langsung dari Drive atau Lokal.' },
-      'reviewer':    { roles: ['REVIEWER'],                  title: 'Workspace Reviewer', mode: 'Reviewer · Split Screen & Revisi', desc: 'Pemeriksaan berdampingan Laporan vs Bukti BA serta pencatatan temuan revisi.' },
-      'xml-goaml':   { roles: ['MAKER', 'REVIEWER'],         title: 'XML goAML & Editor', mode: 'Maker & Reviewer · XML goAML', desc: 'Generate XML goAML v5.0.2 dari CSV dan sunting langsung dengan editor bernomor baris.' },
-      'library':     { roles: ['MAKER', 'REVIEWER', 'VIEW'], title: 'Library', mode: 'Tunda · Link & Template', desc: 'Tautan cepat folder Drive, Spreadsheet log penundaan, template Docs/BA, dan panduan Juknis.' }
-    };
-
-    if (assignmentId === 'TUNDA' && tundaRoutes[subpage]) {
-      const tCfg = tundaRoutes[subpage];
-      const allowed = tCfg.roles.some(function (r) { return roles.indexOf(r) !== -1; });
-      if (!allowed) return null;
-      const rc = tCfg.roles.indexOf('MAKER') !== -1 && hasMaker ? 'MAKER'
-        : tCfg.roles.indexOf('REVIEWER') !== -1 && hasReviewer ? 'REVIEWER'
-        : 'VIEW';
-      return {
-        routeId: target, pageKind: 'TUNDA_' + subpage.toUpperCase().replace(/-/g, '_'),
-        roleContext: rc, featureId: 'TUNDA',
-        assignment: defCopy, sectionTitle: def.name, title: tCfg.title, shortDesc: tCfg.desc, accessMode: tCfg.mode
       };
     }
 

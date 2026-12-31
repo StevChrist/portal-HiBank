@@ -92,6 +92,10 @@
         TUNDA_AUTOBA_CONFIG: 'Atur Auto BA', TUNDA_DWH_LOOKUP: 'Lookup DWH', TUNDA_KK_ADDED: 'Kertas kerja ditambah',
         TUNDA_REPORT_GENERATED: 'Laporan dibuat', TUNDA_RENAME_BA: 'Rename BA', TUNDA_REVISI_CREATED: 'Revisi dibuat',
         TUNDA_REVISI_DONE: 'Revisi selesai', TUNDA_XML_GENERATED: 'XML goAML dibuat',
+        TUNDA_CIF_LOOKUP: 'Cari CIF', TUNDA_CIF_LOOKUP_BLOCKED: 'Cari CIF dibatasi', TUNDA_CABANG_CREATED: 'Log cabang dibuat', TUNDA_BA_GENERATED: 'BA cabang dibuat',
+        TUNDA_BA_DOWNLOADED: 'BA cabang diunduh', TUNDA_ATTACHMENT_SAVED: 'Lampiran email disimpan', TUNDA_IASC_VERIFIED: 'Email IASC diverifikasi', TUNDA_IASC_ADDED: 'Data IASC ditambah manual',
+        BANNER_FOLDER_SET: 'Folder banner diganti', BANNER_ACTIVE_SET: 'Banner aktif diubah',
+        MAINTENANCE_CREATED: 'Jadwal maintenance dibuat', MAINTENANCE_UPDATED: 'Jadwal maintenance diubah', MAINTENANCE_DELETED: 'Jadwal maintenance dihapus',
         DB_RESET: 'Database di-reset', AUDIT_ARCHIVED: 'Arsip audit'
       };
 
@@ -542,7 +546,7 @@
         const branchScope = initialBranchScope || '';
         const branches = branchesList || (this.store.data && this.store.data.branchesList) || [];
         const esc = DomHelper.escapeHtml;
-        const hasAnyCabang = Boolean((assignments.PENGKINIAN_DATA || []).indexOf('KANTOR_CABANG') !== -1 || branchScope);
+        const hasAnyCabang = Boolean(branchScope) || Object.keys(assignments).some(function (id) { return (assignments[id] || []).indexOf('KANTOR_CABANG') !== -1; });
 
         const rowsHtml = (catalog || []).map(function (def) {
           const roles = assignments[def.id] || [];
@@ -563,6 +567,7 @@
             : '<div class="matrix-role-toggles">' +
               '<label class="role-toggle-pill' + (isMaker ? ' active-maker' : '') + '"><input type="checkbox" data-role-check="MAKER" data-assign="' + esc(def.id) + '"' + (isMaker ? ' checked' : '') + ' /><span>Maker</span></label>' +
               '<label class="role-toggle-pill' + (isReviewer ? ' active-reviewer' : '') + '"><input type="checkbox" data-role-check="REVIEWER" data-assign="' + esc(def.id) + '"' + (isReviewer ? ' checked' : '') + ' /><span>Reviewer</span></label>' +
+              (def.tundaWorkflowMode ? '<label class="role-toggle-pill' + (isCabang ? ' active-cabang' : '') + '"><input type="checkbox" data-role-check="KANTOR_CABANG" data-assign="' + esc(def.id) + '"' + (isCabang ? ' checked' : '') + ' /><span>Kantor Cabang</span></label>' : '') +
               '<label class="role-toggle-pill' + (isView ? ' active-view' : '') + '"><input type="checkbox" data-role-check="VIEW" data-assign="' + esc(def.id) + '"' + (isView ? ' checked' : '') + ' /><span>View Only</span></label>' +
               '</div>';
 
@@ -593,7 +598,7 @@
           '</div></div>' +
           '<table class="matrix-table"><thead><tr><th style="width:42%;">Assignment</th><th>Role pada Assignment Ini</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
           '<div class="branch-scope-bar' + (hasAnyCabang ? '' : ' hidden') + '" data-branch-bar="' + esc(prefix) + '">' +
-          '<label for="' + esc(prefix) + '_branchScope">' + IconRegistry.svg('building', 'icon-sm') + '<span>Kunci Scope Kantor Cabang (Pengkinian Data):</span></label>' +
+          '<label for="' + esc(prefix) + '_branchScope">' + IconRegistry.svg('building', 'icon-sm') + '<span>Kantor Cabang akun ini:</span></label>' +
           '<select id="' + esc(prefix) + '_branchScope" data-branch-select="' + esc(prefix) + '" class="form-select" style="width:auto;min-width:220px;max-width:100%;height:34px;line-height:32px;font-size:12px;">' + branchOpts + '</select>' +
           '</div>' +
           '</div>' +
@@ -614,9 +619,7 @@
 
         const syncBranchBar = function () {
           if (!branchBar) return;
-          const cabCb = root.querySelector('[data-role-check="KANTOR_CABANG"]');
-          const show = Boolean(cabCb && cabCb.checked);
-          branchBar.classList.toggle('hidden', !show);
+          branchBar.classList.toggle('hidden', !root.querySelector('[data-role-check="KANTOR_CABANG"]:checked'));
         };
 
         const syncAccessUI = function () {
@@ -669,7 +672,7 @@
           if (cabCb) cabCb.closest('.role-toggle-pill').classList.toggle('active-cabang', cabCb.checked);
           if (viewCb) viewCb.closest('.role-toggle-pill').classList.toggle('active-view', viewCb.checked);
           row.classList.toggle('row-enabled', Boolean(enableCb && enableCb.checked));
-          if (assignId === 'PENGKINIAN_DATA') syncBranchBar();
+          if (cabCb) syncBranchBar();
           syncQuickButtons();
         };
 
@@ -753,7 +756,7 @@
                 if (row.querySelector('[data-role-check="VIEW"]')?.checked) roles.push('VIEW');
                 if (roles.length) assignments[def.id] = roles;
               });
-              if (branchSel && (assignments.PENGKINIAN_DATA || []).indexOf('KANTOR_CABANG') !== -1) {
+              if (branchSel && Object.keys(assignments).some(function (id) { return assignments[id].indexOf('KANTOR_CABANG') !== -1; })) {
                 branchScope = branchSel.value || '';
               }
             }

@@ -1043,18 +1043,19 @@
       }
     }
 
-    const store = HiPortal.stores.tunda;
+    const store = HiPortal.stores.tunda, kerja = HiPortal.stores.tundaWork;
     const views = {
       aging: new TundaMonitoringAgingView(store),
-      cariBa: new TundaBeritaAcaraView(store),
-      logDwh: new TundaLogDwhView(store),
-      laporanCsv: new TundaBuatLaporanView(store),
-      renameBa: new TundaRenameBaView(store),
-      pdfTools: new TundaPdfToolsView(store),
-      reviewer: new TundaReviewerWorkspaceView(store),
-      xmlGoAml: new TundaXmlGoAmlView(store),
-      library: new TundaLibraryView(store)
+      cariBa: new TundaBeritaAcaraView(kerja),
+      logDwh: new TundaLogDwhView(kerja),
+      laporanCsv: new TundaBuatLaporanView(kerja),
+      renameBa: new TundaRenameBaView(kerja),
+      pdfTools: new TundaPdfToolsView(kerja),
+      reviewer: new TundaReviewerWorkspaceView(kerja),
+      xmlGoAml: new TundaXmlGoAmlView(kerja),
+      library: new TundaLibraryView(kerja)
     };
+    views.muatPdfLib = ensurePdfLibLoaded;
     HiPortal.views.tundaOps = views;
 
     global.PortalModules.register('assign-TUNDA-cari-ba', function (ctx) { return views.cariBa.mount(ctx); });
