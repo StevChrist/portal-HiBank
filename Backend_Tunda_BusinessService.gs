@@ -49,7 +49,10 @@ class TundaBusinessService {
         canXml: canXml,
         isViewOnly: !canMaker && !canReviewer
       },
-      records: ds.records,
+      // Dikirim sebagai tabel supaya ringkas; TundaClientStore mengubahnya menjadi objek.
+      recordColumns: TUNDA_REKAP_KOLOM.map(function (k) { return k[0]; }),
+      recordRows: ds.rows,
+      rekap: ds.rekap,
       onboardDaily: ds.onboardDaily,
       kertasKerja: kertasKerja,
       revisiList: revisiList,
@@ -61,6 +64,42 @@ class TundaBusinessService {
       libraryLinks: TUNDA_CONFIG.LIBRARY_LINKS,
       agingBuckets: TUNDA_CONFIG.AGING_BUCKETS
     };
+  }
+
+  /* ==================== EDITOR LOG & JUSTIFIKASI QA ==================== */
+  queryEditor(token, params) {
+    const auth = this.auth.requireAssignmentRole(token, 'TUNDA', ['MAKER', 'REVIEWER']);
+    if (!auth.ok) return auth;
+    return this.repo.queryEditor(params);
+  }
+
+  saveEditor(token, changes) {
+    const auth = this.auth.requireAssignmentRole(token, 'TUNDA', ['MAKER', 'REVIEWER']);
+    if (!auth.ok) return auth;
+    const list = Array.isArray(changes) ? changes : [];
+    if (!list.length) return { ok: false, message: 'Tidak ada perubahan untuk disimpan.' };
+    if (list.length > 200) return { ok: false, message: 'Maksimal 200 perubahan sekali simpan.' };
+    const res = this.repo.saveEditorChanges(list);
+    if (res.tersimpan.length) {
+      AuditLogRepository.write('TUNDA_LOG_EDITED', auth.user.username, 'TUNDA', res.tersimpan.length + ' sel: ' +
+        res.tersimpan.slice(0, 20).map(function (t) { return 'baris ' + t.baris + ' ' + t.key; }).join(', '));
+    }
+    return {
+      ok: res.tersimpan.length > 0, tersimpan: res.tersimpan, gagal: res.gagal,
+      message: res.tersimpan.length + ' perubahan tersimpan' + (res.gagal.length ? ', ' + res.gagal.length + ' tidak tersimpan.' : '.')
+    };
+  }
+
+  saveJustifikasiQa(token, payload) {
+    const auth = this.auth.requireAssignmentRole(token, 'TUNDA', 'REVIEWER');
+    if (!auth.ok) return auth;
+    const d = payload || {};
+    const teks = String(d.teks || '').trim();
+    if (teks.length > 1000) return { ok: false, message: 'Justifikasi maksimal 1.000 karakter.' };
+    const res = this.repo.saveJustifikasi(d.baris, String(d.nama || ''), String(d.norek || ''), teks);
+    if (!res.ok) return res;
+    AuditLogRepository.write('TUNDA_JUSTIFIKASI_QA', auth.user.username, 'TUNDA:REVIEWER', 'Baris ' + d.baris + (teks ? ' diisi' : ' dikosongkan'));
+    return { ok: true, teks: teks, message: teks ? 'Justifikasi QA tersimpan.' : 'Justifikasi QA dikosongkan.' };
   }
 
   /* ==================== STEP 1: BERITA ACARA (SHARED GMAIL -> DRIVE PDF + ZIP EXTRACT) ==================== */
@@ -362,46 +401,30 @@ class TundaBusinessService {
 
     let matchedCount = 0;
     const duplicateNames = [];
-    const ss = this.repo.getSpreadsheet();
-    if (ss) {
-      const sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_PENUNDAAN);
-      if (sh && sh.getLastRow() >= 2) {
-        const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 11).getValues();
-        let changed = false;
-        for (let r = 0; r < vals.length; r++) {
-          const namaSheet = String(vals[r][1] || '').trim();
-          const key = TundaFormatter.normalizeNameKey(namaSheet);
-          if (!key || !nameBuckets[key]) continue;
-          if (nameBuckets[key].length > 1) {
-            if (duplicateNames.indexOf(namaSheet) === -1) duplicateNames.push(namaSheet + ' (' + nameBuckets[key].length + ' data)');
-            continue;
-          }
-          const src = nameBuckets[key][0];
-          if (src.cif && !vals[r][2]) vals[r][2] = src.cif;
-          if (src.account && !vals[r][3]) vals[r][3] = "'" + src.account;
-          if (src.balance !== '') vals[r][9] = src.balance;
-          if (src.openedDisplay && !vals[r][10]) vals[r][10] = src.openedDisplay;
-          matchedCount++; changed = true;
-        }
-        if (changed) sh.getRange(2, 1, vals.length, 11).setValues(vals);
+    // Hanya sel yang berubah pada baris yang cocok yang ditulis; baris lain dan sel berisi rumus tidak disentuh.
+    const pen = this.repo.openPenundaan();
+    const set = function (rowIdx, key, value, format) {
+      if (pen.kol[key] === -1) return;
+      const cell = pen.sheet.getRange(rowIdx + 1, pen.kol[key] + 1);
+      if (!cell.getFormula()) cell.setNumberFormat(format).setValue(value);
+    };
+    for (let r = 1; r < pen.values.length; r++) {
+      const row = pen.values[r];
+      const isi = function (key) { return pen.kol[key] === -1 ? '' : TundaFormatter.text(row[pen.kol[key]]); };
+      const key = TundaFormatter.normalizeNameKey(isi('nama'));
+      if (!key || !nameBuckets[key]) continue;
+      if (nameBuckets[key].length > 1) {
+        const ket = isi('nama') + ' (' + nameBuckets[key].length + ' data)';
+        if (duplicateNames.indexOf(ket) === -1) duplicateNames.push(ket);
+        continue;
       }
-    } else {
-      const ds = this.repo.loadDashboardDataset();
-      ds.records.forEach(function (rec) {
-        const key = TundaFormatter.normalizeNameKey(rec.nama);
-        if (!key || !nameBuckets[key]) return;
-        if (nameBuckets[key].length > 1) {
-          if (duplicateNames.indexOf(rec.nama) === -1) duplicateNames.push(rec.nama + ' (' + nameBuckets[key].length + ' data)');
-          return;
-        }
-        const src = nameBuckets[key][0];
-        if (src.cif) rec.cif = src.cif;
-        if (src.account) rec.norek = src.account;
-        if (src.balance !== '') rec.saldo = src.balance;
-        if (src.openedDisplay) rec.bukaDisplay = src.openedDisplay;
-        matchedCount++;
-      });
-      this.repo.writePropJson('HIPORTAL_TUNDA_RECORDS_V1', { records: ds.records, onboardDaily: ds.onboardDaily });
+      const src = nameBuckets[key][0];
+      const tglBuka = TundaFormatter.parseDateStrict(src.openedDisplay);
+      if (src.cif && !isi('cif')) set(r, 'cif', src.cif, '@');
+      if (src.account && !isi('norek')) set(r, 'norek', src.account, '@');
+      if (src.balance !== '' && TundaFormatter.parseSaldo(row[pen.kol.saldo]) !== src.balance) set(r, 'saldo', src.balance, '#,##0.00');
+      if (tglBuka && !isi('buka')) set(r, 'buka', tglBuka, 'dd/mm/yyyy');
+      matchedCount++;
     }
 
     AuditLogRepository.write('TUNDA_DWH_LOOKUP', auth.user.username, 'TUNDA:MAKER', 'Matched ' + matchedCount + ' / ' + previewRows.length + ' DWH rows');
@@ -467,7 +490,8 @@ class TundaBusinessService {
     const kk = this.repo.loadKertasKerja();
     if (!kk.length) return { ok: false, message: "Tidak ada data pada 'Kertas Kerja Penundaan'." };
 
-    const regNum = String(d.nomorRegister || kk[0].nomorRegister || '12.01/AML/XII/2026').trim();
+    const regNum = String(d.nomorRegister || kk[0].nomorRegister || '').trim();
+    if (!regNum) return { ok: false, message: 'Nomor Register wajib diisi.' };
     const csvRows = [['ACC_NUM', 'TGL_TUNDA', 'STATIC', 'REG_NUM']];
     kk.forEach(function (row) {
       csvRows.push([row.norek, row.tglTunda, '0', regNum]);
@@ -731,6 +755,7 @@ class TundaBusinessService {
     const linesLaporan = this.parseCsvFlexible(d.csvLaporan || '');
     const linesSource = this.parseCsvFlexible(d.csvSource || '');
     if (linesLaporan.length < 2) return { ok: false, message: 'Data Laporan_Tunda.csv kosong atau tidak terbaca.' };
+    if (linesSource.length < 2) return { ok: false, message: 'Data source_data.csv wajib diisi dari hasil query DWH.' };
 
     const hL = linesLaporan[0].map(function (h) { return String(h || '').trim().toUpperCase(); });
     const idxAccL = hL.indexOf('ACC_NUM'), idxTglL = hL.indexOf('TGL_TUNDA'), idxReg = hL.indexOf('REG_NUM');
@@ -747,6 +772,13 @@ class TundaBusinessService {
       }
     }
 
+    // Identitas nasabah di XML harus berasal dari DWH, jadi rekening tanpa data sumber dihentikan di sini.
+    const tanpaSumber = linesLaporan.slice(1).map(function (r) { return String(r[idxAccL] || '').trim(); })
+      .filter(function (acc) { return acc && !sourceMap[acc]; });
+    if (tanpaSumber.length) {
+      return { ok: false, message: tanpaSumber.length + ' rekening tidak ada di source_data.csv: ' + tanpaSumber.slice(0, 5).join(', ') + (tanpaSumber.length > 5 ? ', …' : '') };
+    }
+
     const fmtXmlDate = function (dStr) {
       const dObj = TundaFormatter.parseDateStrict(dStr);
       return dObj ? TundaFormatter.formatIso(dObj) + 'T00:00:00' : '';
@@ -755,8 +787,9 @@ class TundaBusinessService {
     const todayIso = Utilities.formatDate(new Date(), 'Asia/Jakarta', "yyyy-MM-dd'T'00:00:00");
     const firstParsed = fmtXmlDate(linesLaporan[1][idxTglL]);
     const xmlDateTag = firstParsed.length >= 10 ? (firstParsed.substring(5, 7) + firstParsed.substring(8, 10)) : Utilities.formatDate(new Date(), 'Asia/Jakarta', 'MMdd');
-    const userCode = String(d.userCode || auth.user.username || 'Alecander.Hartanto').trim();
-    const refNum = String(d.customRegNum || (idxReg !== -1 ? linesLaporan[1][idxReg] : '') || '12.01/AML/XII/2026').trim();
+    const userCode = String(d.userCode || auth.user.username).trim();
+    const refNum = String(d.customRegNum || (idxReg !== -1 ? linesLaporan[1][idxReg] : '') || '').trim();
+    if (!refNum) return { ok: false, message: 'Nomor Register wajib diisi.' };
 
     let xml = '<report>\n';
     xml += '    <schema_version>5.0.2</schema_version>\n';

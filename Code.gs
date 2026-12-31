@@ -238,6 +238,22 @@ function apiTundaSyncBundle(token) {
   return new TundaBusinessService().syncBundle(token);
 }
 
+function apiTundaQueryEditor(token, params) {
+  return new TundaBusinessService().queryEditor(token, params);
+}
+
+function apiTundaSaveEditor(token, changes) {
+  return PortalLock.run('TUNDA', function () {
+    return new TundaBusinessService().saveEditor(token, changes);
+  });
+}
+
+function apiTundaSaveJustifikasiQa(token, payload) {
+  return PortalLock.run('TUNDA', function () {
+    return new TundaBusinessService().saveJustifikasiQa(token, payload);
+  });
+}
+
 function apiTundaSyncBeritaAcara(token) {
   return new TundaBusinessService().syncBeritaAcara(token);
 }

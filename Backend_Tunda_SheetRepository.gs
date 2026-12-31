@@ -16,6 +16,9 @@ const TUNDA_CONFIG = Object.freeze({
   SHEET_KERTAS_KERJA: 'Kertas Kerja Penundaan',
   SHEET_REVISI: 'Log_Review_Revisi',
   SHEET_UNDUHAN: 'Log_Unduhan_Email',
+  // Dihitung oleh script di Sheet Tunda (script_sheet_tunda/Kode.gs)
+  SHEET_REKAP: 'Rekap_Tunda',
+  SHEET_REKAP_INFO: 'Rekap_Info',
   get ROOT_FOLDER_IASC_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_ROOT_FOLDER_IASC_ID; },
   get BERITA_ACARA_FOLDER_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_BERITA_ACARA_FOLDER_ID; },
   get AUTO_BA_DEFAULT_FOLDER_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_BERITA_ACARA_FOLDER_ID; },
@@ -24,6 +27,15 @@ const TUNDA_CONFIG = Object.freeze({
   get BA_CABANG_TEMPLATE_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_BA_CABANG_TEMPLATE_ID; },
   get REGISTER_BMKPT_SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_REGISTER_BMKPT_SHEET_ID; },
   get LOG_CABANG_SPREADSHEET_ID() { return PRODUCTION_RESOURCE_IDS.TUNDA_LOG_CABANG_SHEET_ID; },
+  KERTAS_KERJA_HEADERS: Object.freeze([
+    'No', 'Nama', 'CIF', 'Norek', 'Tanggal Email ke KAOPS', 'Tanggal Tunda', 'Jam Penundaan', 'KAOPS',
+    'Batch', 'Saldo Akhir', 'Tanggal Buka', 'Nomor Register'
+  ]),
+  PENUNDAAN_HEADERS: Object.freeze([
+    'No', 'Nama', 'CIF', 'Norek', 'Tanggal Email ke KAOPS', 'Tanggal Tunda', 'Jam Penundaan', 'KAOPS', 'Batch', 'Saldo Akhir',
+    'Tanggal Buka', 'Tanggal Lapor goAML', 'Modus Penipuan', 'Kronologi Kejadian', 'Id Lapor', 'Link PDF', 'Nomor Register',
+    'Keterangan', 'Kategori Aging', 'Jenis Penipuan Clean', 'Tanggal Email BA dari Cabang ke AML-CFT', 'Justifikasi QA'
+  ]),
   BERITA_ACARA_PROP: 'HIPORTAL_TUNDA_BA_LIST_V2',
   BERITA_ACARA_LASTSYNC_PROP: 'HIPORTAL_TUNDA_BA_LASTSYNC_V2',
   REVIEW_SESSION_PROP: 'HIPORTAL_TUNDA_REVSESS_V1',
@@ -124,7 +136,58 @@ const TUNDA_CONFIG = Object.freeze({
   }
 });
 
+/**
+ * Kolom tab Penundaan dicari lewat judulnya, bukan nomor kolom, jadi aman bila posisi kolom bergeser.
+ * jenis: text | digits | date | dateText | money | time. edit: true = boleh diubah dari Editor Log.
+ */
+const TUNDA_KOLOM = Object.freeze([
+  { key: 'no', judul: ['No'] },
+  { key: 'nama', judul: ['Nama', 'Nama Nasabah'], label: 'Nama', jenis: 'text', edit: true },
+  { key: 'cif', judul: ['CIF'], label: 'CIF', jenis: 'digits', edit: true },
+  { key: 'norek', judul: ['Norek', 'No Rekening'], label: 'Norek', jenis: 'digits', edit: true },
+  { key: 'kaopsTgl', judul: ['Tanggal Email ke KAOPS'], label: 'Tgl Email ke KAOPS', jenis: 'date', edit: true },
+  { key: 'tunda', judul: ['Tanggal Tunda'], label: 'Tgl Tunda', jenis: 'date', edit: true },
+  { key: 'jam', judul: ['Jam Penundaan', 'Jam Tunda'], label: 'Jam Penundaan', jenis: 'time', edit: true },
+  { key: 'cabang', judul: ['KAOPS'], label: 'KAOPS', jenis: 'text', edit: true },
+  { key: 'batch', judul: ['Batch'], label: 'Batch', jenis: 'text', edit: true },
+  { key: 'saldo', judul: ['Saldo Akhir'], label: 'Saldo Akhir', jenis: 'money', edit: true },
+  { key: 'buka', judul: ['Tanggal Buka'], label: 'Tgl Buka', jenis: 'date', edit: true },
+  { key: 'lapor', judul: ['Tanggal Lapor goAML'], label: 'Tgl Lapor goAML', jenis: 'dateText', edit: true },
+  { key: 'modus', judul: ['Modus Penipuan'], label: 'Modus Penipuan', jenis: 'text', edit: true },
+  { key: 'kronologi', judul: ['Kronologi Kejadian'], label: 'Kronologi', jenis: 'text', edit: true },
+  { key: 'idLapor', judul: ['Id Lapor'], label: 'Id Lapor', jenis: 'text', edit: true },
+  { key: 'register', judul: ['Nomor Register'], label: 'Nomor Register', jenis: 'text', edit: true },
+  { key: 'keterangan', judul: ['Keterangan'], label: 'Keterangan', jenis: 'text', edit: true },
+  { key: 'ba', judul: ['Tanggal Email BA dari Cabang ke AML-CFT'], label: 'Tgl Email BA Cabang', jenis: 'date', edit: true },
+  { key: 'umur', judul: ['Kategori Aging'] },
+  { key: 'modusClean', judul: ['Jenis Penipuan Clean'] },
+  { key: 'qa', judul: ['Justifikasi QA'] }
+]);
+
+/** Urutan kolom data yang dikirim ke layar, dan judulnya di tab Rekap_Tunda. */
+const TUNDA_REKAP_KOLOM = Object.freeze([
+  ['baris', 'Baris'], ['no', 'No'], ['nama', 'Nama'], ['cif', 'CIF'], ['norek', 'Norek'], ['cabang', 'Cabang'], ['batch', 'Batch'], ['saldo', 'Saldo'],
+  ['kaopsIso', 'Tgl_KAOPS'], ['tglTundaIso', 'Tgl_Tunda'], ['jamTunda', 'Jam_Tunda'], ['baIso', 'Tgl_Email_BA'], ['bukaIso', 'Tgl_Buka'],
+  ['laporIso', 'Tgl_Lapor'], ['catatanLapor', 'Catatan_Lapor'], ['aging', 'Umur_Rekening'], ['modus', 'Modus'], ['nomorRegister', 'No_Register'],
+  ['h1', 'Hari_KAOPS_BA'], ['h2', 'Hari_Tunda_BA'], ['h3', 'Hari_KAOPS_Tunda'], ['h4', 'Hari_Tunda_Lapor'],
+  ['jumlahNorek', 'Jumlah_Norek'], ['justifikasi', 'Justifikasi_QA']
+]);
+
 class TundaFormatter {
+  /** Isi sel sebagai teks bersih; '-', '#N/A', dan sejenisnya dianggap kosong. */
+  static text(v) {
+    if (v === null || v === undefined) return '';
+    if (v instanceof Date) return isNaN(v.getTime()) ? '' : TundaFormatter.formatDmy(v);
+    const s = String(v).replace(/^'/, '').trim();
+    return s === '-' || /^#(N\/A|VALUE!|REF!|NAME\?|DIV\/0!|ERROR!)$/.test(s) ? '' : s;
+  }
+
+  /** Teks yang diawali = atau + akan dianggap rumus oleh Google Sheet, jadi diberi tanda petik. */
+  static safeCellText(v) {
+    const s = String(v == null ? '' : v).trim();
+    return /^[=+]/.test(s) ? "'" + s : s;
+  }
+
   static parseDateStrict(rawVal) {
     if (!rawVal) return null;
     if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
@@ -255,21 +318,51 @@ class TundaDataRepository {
     return 'https://docs.google.com/spreadsheets/d/' + TUNDA_CONFIG.SPREADSHEET_ID + '/edit?gid=0#gid=0';
   }
 
+  /** Data layar Tunda: dari tab Rekap_Tunda bila sudah ada, selain itu langsung dari tab Penundaan (tanpa aging proses). */
   loadDashboardDataset() {
     const ss = this.getSpreadsheet();
-    if (ss) {
-      const shPen = ss.getSheetByName(TUNDA_CONFIG.SHEET_PENUNDAAN) || this.findSheetCaseInsensitive(ss, 'penundaan');
-      const shOnb = ss.getSheetByName(TUNDA_CONFIG.SHEET_ONBOARD) || ss.getSheetByName('Dataset_Tunda');
-      const records = (shPen && shPen.getLastRow() >= 2) ? this.parsePenundaanSheet(shPen) : [];
-      const onboardDaily = (shOnb && shOnb.getLastRow() >= 2) ? this.parseOnboardSheet(shOnb) : [];
-      return { mode: 'Google Sheets', records: records, onboardDaily: onboardDaily };
+    if (!ss) return { mode: 'Tidak terhubung', rows: [], onboardDaily: [], rekap: { ada: false, terakhir: '' } };
+    const shOnb = ss.getSheetByName(TUNDA_CONFIG.SHEET_ONBOARD) || ss.getSheetByName('Dataset_Tunda');
+    const onboardDaily = (shOnb && shOnb.getLastRow() >= 2) ? this.parseOnboardSheet(shOnb) : [];
+    const rekapRows = this.readRekap(ss);
+    if (rekapRows) {
+      return { mode: 'Google Sheets', rows: rekapRows, onboardDaily: onboardDaily, rekap: { ada: true, terakhir: this.readRekapTime(ss) } };
     }
+    const shPen = this.getPenundaanSheet(ss);
+    const rows = (shPen && shPen.getLastRow() >= 2) ? this.parsePenundaanSheet(shPen) : [];
+    return { mode: 'Google Sheets', rows: rows, onboardDaily: onboardDaily, rekap: { ada: false, terakhir: '' } };
+  }
 
-    const propRaw = this.readPropJson('HIPORTAL_TUNDA_RECORDS_V1');
-    if (propRaw && Array.isArray(propRaw.records)) {
-      return { mode: 'ScriptProperties', records: propRaw.records, onboardDaily: propRaw.onboardDaily || [] };
-    }
-    return { mode: 'ScriptProperties', records: [], onboardDaily: [] };
+  getPenundaanSheet(ss) {
+    return ss.getSheetByName(TUNDA_CONFIG.SHEET_PENUNDAAN) || this.findSheetCaseInsensitive(ss, 'penundaan');
+  }
+
+  /** @returns {Object} key kolom -> index (mulai 0), -1 bila judulnya tidak ada */
+  static mapKolom(judulRow) {
+    const norm = function (s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
+    const ada = judulRow.map(norm);
+    const peta = {};
+    TUNDA_KOLOM.forEach(function (k) {
+      peta[k.key] = -1;
+      k.judul.some(function (j) { peta[k.key] = ada.indexOf(norm(j)); return peta[k.key] !== -1; });
+    });
+    return peta;
+  }
+
+  readRekap(ss) {
+    const sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_REKAP);
+    if (!sh || sh.getLastRow() < 1 || sh.getLastColumn() < TUNDA_REKAP_KOLOM.length) return null;
+    const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
+    const idx = TUNDA_REKAP_KOLOM.map(function (k) { return vals[0].indexOf(k[1]); });
+    if (idx.indexOf(-1) !== -1) return null;
+    return vals.slice(1).filter(function (r) { return r[idx[0]] !== ''; }).map(function (r) {
+      return idx.map(function (i) { return String(r[i]).replace(/^'/, ''); });
+    });
+  }
+
+  readRekapTime(ss) {
+    const sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_REKAP_INFO);
+    return sh ? String(sh.getRange(2, 2).getDisplayValues()[0][0] || '') : '';
   }
 
   findSheetCaseInsensitive(ss, nameLower) {
@@ -280,59 +373,164 @@ class TundaDataRepository {
     return null;
   }
 
+  /** Cadangan bila Rekap_Tunda belum dibuat. Urutan kolom sama dengan TUNDA_REKAP_KOLOM; aging proses dikosongkan. */
   parsePenundaanSheet(sheet) {
-    const lastRow = sheet.getLastRow();
-    if (lastRow < 2) return [];
-    const maxCol = Math.max(sheet.getLastColumn(), 27);
-    const data = sheet.getRange(2, 1, lastRow - 1, maxCol).getValues();
+    const n = sheet.getLastRow() - 1;
+    if (n < 1) return [];
+    const all = sheet.getRange(1, 1, n + 1, sheet.getLastColumn()).getValues();
+    const kol = TundaDataRepository.mapKolom(all[0]);
+    const jam = kol.jam !== -1 ? sheet.getRange(2, kol.jam + 1, n, 1).getDisplayValues() : [];
+    const data = all.slice(1);
+    const cell = function (r, k) { return kol[k] === -1 ? '' : r[kol[k]]; };
+    const text = function (r, k) { return TundaFormatter.text(cell(r, k)); };
+    const iso = function (r, k) { return TundaFormatter.formatIso(TundaFormatter.parseDateStrict(cell(r, k))); };
+    const keyNorek = function (r) { return text(r, 'norek').replace(/[^0-9A-Za-z]/g, ''); };
+    const hitung = {};
+    data.forEach(function (r) { const k = keyNorek(r); if (k) hitung[k] = (hitung[k] || 0) + 1; });
+
     const out = [];
-    for (let i = 0; i < data.length; i++) {
-      const row = data[i];
-      const nama = String(row[1] || '').trim();
-      const cif = String(row[2] || '').replace(/^'/, '').trim();
-      const norek = String(row[3] || '').replace(/^'/, '').trim();
-      const rawTglTunda = row[5];
-      const jamTunda = String(row[6] || '').trim();
-      const rawSaldo = row[9];
-      const rawTglBuka = row[10];
-      const rawTglLapor = row[11];
-      const modusRaw = String(row[12] || '').trim();
-      const agingSheet = String(row[20] || '').trim();
-      const modusClean = String(row[26] || '').trim();
-      if (!nama && !cif && !norek && !rawTglLapor) continue;
-
-      const dLapor = TundaFormatter.parseDateStrict(rawTglLapor);
-      const dBuka = TundaFormatter.parseDateStrict(rawTglBuka);
-      const dTunda = TundaFormatter.parseDateStrict(rawTglTunda);
-      const aging = agingSheet || TundaFormatter.computeAgingBucket(dBuka, dTunda || dLapor);
-      const isoLapor = TundaFormatter.formatIso(dLapor || dTunda);
-      const isoBuka = TundaFormatter.formatIso(dBuka);
-      const isoTunda = TundaFormatter.formatIso(dTunda);
-
-      out.push({
-        no: Number(row[0]) || (i + 1),
-        nama: nama,
-        cif: cif,
-        norek: norek,
-        cabang: String(row[7] || row[8] || 'KC Hibank').trim(),
-        saldo: TundaFormatter.parseSaldo(rawSaldo),
-        tglTundaIso: isoTunda,
-        tglTundaDisplay: TundaFormatter.formatDmy(dTunda),
-        jamTunda: jamTunda || '-',
-        tglIso: isoLapor,
-        tglDisplay: TundaFormatter.formatDmy(dLapor || dTunda),
-        yearKey: isoLapor ? isoLapor.slice(0, 4) : '',
-        monthKey: isoLapor ? isoLapor.slice(0, 7) : '',
-        bukaIso: isoBuka,
-        bukaDisplay: TundaFormatter.formatDmy(dBuka),
-        bukaMonth: isoBuka ? isoBuka.slice(0, 7) : '',
-        aging: aging || 'Belum Terhitung',
-        modus: modusClean || modusRaw || 'Penipuan IASC',
-        nomorRegister: String(row[13] || '').trim(),
-        statusLaporan: isoLapor ? 'Dilaporkan goAML' : 'In Progress'
-      });
-    }
+    data.forEach(function (r, i) {
+      const nama = text(r, 'nama'), norek = text(r, 'norek');
+      const tunda = iso(r, 'tunda'), lapor = iso(r, 'lapor'), buka = iso(r, 'buka');
+      if (!nama && !norek && !tunda && !lapor) return;
+      const umurSheet = text(r, 'umur');
+      out.push([
+        i + 2, text(r, 'no') || i + 1, nama, text(r, 'cif'), norek, text(r, 'cabang') || 'Belum diisi', text(r, 'batch'), TundaFormatter.parseSaldo(cell(r, 'saldo')),
+        iso(r, 'kaopsTgl'), tunda, jam[i] ? TundaFormatter.text(jam[i][0]) : '', iso(r, 'ba'), buka, lapor, lapor ? '' : text(r, 'lapor'),
+        TUNDA_CONFIG.AGING_BUCKETS.indexOf(umurSheet) !== -1 ? umurSheet : TundaFormatter.computeAgingBucket(TundaFormatter.parseDateStrict(buka), TundaFormatter.parseDateStrict(tunda || lapor)),
+        text(r, 'modusClean') || text(r, 'modus') || 'Belum diisi', text(r, 'register'),
+        '', '', '', '', hitung[keyNorek(r)] || 0, text(r, 'qa')
+      ].map(String));
+    });
     return out;
+  }
+
+  /* ==================== EDITOR LOG & JUSTIFIKASI QA ==================== */
+
+  /** Membuka tab Penundaan beserta peta kolom dan seluruh isinya. */
+  openPenundaan() {
+    const ss = this.getSpreadsheet();
+    const sheet = ss ? this.getPenundaanSheet(ss) : null;
+    if (!sheet) throw new Error('Tab Penundaan tidak dapat dibuka.');
+    const values = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), Math.max(1, sheet.getLastColumn())).getValues();
+    const kol = TundaDataRepository.mapKolom(values[0]);
+    if (kol.nama === -1 || kol.norek === -1) throw new Error('Judul kolom Nama atau Norek tidak ditemukan di tab Penundaan.');
+    const jam = kol.jam !== -1 && values.length > 1 ? sheet.getRange(2, kol.jam + 1, values.length - 1, 1).getDisplayValues() : [];
+    return { ss: ss, sheet: sheet, kol: kol, values: values, jam: jam };
+  }
+
+  /** Nilai satu sel dalam bentuk yang ditampilkan di Editor Log. */
+  static editorValue(pen, rowIdx, k) {
+    const c = pen.kol[k.key];
+    if (c === -1) return '';
+    if (k.jenis === 'time') return TundaFormatter.text((pen.jam[rowIdx - 1] || [''])[0]);
+    const v = pen.values[rowIdx][c];
+    if (k.jenis === 'date') return TundaFormatter.formatIso(TundaFormatter.parseDateStrict(TundaFormatter.text(v) ? v : ''));
+    if (k.jenis === 'money') return TundaFormatter.text(v) === '' ? '' : String(TundaFormatter.parseSaldo(v));
+    return TundaFormatter.text(v);
+  }
+
+  static isSameCustomer(pen, rowIdx, nama, norek) {
+    const row = pen.values[rowIdx];
+    return Boolean(row) && TundaFormatter.text(row[pen.kol.nama]) === String(nama || '') && TundaFormatter.text(row[pen.kol.norek]) === String(norek || '');
+  }
+
+  queryEditor(params) {
+    const p = params || {};
+    const pen = this.openPenundaan();
+    const fields = TUNDA_KOLOM.filter(function (k) { return k.edit && pen.kol[k.key] !== -1; });
+    const pantau = Array.isArray(p.pantau) ? p.pantau : [];
+    const cari = String(p.cari || '').toLowerCase().trim();
+    const kosongPerKolom = {};
+    fields.forEach(function (k) { kosongPerKolom[k.key] = 0; });
+    const cocok = [];
+    let totalAktif = 0;
+    for (let i = pen.values.length - 1; i >= 1; i--) {
+      const nilai = {}, kosong = [];
+      fields.forEach(function (k) {
+        nilai[k.key] = TundaDataRepository.editorValue(pen, i, k);
+        if (nilai[k.key] === '') kosong.push(k.key);
+      });
+      if (!nilai.nama && !nilai.norek && !nilai.cif && !nilai.tunda) continue;
+      totalAktif++;
+      kosong.forEach(function (k) { kosongPerKolom[k]++; });
+      const lolos = p.mode === 'SEMUA' ? true
+        : p.mode === 'KOLOM' ? kosong.indexOf(p.kolom) !== -1
+        : kosong.some(function (k) { return pantau.indexOf(k) !== -1; });
+      if (!lolos) continue;
+      if (cari && [nilai.nama, nilai.cif, nilai.norek, nilai.cabang, nilai.register].join(' ').toLowerCase().indexOf(cari) === -1) continue;
+      cocok.push({ baris: i + 1, nilai: nilai });
+    }
+    const perHalaman = 25;
+    const totalHalaman = Math.max(1, Math.ceil(cocok.length / perHalaman));
+    const halaman = Math.min(totalHalaman, Math.max(1, parseInt(p.halaman, 10) || 1));
+    return {
+      ok: true,
+      kolom: fields.map(function (k) { return { key: k.key, label: k.label, jenis: k.jenis }; }),
+      kosongPerKolom: kosongPerKolom, totalAktif: totalAktif, totalCocok: cocok.length,
+      halaman: halaman, totalHalaman: totalHalaman, perHalaman: perHalaman,
+      baris: cocok.slice((halaman - 1) * perHalaman, halaman * perHalaman)
+    };
+  }
+
+  /**
+   * Menyimpan perubahan per sel. Sel dilewati bila baris sudah berpindah, isinya sudah diubah orang lain,
+   * atau berisi rumus, sehingga data nasabah lain tidak pernah tertimpa.
+   */
+  saveEditorChanges(changes) {
+    const pen = this.openPenundaan();
+    const tersimpan = [], gagal = [];
+    changes.forEach(function (ch) {
+      const k = TUNDA_KOLOM.filter(function (x) { return x.edit && x.key === ch.key; })[0];
+      const baris = parseInt(ch.baris, 10);
+      const tolak = function (alasan) { gagal.push({ baris: baris, key: ch.key, label: k ? k.label : '', nama: ch.nama, alasan: alasan }); };
+      if (!k || pen.kol[k.key] === -1 || !(baris >= 2)) return tolak('kolom atau baris tidak dikenal');
+      if (!TundaDataRepository.isSameCustomer(pen, baris - 1, ch.nama, ch.norek)) return tolak('baris sudah berpindah, muat ulang dulu');
+      if (TundaDataRepository.editorValue(pen, baris - 1, k) !== String(ch.lama == null ? '' : ch.lama)) return tolak('sudah diubah orang lain, muat ulang dulu');
+      const baru = String(ch.baru == null ? '' : ch.baru).trim();
+      const cell = pen.sheet.getRange(baris, pen.kol[k.key] + 1);
+      if (cell.getFormula()) return tolak('sel berisi rumus');
+      if (baru === '') { cell.clearContent(); tersimpan.push({ baris: baris, key: k.key }); return; }
+      const tgl = k.jenis === 'date' || k.jenis === 'dateText' ? TundaFormatter.parseDateStrict(/\d/.test(baru) ? baru : '') : null;
+      if (k.jenis === 'date' && !tgl) return tolak('tanggal tidak valid');
+      if (tgl) cell.setNumberFormat('dd/mm/yyyy').setValue(tgl);
+      else if (k.jenis === 'money') {
+        if (!/^\d+(\.\d+)?$/.test(baru)) return tolak('saldo harus angka');
+        cell.setNumberFormat('#,##0.00').setValue(Number(baru));
+      } else if (k.jenis === 'digits') cell.setNumberFormat('@').setValue(baru);
+      else cell.setValue(TundaFormatter.safeCellText(baru));
+      tersimpan.push({ baris: baris, key: k.key });
+    });
+    return { tersimpan: tersimpan, gagal: gagal };
+  }
+
+  saveJustifikasi(baris, nama, norek, teks) {
+    const pen = this.openPenundaan();
+    const rowIdx = parseInt(baris, 10) - 1;
+    if (!(rowIdx >= 1) || !TundaDataRepository.isSameCustomer(pen, rowIdx, nama, norek)) {
+      return { ok: false, message: 'Urutan baris di Sheet sudah berubah sejak perhitungan terakhir. Hitung ulang rekap, lalu coba lagi.' };
+    }
+    let c = pen.kol.qa;
+    if (c === -1) {
+      c = pen.sheet.getLastColumn();
+      if (c + 1 > pen.sheet.getMaxColumns()) pen.sheet.insertColumnAfter(pen.sheet.getMaxColumns());
+      pen.sheet.getRange(1, c + 1).setValue('Justifikasi QA').setFontWeight('bold');
+    }
+    pen.sheet.getRange(rowIdx + 1, c + 1).setValue(TundaFormatter.safeCellText(teks));
+
+    // Rekap ikut diperbarui supaya langsung terlihat tanpa menunggu perhitungan berikutnya.
+    const rekap = pen.ss.getSheetByName(TUNDA_CONFIG.SHEET_REKAP);
+    if (rekap && rekap.getLastRow() >= 2) {
+      const judul = rekap.getRange(1, 1, 1, rekap.getLastColumn()).getValues()[0];
+      const cb = judul.indexOf('Baris'), cn = judul.indexOf('Norek'), cq = judul.indexOf('Justifikasi_QA');
+      if (cb !== -1 && cn !== -1 && cq !== -1) {
+        const isi = rekap.getRange(2, 1, rekap.getLastRow() - 1, judul.length).getValues();
+        for (let i = 0; i < isi.length; i++) {
+          if (Number(isi[i][cb]) === rowIdx + 1 && String(isi[i][cn]) === norek) { rekap.getRange(i + 2, cq + 1).setValue(TundaFormatter.safeCellText(teks)); break; }
+        }
+      }
+    }
+    return { ok: true };
   }
 
   parseOnboardSheet(sheet) {
@@ -363,6 +561,7 @@ class TundaDataRepository {
       const sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_KERTAS_KERJA);
       if (sh && sh.getLastRow() >= 2) {
         const vals = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(12, sh.getLastColumn())).getValues();
+        const jam = sh.getRange(2, 7, vals.length, 1).getDisplayValues();
         const rows = [];
         for (let i = 0; i < vals.length; i++) {
           const r = vals[i];
@@ -377,7 +576,7 @@ class TundaDataRepository {
             cabang: String(r[7] || r[8] || '').trim(),
             tglTunda: TundaFormatter.formatDmy(dTunda) || String(r[5] || ''),
             tglTundaIso: TundaFormatter.formatIso(dTunda),
-            jamTunda: String(r[6] || '').trim(),
+            jamTunda: TundaFormatter.text(jam[i][0]),
             saldo: TundaFormatter.parseSaldo(r[9]),
             nomorRegister: String(r[11] || '').trim(),
             modus: String(r[12] || '').trim()
@@ -395,33 +594,36 @@ class TundaDataRepository {
     const ss = this.getSpreadsheet();
     const current = this.loadKertasKerja();
     const nextNo = current.length + 1;
+    const tgl = TundaFormatter.parseDateStrict(item.tglTundaIso || item.tglTunda) || new Date();
     const rowObj = {
       no: nextNo,
       nama: String(item.nama || '').trim().toUpperCase(),
       cif: String(item.cif || '').trim(),
       norek: String(item.norek || '').trim(),
-      cabang: String(item.cabang || 'KC Tomang (KC Khusus)').trim(),
-      tglTunda: item.tglTunda || TundaFormatter.formatDmy(TundaFormatter.parseDateStrict(item.tglTundaIso) || new Date()),
-      tglTundaIso: item.tglTundaIso || TundaFormatter.formatIso(new Date()),
-      jamTunda: String(item.jamTunda || '10:00 WIB').trim(),
+      cabang: String(item.cabang || '').trim(),
+      tglTunda: TundaFormatter.formatDmy(tgl),
+      tglTundaIso: TundaFormatter.formatIso(tgl),
+      jamTunda: String(item.jamTunda || '').trim(),
       saldo: TundaFormatter.parseSaldo(item.saldo),
       nomorRegister: String(item.nomorRegister || '').trim(),
-      modus: String(item.modus || 'Penipuan IASC').trim()
+      modus: String(item.modus || '').trim()
     };
 
     if (ss) {
       let sh = ss.getSheetByName(TUNDA_CONFIG.SHEET_KERTAS_KERJA);
       if (!sh) {
         sh = ss.insertSheet(TUNDA_CONFIG.SHEET_KERTAS_KERJA);
-        sh.appendRow(['No', 'Nama', 'CIF', 'Norek', 'Tanggal Surat', 'Tanggal Tunda', 'Jam Tunda', 'Cabang', 'Keterangan', 'Saldo', 'Tanggal Buka', 'Nomor Register', 'Modus']);
+        sh.appendRow(TUNDA_CONFIG.KERTAS_KERJA_HEADERS);
       }
       sh.appendRow([
-        rowObj.no, rowObj.nama, "'" + rowObj.cif, "'" + rowObj.norek, '',
-        rowObj.tglTunda, rowObj.jamTunda, rowObj.cabang, '', rowObj.saldo, '', rowObj.nomorRegister, rowObj.modus
+        rowObj.no, TundaFormatter.safeCellText(rowObj.nama), "'" + rowObj.cif, "'" + rowObj.norek, '',
+        tgl, TundaFormatter.safeCellText(rowObj.jamTunda), TundaFormatter.safeCellText(rowObj.cabang), '', rowObj.saldo, '', TundaFormatter.safeCellText(rowObj.nomorRegister)
       ]);
     }
-    current.push(rowObj);
-    this.writePropJson('HIPORTAL_TUNDA_KK_V1', current);
+    if (!ss) {
+      current.push(rowObj);
+      this.writePropJson('HIPORTAL_TUNDA_KK_V1', current);
+    }
     return rowObj;
   }
 
@@ -625,17 +827,9 @@ class TundaDataRepository {
       return sh;
     };
 
-    initTab(TUNDA_CONFIG.SHEET_PENUNDAAN, [
-      'No', 'Nama', 'CIF', 'Norek', 'Tgl Surat', 'Tanggal Tunda', 'Jam Tunda', 'Cabang',
-      'Keterangan', 'Saldo Akhir', 'Tanggal Buka', 'Tanggal Lapor goAML', 'Modus', 'Nomor Register',
-      'Col15', 'Col16', 'Col17', 'Col18', 'Col19', 'Col20', 'Kategori Aging',
-      'Col22', 'Col23', 'Col24', 'Col25', 'Col26', 'Modus Clean'
-    ]);
+    initTab(TUNDA_CONFIG.SHEET_PENUNDAAN, TUNDA_CONFIG.PENUNDAAN_HEADERS);
     initTab(TUNDA_CONFIG.SHEET_ONBOARD, ['Tanggal', 'Total Onboard']);
-    initTab(TUNDA_CONFIG.SHEET_KERTAS_KERJA, [
-      'No', 'Nama', 'CIF', 'Norek', 'Tgl Surat', 'Tanggal Tunda', 'Jam Tunda', 'Cabang',
-      'Keterangan', 'Saldo', 'Tanggal Buka', 'Nomor Register', 'Modus'
-    ]);
+    initTab(TUNDA_CONFIG.SHEET_KERTAS_KERJA, TUNDA_CONFIG.KERTAS_KERJA_HEADERS);
     initTab(TUNDA_CONFIG.SHEET_REVISI, ['ID', 'Waktu', 'Status', 'Nasabah', 'Kategori', 'Catatan']);
     this.ensureBeritaAcaraSheet(ss);
 

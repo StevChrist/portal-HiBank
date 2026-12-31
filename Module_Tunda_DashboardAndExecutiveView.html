@@ -231,7 +231,7 @@
           const showTopVal = !tight
             ? (isPeak || s.tundaCif > 0)
             : (isPeak || idx === 0 || (idx % 2 === 0 && Math.abs(idx - peakIdx) > 1));
-          return '<g class="hp-interactive" data-td-coh-period="' + DomHelper.escapeHtml(s.monthKey) + '" data-tt-title="Cohort ' + DomHelper.escapeHtml(s.label) + ' 2026" data-tt-val="' + s.ratioPct.toFixed(3).replace('.', ',') + '% (' + s.tundaCif + ' CIF / ' + s.onboard.toLocaleString('id-ID') + ' Onboard)" data-tt-sub="Rasio bulanan' + oneIn + ' · Klik untuk filter">' +
+          return '<g class="hp-interactive" data-td-coh-period="' + DomHelper.escapeHtml(s.monthKey) + '" data-tt-title="Cohort ' + DomHelper.escapeHtml(TundaAnalyticsEngine.formatMonthLabel(s.monthKey)) + '" data-tt-val="' + s.ratioPct.toFixed(3).replace('.', ',') + '% (' + s.tundaCif + ' CIF / ' + s.onboard.toLocaleString('id-ID') + ' Onboard)" data-tt-sub="Rasio bulanan' + oneIn + ' · Klik untuk filter">' +
             '<rect x="' + (cx - slotW / 2).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + cH + '" fill="transparent"/>' +
             '<rect x="' + bX.toFixed(1) + '" y="' + bY.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(2, bH).toFixed(1) + '" rx="3" fill="' + fill + '"/>' +
             (showTopVal ? '<text x="' + cx.toFixed(1) + '" y="' + Math.max(10, bY - 4).toFixed(1) + '" text-anchor="middle" font-size="8.2" font-weight="' + (isPeak ? '800' : '600') + '" fill="' + (isPeak ? barOrange : valCol) + '" font-family="var(--font-mono)">' + lblTxt + '</text>' : '') +

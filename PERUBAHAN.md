@@ -1,3 +1,114 @@
+# Tunda tahap 1 (31 Desember 2026)
+
+Isi: aging proses 4 jalur, justifikasi QA, Editor Log, dan perbaikan bug Tunda.
+Kerjakan berurutan. Uji lewat **Test deployment** dulu, baru rilis New version.
+
+> **Jangan menempel seluruh isi `Backend_Core_PortalConfig`.** Versi di GitHub berisi ID dummy, sehingga portal kantor akan kehilangan semua Sheet-nya. Ubah hanya dua bagian di langkah B.
+
+## A. Script di Google Sheet Tunda (bukan di project HiPortal)
+
+1. Buka Sheet Tunda > Extensions > Apps Script.
+2. Bila editor masih kosong, paste isi `script_sheet_tunda/Kode.gs`. Bila sudah ada script lain, buat file baru. Bila script lama itu punya fungsi `onOpen`, jangan simpan dulu karena keduanya akan bentrok; gabungkan menunya lebih dulu.
+3. Save, muat ulang Sheet, lalu klik menu **HiPortal**: `1. Siapkan tab`, `2. Hitung sekarang`, `3. Aktifkan hitung otomatis`.
+4. Isi tab `Cust Onboard` (tanggal dan jumlah onboard) dan `Days Off` (tanggal libur).
+
+Tab baru: `Rekap_Tunda` dan `Rekap_Info` (jangan diedit manual), serta `Cust Onboard` dan `Days Off` bila belum ada. Di tab `Penundaan` hanya ditambah satu judul kolom `Justifikasi QA` di paling kanan.
+
+## B. Backend_Core_PortalConfig: ubah dua bagian
+
+**B1. Cari** `label: 'Monitoring Aging', icon: 'clock'`
+
+Before:
+
+```js
+            label: 'Monitoring Aging', icon: 'clock', accessMode: 'Tunda · Aging & Cohort', roleContext: hasView && !hasMaker && !hasReviewer ? 'VIEW' : 'DASHBOARD'
+          });
+          if (hasMaker) {
+```
+
+After:
+
+```js
+            label: 'Monitoring Aging', icon: 'clock', accessMode: 'Tunda · Aging & Cohort', roleContext: hasView && !hasMaker && !hasReviewer ? 'VIEW' : 'DASHBOARD'
+          });
+          if (hasMaker || hasReviewer) {
+            items.push({
+              id: 'assign-TUNDA-editor-log', routeId: 'assign-TUNDA-editor-log', assignmentId: 'TUNDA', featureId: 'TUNDA',
+              label: 'Editor Log', icon: 'edit-3', accessMode: 'Maker & Reviewer · Editor Log Penundaan', roleContext: hasMaker ? 'MAKER' : 'REVIEWER'
+            });
+          }
+          if (hasMaker) {
+```
+
+**B2. Cari** `'cari-ba':     { roles: ['MAKER'],` lalu tambahkan satu baris ini tepat di atasnya:
+
+```js
+      'editor-log':  { roles: ['MAKER', 'REVIEWER'],         title: 'Editor Log', mode: 'Maker & Reviewer · Editor Log Penundaan', desc: 'Cari dan lengkapi data yang masih kosong di log Penundaan.' },
+```
+
+## C. Code: tambah tiga fungsi
+
+**Cari** `function apiTundaSyncBeritaAcara(token) {` lalu tempel ini tepat di atasnya:
+
+```js
+function apiTundaQueryEditor(token, params) {
+  return new TundaBusinessService().queryEditor(token, params);
+}
+
+function apiTundaSaveEditor(token, changes) {
+  return PortalLock.run('TUNDA', function () {
+    return new TundaBusinessService().saveEditor(token, changes);
+  });
+}
+
+function apiTundaSaveJustifikasiQa(token, payload) {
+  return PortalLock.run('TUNDA', function () {
+    return new TundaBusinessService().saveJustifikasiQa(token, payload);
+  });
+}
+
+```
+
+## D. Index: tambah satu baris
+
+Before:
+
+```html
+    <?!= include('Module_Tunda_OperationalToolsView'); ?>
+```
+
+After:
+
+```html
+    <?!= include('Module_Tunda_OperationalToolsView'); ?>
+    <?!= include('Module_Tunda_AgingDanEditorView'); ?>
+```
+
+## E. File baru (tombol + > HTML)
+
+`Module_Tunda_AgingDanEditorView`
+
+## F. Ganti seluruh isi file
+
+| File | Yang berubah |
+|---|---|
+| `Backend_Tunda_SheetRepository` | Baca rekap, kolom dicari lewat judul, simpan editor dan justifikasi |
+| `Backend_Tunda_BusinessService` | Editor, justifikasi, Lookup DWH dan XML lebih aman |
+| `Module_Tunda_ClientStoreAndAnalyticsEngine` | Format data baru, tahun tidak lagi terkunci 2026 |
+| `Module_Tunda_DashboardAndExecutiveView` | Tahun di keterangan grafik |
+| `Module_Tunda_OperationalToolsView` | Data contoh di layar XML dihapus |
+| `Style_07_TundaOperationalPages` | Tampilan Aging dan Editor Log |
+
+Langkah B sampai F harus lengkap sebelum diuji.
+
+## Rollback
+
+Deploy > Manage deployments > Edit > pilih Version sebelumnya. Sebelum merilis, jangan hapus versi lama.
+Perhitungan di Sheet dihentikan lewat menu HiPortal > `Matikan hitung otomatis`.
+Rollback tidak mengembalikan data yang sudah diedit lewat Editor Log; pakai File > Version history di Sheet Tunda.
+
+---
+
 # Perubahan 30 Desember 2026
 
 Cara tercepat: buka file di GitHub, klik **Copy raw file**, lalu ganti seluruh isi file bernama sama di Apps Script.

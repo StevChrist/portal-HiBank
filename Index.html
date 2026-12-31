@@ -20,12 +20,112 @@
     <?!= include('Style_06_PengkinianDataPages'); ?>
     <?!= include('Style_07_TundaOperationalPages'); ?>
     <?!= include('Style_08_AdvisoryPages'); ?>
+    <style>
+      .post-login-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: rgba(240, 241, 242, 0.72);
+        -webkit-backdrop-filter: blur(14px);
+        backdrop-filter: blur(14px);
+        opacity: 1;
+        visibility: visible;
+        transition: opacity 0.35s ease, visibility 0.35s ease;
+      }
+      [data-theme='dark'] .post-login-loader,
+      body.dark .post-login-loader {
+        background: rgba(15, 23, 42, 0.78);
+      }
+      .post-login-loader.is-fading {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .post-login-loader.hidden {
+        display: none;
+      }
+      .post-login-loader-box {
+        width: 100%;
+        max-width: 340px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        padding: 28px 24px;
+        border-radius: 16px;
+        background: var(--hibank-surface, rgba(255, 255, 255, 0.9));
+        border: 1px solid var(--hibank-border, rgba(4, 127, 140, 0.16));
+        box-shadow: 0 20px 45px rgba(15, 23, 42, 0.14);
+        text-align: center;
+      }
+      [data-theme='dark'] .post-login-loader-box,
+      body.dark .post-login-loader-box {
+        background: var(--hibank-surface, rgba(30, 41, 59, 0.92));
+        border-color: rgba(148, 163, 184, 0.2);
+      }
+      .post-login-logo-slot {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+      }
+      .post-login-logo-slot svg {
+        height: 42px;
+        width: auto;
+        display: block;
+      }
+      .post-login-text {
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        color: var(--hibank-ink, #0f172a);
+      }
+      [data-theme='dark'] .post-login-text,
+      body.dark .post-login-text {
+        color: var(--hibank-ink, #f1f5f9);
+      }
+      .post-login-progress-track {
+        width: 100%;
+        height: 7px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: rgba(4, 127, 140, 0.15);
+      }
+      .post-login-progress-fill {
+        width: 0%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #047f8c 0%, #2dd4bf 50%, #047f8c 100%);
+        background-size: 200% 100%;
+        transition: width 0.3s ease;
+        animation: postLoginProgressShimmer 1.4s linear infinite;
+      }
+      @keyframes postLoginProgressShimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+      }
+    </style>
   </head>
   <body>
     <!-- Initial Boot Loader -->
     <div id="bootScreen" class="boot-screen" role="status" aria-live="polite">
       <div class="spinner" aria-hidden="true"></div>
       <span>Loading HiPortal…</span>
+    </div>
+
+    <!-- Post-Login & Resume Session Loading Overlay -->
+    <div id="postLoginLoader" class="post-login-loader hidden" role="status" aria-live="polite" aria-label="Loading HiPortal">
+      <div class="post-login-loader-box">
+        <div id="postLoginLogoSlot" class="post-login-logo-slot" aria-label="PT Bank Hibank Indonesia Logo"></div>
+        <div id="postLoginLoaderText" class="post-login-text">Loading...</div>
+        <div class="post-login-progress-track" aria-hidden="true">
+          <div id="postLoginProgressFill" class="post-login-progress-fill"></div>
+        </div>
+      </div>
     </div>
 
     <!-- ====================================================================
@@ -266,6 +366,7 @@
     <?!= include('Module_Tunda_ClientStoreAndAnalyticsEngine'); ?>
     <?!= include('Module_Tunda_DashboardAndExecutiveView'); ?>
     <?!= include('Module_Tunda_OperationalToolsView'); ?>
+    <?!= include('Module_Tunda_AgingDanEditorView'); ?>
     <?!= include('Module_RegReports_ClientStoreAndAnalyticsEngine'); ?>
     <?!= include('Module_RegReports_DashboardsAndExecutiveView'); ?>
     <?!= include('Module_Advisory_ClientStoreAndAnalyticsEngine'); ?>

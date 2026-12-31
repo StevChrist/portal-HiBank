@@ -1,0 +1,396 @@
+<script>
+  /**
+   * Module_Tunda_AgingDanEditorView.html
+   * HiPortal — PT Bank Hibank Indonesia
+   *
+   * - assign-TUNDA-aging      : Aging Proses (4 jalur, per cabang, justifikasi QA) dan Umur Rekening
+   * - assign-TUNDA-editor-log : mencari dan melengkapi data kosong di tab Penundaan
+   * Angka aging berasal dari tab Rekap_Tunda yang dihitung script di Sheet Tunda.
+   */
+  (function (global) {
+    'use strict';
+
+    const HiPortal = global.HiPortal;
+    const { DomHelper, IconRegistry, GasRpcClient, SafeStorage, TundaAnalyticsEngine } = HiPortal.core;
+    const esc = DomHelper.escapeHtml;
+    const icon = function (n) { return IconRegistry.svg(n, 'icon-sm'); };
+
+    const JALUR = [
+      { key: 'h1', label: 'Email KAOPS → BA Cabang', pendek: 'KAOPS → BA', warna: '#047F8C' },
+      { key: 'h2', label: 'Tanggal Tunda → BA Cabang', pendek: 'Tunda → BA', warna: '#D95829' },
+      { key: 'h3', label: 'Email KAOPS → Tanggal Tunda', pendek: 'KAOPS → Tunda', warna: '#BF7154' },
+      { key: 'h4', label: 'Tanggal Tunda → Lapor goAML', pendek: 'Tunda → goAML', warna: '#02545D' }
+    ];
+    const EMBER = ['0 hari', '1 hari', '2–3 hari', '4–5 hari', '> 5 hari', 'Anomali'];
+
+    function hitungStat(list, key) {
+      const s = { n: 0, total: 0, sla: 0, lewat: 0, anomali: 0, ember: [0, 0, 0, 0, 0, 0] };
+      list.forEach(function (r) {
+        const v = r[key];
+        if (v === null) return;
+        if (v < 0) { s.anomali++; s.ember[5]++; return; }
+        s.n++; s.total += v;
+        if (v <= 1) s.sla++; else s.lewat++;
+        s.ember[v === 0 ? 0 : v === 1 ? 1 : v <= 3 ? 2 : v <= 5 ? 3 : 4]++;
+      });
+      s.rata = s.n ? s.total / s.n : null;
+      s.slaPct = s.n ? s.sla / s.n * 100 : null;
+      return s;
+    }
+    const lewat = function (r) { return JALUR.some(function (j) { return r[j.key] !== null && r[j.key] >= 2; }); };
+    const anomali = function (r) { return JALUR.some(function (j) { return r[j.key] !== null && r[j.key] < 0; }); };
+    const angka = function (v, d) { return v === null ? '—' : v.toFixed(d).replace('.', ','); };
+
+    function unduhCsv(nama, judul, baris) {
+      const sel = function (v) { return '"' + String(v == null ? '' : v).replace(/^([=+\-@])/, "'$1").replace(/[\r\n]+/g, ' ').replace(/"/g, '""') + '"'; };
+      const csv = [judul].concat(baris).map(function (r) { return r.map(sel).join(';'); }).join('\r\n');
+      const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = 'HiPortal_Tunda_' + nama + '_' + DomHelper.formatFileTimestamp() + '.csv';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 350);
+    }
+
+    function pager(id, info, hal, total) {
+      return '<div class="exec-pager-bar"><span>' + esc(info) + '</span><div style="display:flex;gap:6px;">' +
+        '<button type="button" class="btn-secondary td-pager-btn" data-' + id + '="-1"' + (hal <= 1 ? ' disabled' : '') + '>Sebelumnya</button>' +
+        '<button type="button" class="btn-secondary td-pager-btn" data-' + id + '="1"' + (hal >= total ? ' disabled' : '') + '>Berikutnya</button></div></div>';
+    }
+
+    /* ==================== MONITORING AGING ==================== */
+    class TundaAgingView {
+      constructor(store) { this.store = store; }
+
+      async mount(ctx) {
+        const root = ctx.container;
+        root.innerHTML = '<div class="td-subtabs" role="tablist">' +
+          '<button type="button" class="td-subtab-btn active" data-tab="proses">' + icon('clock') + '<span>Aging Proses</span></button>' +
+          '<button type="button" class="td-subtab-btn" data-tab="umur">' + icon('layers') + '<span>Umur Rekening</span></button></div><div class="td-tab-body"></div>';
+        const body = root.querySelector('.td-tab-body');
+        const buka = (tab) => {
+          root.querySelectorAll('[data-tab]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-tab') === tab); });
+          const sub = Object.assign({}, ctx, { container: body });
+          return tab === 'umur' ? HiPortal.views.tundaOps.aging.mount(sub) : this.mountProses(sub);
+        };
+        root.querySelectorAll('[data-tab]').forEach(function (b) { b.addEventListener('click', function () { buka(b.getAttribute('data-tab')); }); });
+        await buka('proses');
+      }
+
+      async mountProses(ctx) {
+        const root = ctx.container;
+        if (!this.store.isFresh()) root.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;"><div class="spinner"></div><span>Memuat data aging…</span></div>';
+        const res = await this.store.ensureLoaded(ctx.token, false);
+        if (!res || !res.ok) { root.innerHTML = '<div class="shell-card">' + esc((res && res.message) || 'Gagal memuat data Tunda.') + '</div>'; return; }
+
+        const caps = this.store.getCapabilities();
+        const st = { periode: 'ALL', cabang: 'ALL', jalur: 'h1', status: 'PERIKSA', cari: '', hal: 1, urut: 'total', naik: false, edit: null };
+        const perHal = 10;
+
+        const render = () => {
+          const semua = this.store.getRecords();
+          const rekap = this.store.getRekapInfo();
+          const periode = Array.from(new Set(semua.map(function (r) { return r.agingMonth; }).filter(Boolean))).sort().reverse();
+          const cabang = Array.from(new Set(semua.map(function (r) { return r.cabang; }))).sort();
+          const list = semua.filter(function (r) {
+            return (st.periode === 'ALL' || r.agingMonth === st.periode) && (st.cabang === 'ALL' || r.cabang === st.cabang);
+          });
+          const jalur = JALUR.filter(function (j) { return j.key === st.jalur; })[0];
+          const stat = {};
+          JALUR.forEach(function (j) { stat[j.key] = hitungStat(list, j.key); });
+          const pilih = stat[st.jalur];
+          const maxEmber = Math.max.apply(null, pilih.ember.concat([1]));
+
+          root.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Aging Proses Penundaan</h1><p>Lama proses dalam hari kerja. SLA 1 hari kerja; Sabtu, Minggu, dan tanggal di tab Days Off tidak dihitung.</p></div>' +
+            '<div class="td-aksi"><span class="slot-tag">' + (rekap.terakhir ? 'Dihitung ' + esc(rekap.terakhir) : 'Belum dihitung') + '</span>' +
+            '<button type="button" class="topbar-icon-btn" data-aksi="muat" title="Muat ulang data">' + icon('refresh-cw') + '</button></div></div>' +
+            (rekap.ada ? '' : '<div class="info-callout" style="margin-bottom:12px;">Aging belum dihitung. Buka Sheet Tunda, lalu pilih menu <strong>HiPortal &gt; Hitung sekarang</strong>.</div>') +
+
+            '<div class="um-toolbar td-filter">' +
+            '<select class="form-select" data-f="periode" aria-label="Periode"><option value="ALL">Semua Periode</option>' + periode.map(function (p) { return '<option value="' + esc(p) + '"' + (p === st.periode ? ' selected' : '') + '>' + esc(TundaAnalyticsEngine.formatMonthLabel(p)) + '</option>'; }).join('') + '</select>' +
+            '<select class="form-select" data-f="cabang" aria-label="Cabang"><option value="ALL">Semua Cabang</option>' + cabang.map(function (c) { return '<option value="' + esc(c) + '"' + (c === st.cabang ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' +
+            (st.periode !== 'ALL' || st.cabang !== 'ALL' ? '<button type="button" class="btn-secondary" data-aksi="reset">Reset</button>' : '') + '</div>' +
+
+            '<div class="kpi-grid td-kpi4">' + JALUR.map(function (j) {
+              const s = stat[j.key];
+              return '<button type="button" class="shell-card kpi-card td-jalur' + (j.key === st.jalur ? ' active' : '') + '" data-jalur="' + j.key + '" style="border-left-color:' + j.warna + ';">' +
+                '<span class="kpi-label">' + esc(j.label) + '</span>' +
+                '<span class="kpi-val">' + angka(s.rata, 2) + ' <small>hari</small></span>' +
+                '<span class="kpi-sub">SLA ' + (s.slaPct === null ? '—' : angka(s.slaPct, 1) + '%') + ' (' + s.sla + '/' + s.n + ')</span>' +
+                '<span class="kpi-sub">Lewat ' + s.lewat + ' · Anomali ' + s.anomali + '</span></button>';
+            }).join('') + '</div>' +
+
+            '<div class="td-aging-grid">' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + IconRegistry.svg('bar-chart-2') + '<span>Sebaran ' + esc(jalur.pendek) + '</span></div></div><div class="slot-card-body">' +
+            EMBER.map(function (l, i) {
+              const n = pilih.ember[i];
+              return '<div class="td-ember"><span>' + l + '</span><div class="td-ember-bar"><i style="width:' + (n / maxEmber * 100).toFixed(1) + '%;background:' + (i === 5 ? '#DC2626' : jalur.warna) + ';"></i></div><b>' + n + '</b></div>';
+            }).join('') + '</div></section>' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + IconRegistry.svg('building') + '<span>Rata-rata per Cabang (hari)</span></div>' +
+            '<button type="button" class="btn-secondary" data-aksi="csv-cabang">' + icon('download') + '<span>CSV</span></button></div><div id="tdCabang"></div></section></div>' +
+            '<section class="slot-card" id="tdDetail"></section>';
+
+          renderCabang(list);
+          renderDetail(list);
+
+          root.querySelectorAll('[data-f]').forEach(function (el) { el.addEventListener('change', function () { st[el.getAttribute('data-f')] = el.value; st.hal = 1; render(); }); });
+          root.querySelectorAll('[data-jalur]').forEach(function (el) { el.addEventListener('click', function () { st.jalur = el.getAttribute('data-jalur'); render(); }); });
+          root.querySelector('[data-aksi="reset"]')?.addEventListener('click', function () { st.periode = 'ALL'; st.cabang = 'ALL'; st.hal = 1; render(); });
+          root.querySelector('[data-aksi="muat"]').addEventListener('click', async () => {
+            const r = await this.store.ensureLoaded(ctx.token, true);
+            if (!r || !r.ok) { ctx.showToast((r && r.message) || 'Gagal memuat ulang.', true); return; }
+            render(); ctx.showToast('Data aging dimuat ulang.');
+          });
+          root.querySelector('[data-aksi="csv-cabang"]').addEventListener('click', function () {
+            unduhCsv('Aging_Cabang', ['Cabang', 'Total'].concat(JALUR.map(function (j) { return j.pendek; }), ['SLA ' + jalur.pendek + ' (%)', 'Lewat SLA/Anomali']),
+              rekapCabang(list).map(function (c) { return [c.cabang, c.total].concat(JALUR.map(function (j) { return angka(c[j.key], 2); }), [angka(c.sla, 1), c.masalah]); }));
+          });
+        };
+
+        const rekapCabang = function (list) {
+          const grup = {};
+          list.forEach(function (r) { (grup[r.cabang] = grup[r.cabang] || []).push(r); });
+          const out = Object.keys(grup).map(function (c) {
+            const g = grup[c], o = { cabang: c, total: g.length, sla: hitungStat(g, st.jalur).slaPct, masalah: g.filter(function (r) { return lewat(r) || anomali(r); }).length };
+            JALUR.forEach(function (j) { o[j.key] = hitungStat(g, j.key).rata; });
+            return o;
+          });
+          const arah = st.naik ? 1 : -1;
+          return out.sort(function (a, b) {
+            if (st.urut === 'cabang') return a.cabang.localeCompare(b.cabang) * arah;
+            const x = a[st.urut], y = b[st.urut];
+            if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+            return (x - y) * arah;
+          });
+        };
+
+        const renderCabang = function (list) {
+          const kol = [['cabang', 'Cabang'], ['total', 'Total']].concat(JALUR.map(function (j) { return [j.key, j.pendek]; }), [['sla', '% SLA'], ['masalah', 'Lewat / Anomali']]);
+          const host = root.querySelector('#tdCabang');
+          const rows = rekapCabang(list);
+          host.innerHTML = '<div class="shell-table-wrap td-cabang-wrap"><table class="shell-table"><thead><tr>' + kol.map(function (k) {
+            return '<th' + (k[0] === 'cabang' ? '' : ' class="td-num"') + '><button type="button" class="td-sort" data-urut="' + k[0] + '">' + esc(k[1]) + (st.urut === k[0] ? (st.naik ? ' ↑' : ' ↓') : '') + '</button></th>';
+          }).join('') + '</tr></thead><tbody>' + (rows.length ? rows.map(function (c) {
+            return '<tr><td>' + esc(c.cabang) + '</td><td class="td-num">' + c.total + '</td>' + JALUR.map(function (j) { return '<td class="td-num">' + angka(c[j.key], 2) + '</td>'; }).join('') +
+              '<td class="td-num">' + (c.sla === null ? '—' : angka(c.sla, 1) + '%') + '</td><td class="td-num">' + c.masalah + '</td></tr>';
+          }).join('') : '<tr><td colspan="8" class="shell-table-empty">Tidak ada data.</td></tr>') + '</tbody></table></div>';
+          host.querySelectorAll('[data-urut]').forEach(function (b) {
+            b.addEventListener('click', function () {
+              const k = b.getAttribute('data-urut');
+              if (st.urut === k) st.naik = !st.naik; else { st.urut = k; st.naik = k === 'cabang'; }
+              renderCabang(list);
+            });
+          });
+        };
+
+        const STATUS = [
+          ['PERIKSA', 'Lewat SLA & anomali', function (r) { return lewat(r) || anomali(r); }],
+          ['LEWAT', 'Lewat SLA (≥ 2 hari)', lewat],
+          ['ANOMALI', 'Anomali tanggal', anomali],
+          ['TANPA_QA', 'Perlu justifikasi', function (r) { return (lewat(r) || anomali(r)) && !r.justifikasi; }],
+          ['GANDA', 'Norek ganda', function (r) { return r.jumlahNorek > 1; }],
+          ['BELUM', 'Belum lapor goAML', function (r) { return !r.laporIso; }],
+          ['SEMUA', 'Semua data', function () { return true; }]
+        ];
+
+        const renderDetail = (list) => {
+          const host = root.querySelector('#tdDetail');
+          const uji = STATUS.filter(function (s) { return s[0] === st.status; })[0][2];
+          const q = st.cari.trim().toLowerCase();
+          const hasil = list.filter(function (r) {
+            return uji(r) && (!q || [r.nama, r.cif, r.norek, r.cabang, r.justifikasi].join(' ').toLowerCase().indexOf(q) !== -1);
+          });
+          const totalHal = Math.max(1, Math.ceil(hasil.length / perHal));
+          st.hal = Math.min(st.hal, totalHal);
+          const awal = (st.hal - 1) * perHal;
+          const pil = function (v) {
+            return v === null ? '<span class="td-kosong">—</span>' : '<span class="td-aging-pill ' + (v < 0 ? 'td-aging-crit' : v >= 2 ? 'td-aging-warn' : 'td-aging-ok') + '">' + v + '</span>';
+          };
+          host.innerHTML =
+            '<div class="slot-card-header"><div class="slot-card-title">' + IconRegistry.svg('clipboard-list') + '<span>Detail Kasus (' + hasil.length + ')</span></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + icon('search') + '</span><input type="text" class="form-input with-left-icon" data-d="cari" placeholder="Cari nama, CIF, norek…" value="' + esc(st.cari) + '" /></div>' +
+            '<select class="form-select" data-d="status" aria-label="Status">' + STATUS.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === st.status ? ' selected' : '') + '>' + esc(s[1]) + '</option>'; }).join('') + '</select>' +
+            '<button type="button" class="btn-secondary" data-d="csv">' + icon('download') + '<span>CSV</span></button></div></div>' +
+            '<div class="shell-table-wrap"><table class="shell-table td-detail-table"><thead><tr><th>Nasabah</th><th>Cabang</th><th>Tanggal</th>' +
+            JALUR.map(function (j) { return '<th class="td-num">' + esc(j.pendek) + '</th>'; }).join('') + '<th>Justifikasi QA</th></tr></thead><tbody>' +
+            (hasil.length ? hasil.slice(awal, awal + perHal).map(function (r) {
+              const edit = st.edit === r.baris;
+              return '<tr><td><strong>' + esc(r.nama || '—') + '</strong><div class="td-mono">' + esc(r.norek || '—') + '</div>' +
+                (r.laporIso ? '<span class="td-tanda td-tanda-lapor">Sudah lapor</span>' : '') +
+                (r.jumlahNorek > 1 ? '<button type="button" class="td-tanda td-tanda-ganda" data-ganda="' + esc(r.norek) + '" title="Tampilkan semua baris dengan norek ini">Norek ganda (' + r.jumlahNorek + ')</button>' : '') + '</td>' +
+                '<td>' + esc(r.cabang) + '</td>' +
+                '<td class="td-mono td-tgl">KAOPS ' + esc(r.kaopsDisplay || '—') + '<br>Tunda ' + esc(r.tglTundaDisplay || '—') + '<br>BA ' + esc(r.baDisplay || '—') + '<br>goAML ' + esc(r.laporDisplay || r.catatanLapor || '—') + '</td>' +
+                JALUR.map(function (j) { return '<td class="td-num">' + pil(r[j.key]) + '</td>'; }).join('') +
+                '<td class="td-qa">' + (edit
+                  ? '<textarea class="form-textarea" rows="3" maxlength="1000" data-qa-teks>' + esc(r.justifikasi) + '</textarea><div class="td-aksi"><button type="button" class="btn-primary" data-qa-simpan="' + r.baris + '">Simpan</button><button type="button" class="btn-secondary" data-qa-batal>Batal</button></div>'
+                  : '<div>' + (r.justifikasi ? esc(r.justifikasi) : '<span class="td-kosong">Belum diisi</span>') + '</div>' + (caps.canReviewer ? '<button type="button" class="td-link" data-qa-ubah="' + r.baris + '">' + (r.justifikasi ? 'Ubah' : 'Isi justifikasi') + '</button>' : '')) + '</td></tr>';
+            }).join('') : '<tr><td colspan="8" class="shell-table-empty">Tidak ada kasus yang cocok.</td></tr>') + '</tbody></table></div>' +
+            pager('hal', 'Menampilkan ' + (hasil.length ? awal + 1 : 0) + '–' + Math.min(hasil.length, awal + perHal) + ' dari ' + hasil.length, st.hal, totalHal);
+
+          const cari = host.querySelector('[data-d="cari"]');
+          cari.addEventListener('input', function () {
+            st.cari = cari.value; st.hal = 1; renderDetail(list);
+            const el = root.querySelector('[data-d="cari"]'); el.focus(); el.setSelectionRange(el.value.length, el.value.length);
+          });
+          host.querySelector('[data-d="status"]').addEventListener('change', function (e) { st.status = e.target.value; st.hal = 1; renderDetail(list); });
+          host.querySelectorAll('[data-hal]').forEach(function (b) { b.addEventListener('click', function () { st.hal += Number(b.getAttribute('data-hal')); renderDetail(list); }); });
+          host.querySelectorAll('[data-ganda]').forEach(function (b) { b.addEventListener('click', function () { st.cari = b.getAttribute('data-ganda'); st.status = 'GANDA'; st.hal = 1; renderDetail(list); }); });
+          host.querySelectorAll('[data-qa-ubah]').forEach(function (b) { b.addEventListener('click', function () { st.edit = Number(b.getAttribute('data-qa-ubah')); renderDetail(list); root.querySelector('[data-qa-teks]').focus(); }); });
+          host.querySelector('[data-qa-batal]')?.addEventListener('click', function () { st.edit = null; renderDetail(list); });
+          host.querySelector('[data-qa-simpan]')?.addEventListener('click', async (e) => {
+            const btn = e.currentTarget, baris = Number(btn.getAttribute('data-qa-simpan'));
+            const rec = list.filter(function (r) { return r.baris === baris; })[0];
+            btn.disabled = true;
+            try {
+              const res = await GasRpcClient.call('apiTundaSaveJustifikasiQa', ctx.token, { baris: baris, nama: rec.nama, norek: rec.norek, teks: host.querySelector('[data-qa-teks]').value });
+              if (!res || !res.ok) { ctx.showToast((res && res.message) || 'Gagal menyimpan justifikasi.', true); return; }
+              rec.justifikasi = res.teks; st.edit = null;
+              ctx.showToast(res.message); renderDetail(list);
+            } catch (err) {
+              ctx.showToast('Gagal menyimpan justifikasi: ' + err.message, true);
+            } finally { btn.disabled = false; }
+          });
+          host.querySelector('[data-d="csv"]').addEventListener('click', function () {
+            unduhCsv('Aging_Detail', ['Nama', 'CIF', 'Norek', 'Cabang', 'Email KAOPS', 'Tunda', 'BA Cabang', 'Lapor goAML'].concat(JALUR.map(function (j) { return j.pendek; }), ['Jumlah Norek', 'Justifikasi QA']),
+              hasil.map(function (r) {
+                return [r.nama, "'" + r.cif, "'" + r.norek, r.cabang, r.kaopsDisplay, r.tglTundaDisplay, r.baDisplay, r.laporDisplay || r.catatanLapor]
+                  .concat(JALUR.map(function (j) { return r[j.key] === null ? '' : r[j.key] < 0 ? "'" + r[j.key] : r[j.key]; }), [r.jumlahNorek, r.justifikasi]);
+              }));
+          });
+        };
+
+        render();
+      }
+    }
+
+    /* ==================== EDITOR LOG ==================== */
+    const PANTAU_KEY = 'hiportal_tunda_editor_pantau';
+    const PANTAU_AWAL = ['cif', 'norek', 'kaopsTgl', 'tunda', 'jam', 'cabang', 'batch', 'saldo', 'buka', 'lapor', 'ba'];
+
+    class TundaEditorLogView {
+      constructor(store) { this.store = store; }
+
+      async mount(ctx) {
+        const root = ctx.container;
+        let pantau = PANTAU_AWAL;
+        try { const p = JSON.parse(SafeStorage.get(PANTAU_KEY) || 'null'); if (Array.isArray(p) && p.length) pantau = p; } catch (e) { /* pakai bawaan */ }
+        const st = { mode: 'PANTAU', kolom: '', cari: '', halaman: 1, atur: false };
+        const ubah = new Map(); // "baris|kolom" -> perubahan yang belum disimpan
+        let data = null, urutan = 0;
+
+        const muat = async () => {
+          const no = ++urutan;
+          root.querySelector('[data-grid]')?.classList.add('td-memuat');
+          let res;
+          try {
+            res = await GasRpcClient.call('apiTundaQueryEditor', ctx.token, { mode: st.mode, kolom: st.kolom, pantau: pantau, cari: st.cari, halaman: st.halaman });
+          } catch (err) { res = { ok: false, message: err.message }; }
+          if (no !== urutan) return;
+          if (!res || !res.ok) {
+            if (data) { ctx.showToast((res && res.message) || 'Gagal memuat log.', true); render(); }
+            else root.innerHTML = '<div class="shell-card">' + esc((res && res.message) || 'Gagal memuat log Penundaan.') + '</div>';
+            return;
+          }
+          data = res; st.halaman = res.halaman;
+          render();
+        };
+
+        const sel = function (b, k) {
+          const id = b.baris + '|' + k.key, lama = b.nilai[k.key], u = ubah.get(id), nilai = u ? u.baru : lama;
+          const kelas = 'td-sel' + (u ? ' td-sel-ubah' : '') + (nilai === '' ? ' td-sel-kosong' : '') + (k.jenis === 'digits' || k.jenis === 'money' ? ' mono-input' : '');
+          return '<td><input class="form-input ' + kelas + '" data-id="' + esc(id) + '" aria-label="' + esc(k.label + ' baris ' + b.baris) + '"' +
+            (k.jenis === 'date' ? ' type="date"' : k.jenis === 'money' ? ' type="text" inputmode="decimal"' : ' type="text"') +
+            (k.jenis === 'dateText' ? ' placeholder="dd/mm/yyyy"' : '') + ' value="' + esc(nilai) + '" /></td>';
+        };
+
+        const render = () => {
+          const kolom = data.kolom;
+          const tampil = kolom.filter(function (k) { return k.key === 'nama' || pantau.indexOf(k.key) !== -1 || (st.mode === 'KOLOM' && st.kolom === k.key); });
+          const awal = (data.halaman - 1) * data.perHalaman;
+          root.innerHTML =
+            '<div class="page-header-row"><div class="page-title-block"><h1>Editor Log Penundaan</h1><p>Lengkapi data yang masih kosong. Perubahan langsung tersimpan ke tab Penundaan; angka aging mengikuti perhitungan berikutnya.</p></div>' +
+            '<div class="td-aksi"><button type="button" class="btn-secondary" data-a="atur">' + icon('sliders') + '<span>Pilih kolom</span></button>' +
+            '<button type="button" class="topbar-icon-btn" data-a="muat" title="Muat ulang data">' + icon('refresh-cw') + '</button></div></div>' +
+            (st.atur ? '<section class="slot-card"><div class="slot-card-body"><strong>Kolom yang dipantau dan ditampilkan</strong><div class="td-pilih-kolom">' + kolom.filter(function (k) { return k.key !== 'nama'; }).map(function (k) {
+              return '<label><input type="checkbox" data-pantau="' + k.key + '"' + (pantau.indexOf(k.key) !== -1 ? ' checked' : '') + ' /> ' + esc(k.label) + '</label>';
+            }).join('') + '</div></div></section>' : '') +
+            '<div class="td-chip-row">' + kolom.filter(function (k) { return data.kosongPerKolom[k.key] > 0; }).map(function (k) {
+              return '<button type="button" class="td-chip' + (st.mode === 'KOLOM' && st.kolom === k.key ? ' active' : '') + '" data-chip="' + k.key + '">' + esc(k.label) + ' kosong <b>' + data.kosongPerKolom[k.key] + '</b></button>';
+            }).join('') + '</div>' +
+            '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + IconRegistry.svg('edit-3') + '<span>' + data.totalCocok + ' dari ' + data.totalAktif + ' baris</span></div>' +
+            '<div class="um-toolbar"><div class="um-search-wrap" style="min-width:190px;"><span class="input-icon-left">' + icon('search') + '</span><input type="text" class="form-input with-left-icon" data-cari placeholder="Cari lalu tekan Enter" value="' + esc(st.cari) + '" /></div>' +
+            '<select class="form-select" data-mode aria-label="Tampilkan"><option value="PANTAU"' + (st.mode === 'PANTAU' ? ' selected' : '') + '>Ada data kosong</option><option value="SEMUA"' + (st.mode === 'SEMUA' ? ' selected' : '') + '>Semua baris</option>' + (st.mode === 'KOLOM' ? '<option value="KOLOM" selected>Kolom terpilih kosong</option>' : '') + '</select></div></div>' +
+            '<div class="shell-table-wrap" data-grid><table class="shell-table td-editor-table"><thead><tr><th>Baris</th>' + tampil.map(function (k) { return '<th>' + esc(k.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+            (data.baris.length ? data.baris.map(function (b) { return '<tr><td class="td-mono">' + b.baris + '</td>' + tampil.map(function (k) { return sel(b, k); }).join('') + '</tr>'; }).join('')
+              : '<tr><td colspan="' + (tampil.length + 1) + '" class="shell-table-empty">Tidak ada baris yang cocok.</td></tr>') + '</tbody></table></div>' +
+            pager('hal', 'Menampilkan ' + (data.baris.length ? awal + 1 : 0) + '–' + (awal + data.baris.length) + ' dari ' + data.totalCocok, data.halaman, data.totalHalaman) + '</section>' +
+            '<div class="td-simpan-bar" data-bar></div>';
+          bar();
+
+          root.querySelectorAll('.td-sel').forEach(function (inp) {
+            inp.addEventListener('input', function () {
+              const id = inp.getAttribute('data-id'), p = id.split('|');
+              const b = data.baris.filter(function (x) { return x.baris === Number(p[0]); })[0];
+              if (inp.value.trim() === b.nilai[p[1]]) ubah.delete(id);
+              else ubah.set(id, { baris: b.baris, key: p[1], nama: b.nilai.nama, norek: b.nilai.norek, lama: b.nilai[p[1]], baru: inp.value.trim() });
+              inp.classList.toggle('td-sel-ubah', ubah.has(id));
+              inp.classList.toggle('td-sel-kosong', inp.value.trim() === '');
+              bar();
+            });
+          });
+          root.querySelector('[data-a="atur"]').addEventListener('click', function () { st.atur = !st.atur; render(); });
+          root.querySelector('[data-a="muat"]').addEventListener('click', muat);
+          root.querySelectorAll('[data-pantau]').forEach(function (c) {
+            c.addEventListener('change', function () {
+              const k = c.getAttribute('data-pantau');
+              pantau = c.checked ? pantau.concat([k]) : pantau.filter(function (x) { return x !== k; });
+              SafeStorage.set(PANTAU_KEY, JSON.stringify(pantau));
+              st.halaman = 1; muat();
+            });
+          });
+          root.querySelectorAll('[data-chip]').forEach(function (c) {
+            c.addEventListener('click', function () {
+              const k = c.getAttribute('data-chip'), aktif = st.mode === 'KOLOM' && st.kolom === k;
+              st.mode = aktif ? 'PANTAU' : 'KOLOM'; st.kolom = aktif ? '' : k; st.halaman = 1; muat();
+            });
+          });
+          const cari = root.querySelector('[data-cari]');
+          cari.addEventListener('change', function () { st.cari = cari.value.trim(); st.halaman = 1; muat(); });
+          root.querySelector('[data-mode]').addEventListener('change', function (e) { st.mode = e.target.value; st.kolom = ''; st.halaman = 1; muat(); });
+          root.querySelectorAll('[data-hal]').forEach(function (b) { b.addEventListener('click', function () { st.halaman += Number(b.getAttribute('data-hal')); muat(); }); });
+        };
+
+        const bar = () => {
+          const el = root.querySelector('[data-bar]');
+          el.classList.toggle('tampil', ubah.size > 0);
+          el.innerHTML = ubah.size ? '<span><b>' + ubah.size + '</b> perubahan belum disimpan</span><div class="td-aksi"><button type="button" class="btn-secondary" data-b="batal">Batalkan</button><button type="button" class="btn-primary" data-b="simpan">Simpan</button></div>' : '';
+          el.querySelector('[data-b="batal"]')?.addEventListener('click', function () { ubah.clear(); render(); });
+          el.querySelector('[data-b="simpan"]')?.addEventListener('click', async (e) => {
+            const btn = e.currentTarget; btn.disabled = true;
+            try {
+              const res = await GasRpcClient.call('apiTundaSaveEditor', ctx.token, Array.from(ubah.values()));
+              if (!res || (!res.ok && !res.gagal)) { ctx.showToast((res && res.message) || 'Gagal menyimpan.', true); return; }
+              res.tersimpan.forEach(function (t) { ubah.delete(t.baris + '|' + t.key); });
+              const g = res.gagal[0];
+              // Yang ditolak dibuang juga, supaya layar menampilkan isi Sheet yang sebenarnya.
+              res.gagal.forEach(function (x) { ubah.delete(x.baris + '|' + x.key); });
+              ctx.showToast(res.message + (g ? ' Baris ' + g.baris + ' (' + g.label + '): ' + g.alasan + '.' : ''), res.gagal.length > 0);
+              this.store.loadedAt = 0;
+              await muat();
+            } catch (err) {
+              ctx.showToast('Gagal menyimpan: ' + err.message, true);
+            } finally { btn.disabled = false; }
+          });
+        };
+
+        root.innerHTML = '<div class="shell-card" style="display:flex;align-items:center;gap:12px;"><div class="spinner"></div><span>Memuat log Penundaan…</span></div>';
+        await muat();
+      }
+    }
+
+    const store = HiPortal.stores.tunda;
+    const agingView = new TundaAgingView(store), editorView = new TundaEditorLogView(store);
+    global.PortalModules.register('assign-TUNDA-aging', function (ctx) { return agingView.mount(ctx); });
+    global.PortalModules.register('assign-TUNDA-editor-log', function (ctx) { return editorView.mount(ctx); });
+  })(window);
+</script>

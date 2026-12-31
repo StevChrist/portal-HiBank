@@ -346,6 +346,7 @@
         this.passwordVisible = false;
         this.routeSeq = 0;
         this._activeViewCleanup = null;
+        this._loaderSeq = 0;
       }
 
       queryDom() {
@@ -364,6 +365,130 @@
         const map = {};
         ids.forEach(function (id) { map[id] = document.getElementById(id); });
         return map;
+      }
+
+      ensurePostLoginLoader() {
+        if (!document.getElementById('postLoginLoaderStyles')) {
+          const style = document.createElement('style');
+          style.id = 'postLoginLoaderStyles';
+          style.textContent =
+            '.post-login-loader{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(240,241,242,0.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);opacity:1;transition:opacity 0.32s ease;}' +
+            '[data-theme="dark"] .post-login-loader{background:rgba(15,23,42,0.76);}' +
+            '.post-login-loader.is-fading{opacity:0;pointer-events:none;}' +
+            '.post-login-loader.hidden{display:none!important;}' +
+            '.post-login-loader-card{display:flex;flex-direction:column;align-items:center;gap:14px;width:min(320px,90vw);text-align:center;}' +
+            '.post-login-logo{display:flex;align-items:center;justify-content:center;min-height:46px;}' +
+            '.post-login-logo svg,.post-login-logo img{height:44px;width:auto;max-width:210px;display:block;}' +
+            '.post-login-text{font-size:14px;font-weight:600;letter-spacing:0.04em;color:#0F172A;}' +
+            '[data-theme="dark"] .post-login-text{color:#F1F5F9;}' +
+            '.post-login-progress-track{width:100%;height:7px;border-radius:999px;overflow:hidden;background:rgba(4,127,140,0.16);box-shadow:inset 0 1px 2px rgba(0,0,0,0.08);}' +
+            '[data-theme="dark"] .post-login-progress-track{background:rgba(255,255,255,0.14);}' +
+            '.post-login-progress-fill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#047F8C 0%,#84B9BF 55%,#D95829 100%);background-size:200% 100%;transition:width 0.6s cubic-bezier(0.22,1,0.36,1);animation:postLoginShimmer 1.4s linear infinite;}' +
+            '@keyframes postLoginShimmer{0%{background-position:200% 0;}100%{background-position:-200% 0;}}';
+          document.head.appendChild(style);
+        }
+
+        let overlay = document.getElementById('postLoginLoader');
+        if (!overlay) {
+          overlay = document.createElement('div');
+          overlay.id = 'postLoginLoader';
+          overlay.className = 'post-login-loader hidden';
+          overlay.setAttribute('role', 'status');
+          overlay.setAttribute('aria-live', 'polite');
+          overlay.innerHTML =
+            '<div class="post-login-loader-card">' +
+            '<div id="postLoginLogoSlot" class="post-login-logo"></div>' +
+            '<div class="post-login-text">Loading...</div>' +
+            '<div class="post-login-progress-track"><div id="postLoginProgressFill" class="post-login-progress-fill"></div></div>' +
+            '</div>';
+          document.body.appendChild(overlay);
+        }
+        return {
+          overlay: overlay,
+          logoSlot: document.getElementById('postLoginLogoSlot'),
+          fill: document.getElementById('postLoginProgressFill')
+        };
+      }
+
+      showPostLoginLoader() {
+        const seq = ++this._loaderSeq;
+        const ui = this.ensurePostLoginLoader();
+        if (ui.logoSlot) {
+          HibankLogoSvg.applyToSlots([ui.logoSlot], this.bootstrap && this.bootstrap.logoUrl);
+        }
+        ui.overlay.classList.remove('hidden', 'is-fading');
+        if (ui.fill) ui.fill.style.width = '14%';
+        return seq;
+      }
+
+      hidePostLoginLoaderImmediate() {
+        this._loaderSeq++;
+        const overlay = document.getElementById('postLoginLoader');
+        if (overlay) {
+          overlay.classList.remove('is-fading');
+          overlay.classList.add('hidden');
+        }
+        const fill = document.getElementById('postLoginProgressFill');
+        if (fill) fill.style.width = '0%';
+      }
+
+      getPrimaryPreloadStore() {
+        if (!this.user || !HiPortal.stores) return null;
+        const u = this.user;
+        if (u.isAdmin && HiPortal.stores.admin) return HiPortal.stores.admin;
+        const assign = u.assignments || {};
+        if (assign.KORESPONDENSI && HiPortal.stores.korespondensi) return HiPortal.stores.korespondensi;
+        if (assign.PENGKINIAN_DATA && HiPortal.stores.pengkinian) return HiPortal.stores.pengkinian;
+        if (assign.TUNDA && HiPortal.stores.tunda) return HiPortal.stores.tunda;
+        if ((assign.RISK_RATING || assign.LTKT || assign.LTKL) && HiPortal.stores.regReports) return HiPortal.stores.regReports;
+        if (assign.ADVISORY && HiPortal.stores.advisory) return HiPortal.stores.advisory;
+        if (u.isExecutive && HiPortal.stores.korespondensi) return HiPortal.stores.korespondensi;
+        return null;
+      }
+
+      async finishPostLoginLoader(seq) {
+        if (seq !== this._loaderSeq) return;
+        const fill = document.getElementById('postLoginProgressFill');
+        const overlay = document.getElementById('postLoginLoader');
+        if (!overlay) return;
+
+        const wait = function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
+        setTimeout(() => {
+          if (seq === this._loaderSeq && fill) fill.style.width = '38%';
+        }, 700);
+        setTimeout(() => {
+          if (seq === this._loaderSeq && fill) fill.style.width = '62%';
+        }, 1800);
+        setTimeout(() => {
+          if (seq === this._loaderSeq && fill) fill.style.width = '82%';
+        }, 3200);
+        setTimeout(() => {
+          if (seq === this._loaderSeq && fill) fill.style.width = '92%';
+        }, 4500);
+
+        const store = this.getPrimaryPreloadStore();
+        const token = this.token;
+        const preloadPromise = (store && token && typeof store.ensureLoaded === 'function' && (!store.isFresh || !store.isFresh()))
+          ? Promise.race([
+              store.ensureLoaded(token, false).catch(function () {}),
+              wait(10000)
+            ])
+          : Promise.resolve();
+
+        await Promise.all([wait(5000), preloadPromise]);
+        if (seq !== this._loaderSeq) return;
+
+        if (fill) fill.style.width = '100%';
+        await wait(350);
+        if (seq !== this._loaderSeq) return;
+
+        overlay.classList.add('is-fading');
+        await wait(320);
+        if (seq !== this._loaderSeq) return;
+
+        overlay.classList.add('hidden');
+        overlay.classList.remove('is-fading');
+        if (fill) fill.style.width = '0%';
       }
 
       showToast(message, isError) {
@@ -460,6 +585,7 @@
       }
 
       showLoginScreen(reason) {
+        this.hidePostLoginLoaderImmediate();
         this.executive.disconnect();
         this.setPopoverOpen(false);
         this.modal.close();
@@ -526,6 +652,7 @@
       }
 
       async handleLogout() {
+        this.hidePostLoginLoaderImmediate();
         const tok = this.token;
         if (this._activeViewCleanup) { try { this._activeViewCleanup(); } catch (e) {} this._activeViewCleanup = null; }
         this.executive.disconnect();
@@ -568,6 +695,7 @@
       }
 
       enterSession(session) {
+        const loaderSeq = this.showPostLoginLoader();
         this.token = session.token;
         this.user = session.user;
         this.navigation = session.navigation || [];
@@ -613,6 +741,7 @@
         }
 
         this.prefetchAllowedStores();
+        this.finishPostLoginLoader(loaderSeq);
       }
 
       findNavMeta(routeId, navItemId) {

@@ -4,7 +4,7 @@
    * HiPortal — PT Bank Hibank Indonesia (v2.1.0 OOP Architecture)
    *
    * OOP Role: Complete 9 Operational Menus for Assignment "Tunda" (hiTunda / IASC):
-   * 1. assign-TUNDA-aging        — Monitoring Aging (6-bucket Aging, Cohort & 8-row Table)
+   * 1. Umur Rekening             — dipakai sebagai tab di assign-TUNDA-aging (Module_Tunda_AgingDanEditorView)
    * 2. assign-TUNDA-cari-ba      — Cari & Split BA (Maker: Gmail IASC Manual + Auto-Download/Watchdog)
    * 3. assign-TUNDA-log-dwh      — Log & Lookup DWH (Maker: source_data.csv Auto-Lookup & Kertas Kerja)
    * 4. assign-TUNDA-laporan-csv  — Buat Laporan & CSV (Maker: Register BMKPT/MIUKK + Docs & Laporan_Tunda.csv)
@@ -886,20 +886,12 @@
         const kk = this.store.getKertasKerja();
         let currentXml = '', currentFileName = 'TUNDA_38278.xml';
 
-        const buildSampleLaporanCsv = () => {
-          const reg = (kk[0] && kk[0].nomorRegister) || '12.01/AML/XII/2026';
+        const buildLaporanCsv = () => {
+          const reg = (kk[0] && kk[0].nomorRegister) || '';
           const lines = ['ACC_NUM,TGL_TUNDA,STATIC,REG_NUM'];
           kk.forEach(function (r) { lines.push(r.norek + ',' + r.tglTunda + ',0,' + reg); });
           return lines.join('\n');
         };
-        const buildSampleSourceCsv = () => {
-          const lines = ['account,branch,currency_code,last_name,client_number,gender,birthdate,birth_place,mothers_name,ssn,nationality1,residence,tph_number,address,town,city,zip,country_code,state,email,occupation,source_of_wealth,opened,balance'];
-          kk.forEach(function (r) {
-            lines.push([r.norek, 'KC Tomang', 'IDR', r.nama, r.cif || '60380100', 'M', '1992-05-14', 'JAKARTA', 'SITI AMINAH', '3173011405920001', 'ID', 'ID', '08123456789', 'Jl. Jend. Sudirman No. 12', 'Tanah Abang', 'Jakarta Pusat', '10220', 'ID', 'DKI JAKARTA', 'nasabah@mail.id', 'Wiraswasta', 'Gaji', '2026-12-01', r.saldo || 0].join(','));
-          });
-          return lines.join('\n');
-        };
-
         ctx.container.innerHTML =
           '<div class="page-header-row"><div class="page-title-block"><h1>XML goAML v5.0.2 Generator &amp; Code Editor</h1><p>Konversi <code>Laporan_Tunda.csv</code> + <code>source_data.csv</code> menjadi berkas XML goAML standar PPATK.</p></div>' +
           '<span class="role-pill role-pill-REVIEWER">Step 7 · Maker &amp; Reviewer</span></div>' +
@@ -908,10 +900,10 @@
           '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('code') + '<span>Input Generator XML goAML</span></div>' +
           '<button type="button" id="xmlFillActiveBtn" class="btn-secondary" style="height:28px;padding:0 9px;font-size:11px;">Muat dari Kertas Kerja</button></div>' +
           '<div class="slot-card-body">' +
-          '<div class="kores-grid-2"><div class="form-group"><label class="form-label">Nomor Register (entity_reference)</label><input id="xmlRegNum" type="text" class="form-input mono-input" value="' + esc((kk[0] && kk[0].nomorRegister) || '12.01/AML/XII/2026') + '" /></div>' +
-          '<div class="form-group"><label class="form-label">Reporting User Code</label><input id="xmlUserCode" type="text" class="form-input mono-input" value="' + esc((ctx.user && ctx.user.username) || 'Alecander.Hartanto') + '" /></div></div>' +
-          '<div class="form-group"><label class="form-label">1. Laporan_Tunda.csv (Upload atau Tempel)</label><input id="xmlLapFile" type="file" accept=".csv" class="form-input" style="margin-bottom:6px;padding:6px;" /><textarea id="xmlLapTxt" class="form-textarea mono-input" rows="4" placeholder="ACC_NUM,TGL_TUNDA,STATIC,REG_NUM...">' + esc(buildSampleLaporanCsv()) + '</textarea></div>' +
-          '<div class="form-group"><label class="form-label">2. source_data.csv DWH (Upload atau Tempel)</label><input id="xmlSrcFile" type="file" accept=".csv" class="form-input" style="margin-bottom:6px;padding:6px;" /><textarea id="xmlSrcTxt" class="form-textarea mono-input" rows="4" placeholder="account,branch,last_name,client_number...">' + esc(buildSampleSourceCsv()) + '</textarea></div>' +
+          '<div class="kores-grid-2"><div class="form-group"><label class="form-label">Nomor Register (entity_reference)</label><input id="xmlRegNum" type="text" class="form-input mono-input" value="' + esc((kk[0] && kk[0].nomorRegister) || '') + '" /></div>' +
+          '<div class="form-group"><label class="form-label">Reporting User Code</label><input id="xmlUserCode" type="text" class="form-input mono-input" value="' + esc((ctx.user && ctx.user.username) || '') + '" /></div></div>' +
+          '<div class="form-group"><label class="form-label">1. Laporan_Tunda.csv (Upload atau Tempel)</label><input id="xmlLapFile" type="file" accept=".csv" class="form-input" style="margin-bottom:6px;padding:6px;" /><textarea id="xmlLapTxt" class="form-textarea mono-input" rows="4" placeholder="ACC_NUM,TGL_TUNDA,STATIC,REG_NUM...">' + esc(buildLaporanCsv()) + '</textarea></div>' +
+          '<div class="form-group"><label class="form-label">2. source_data.csv DWH (Upload atau Tempel)</label><input id="xmlSrcFile" type="file" accept=".csv" class="form-input" style="margin-bottom:6px;padding:6px;" /><textarea id="xmlSrcTxt" class="form-textarea mono-input" rows="4" placeholder="Unggah hasil query DWH: account,branch,last_name,client_number…"></textarea></div>' +
           '<button type="button" id="xmlGenBtn" class="btn-primary full">' + iconSvg('code', 'icon-sm') + '<span>Generate XML goAML v5.0.2</span></button></div></section>' +
 
           '<section class="slot-card"><div class="slot-card-header"><div class="slot-card-title">' + iconSvg('file-text') + '<span id="xmlEditorTitle">XML Code Editor · Siap Generate</span></div>' +
@@ -950,9 +942,8 @@
         readFileToTextarea(ctx.container.querySelector('#xmlSrcFile'), ctx.container.querySelector('#xmlSrcTxt'));
 
         ctx.container.querySelector('#xmlFillActiveBtn').addEventListener('click', function () {
-          ctx.container.querySelector('#xmlLapTxt').value = buildSampleLaporanCsv();
-          ctx.container.querySelector('#xmlSrcTxt').value = buildSampleSourceCsv();
-          ctx.showToast('CSV otomatis diisi dari Kertas Kerja Penundaan aktif.');
+          ctx.container.querySelector('#xmlLapTxt').value = buildLaporanCsv();
+          ctx.showToast('Laporan_Tunda.csv diisi dari Kertas Kerja. source_data.csv tetap diunggah dari hasil DWH.');
         });
 
         ctx.container.querySelector('#xmlGenBtn').addEventListener('click', async function () {
@@ -1066,7 +1057,6 @@
     };
     HiPortal.views.tundaOps = views;
 
-    global.PortalModules.register('assign-TUNDA-aging', function (ctx) { return views.aging.mount(ctx); });
     global.PortalModules.register('assign-TUNDA-cari-ba', function (ctx) { return views.cariBa.mount(ctx); });
     global.PortalModules.register('assign-TUNDA-log-dwh', function (ctx) { return views.logDwh.mount(ctx); });
     global.PortalModules.register('assign-TUNDA-laporan-csv', function (ctx) { return views.laporanCsv.mount(ctx); });

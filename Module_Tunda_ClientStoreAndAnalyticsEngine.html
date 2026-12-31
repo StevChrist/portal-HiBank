@@ -81,6 +81,16 @@
           if (r.modus) modusSet[r.modus] = true;
         });
         const availablePeriods = Object.keys(periodSet).sort();
+
+        // Grafik bulanan: Jan–Des bila data hanya satu tahun, selain itu 12 bulan terakhir.
+        const akhir = availablePeriods[availablePeriods.length - 1] || DomHelper.todayIso().slice(0, 7);
+        const satuTahun = !availablePeriods.length || availablePeriods[0].slice(0, 4) === akhir.slice(0, 4);
+        const akhirIdx = Number(akhir.slice(0, 4)) * 12 + (satuTahun ? 11 : Number(akhir.slice(5, 7)) - 1);
+        const monthKeys = [];
+        for (let i = akhirIdx - 11; i <= akhirIdx; i++) monthKeys.push(Math.floor(i / 12) + '-' + ('0' + (i % 12 + 1)).slice(-2));
+        const namaBulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const monthLabels = monthKeys.map(function (mk) { return namaBulan[Number(mk.slice(5)) - 1] + (satuTahun ? '' : ' ' + mk.slice(2, 4)); });
+        const monthCounts = monthKeys.map(function () { return 0; });
         const availableModuses = Object.keys(modusSet).sort();
 
         const filtered = list.filter(function (r) {
@@ -101,9 +111,6 @@
           agingMap[b] = { rekening: 0, cifSet: {} };
         });
 
-        const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-        const monthCounts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        const monthKeys = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
         const dailyMap = {};
 
         filtered.forEach(function (r) {
@@ -125,14 +132,9 @@
             agingMap[r.aging].cifSet[cifKey] = true;
           }
 
-          const mMatch = /^\d{4}-(\d{2})/.exec(String(r.monthKey || r.tglTundaIso || ''));
-          if (mMatch) {
-            const moIdx = parseInt(mMatch[1], 10) - 1;
-            if (moIdx >= 0 && moIdx < 12) monthCounts[moIdx] += 1;
-          }
-          if (r.tglTundaIso) {
-            dailyMap[r.tglTundaIso] = (dailyMap[r.tglTundaIso] || 0) + 1;
-          }
+          const moIdx = monthKeys.indexOf(r.monthKey);
+          if (moIdx !== -1) monthCounts[moIdx] += 1;
+          if (r.tglIso) dailyMap[r.tglIso] = (dailyMap[r.tglIso] || 0) + 1;
         });
 
         highValueList.sort(function (a, b) { return Number(b.saldo || 0) - Number(a.saldo || 0); });
@@ -157,8 +159,7 @@
           if (!cifByMonth[mk]) cifByMonth[mk] = {};
           cifByMonth[mk][String(r.cif || r.nama || r.norek).trim()] = true;
         });
-        const cohortMonthly = monthKeys.map(function (mm, idx) {
-          const mk = '2026-' + mm;
+        const cohortMonthly = monthKeys.map(function (mk, idx) {
           const ob = onboardByMonth[mk] || 0;
           const cf = cifByMonth[mk] ? Object.keys(cifByMonth[mk]).length : 0;
           const rPct = ob > 0 ? Number(((cf / ob) * 100).toFixed(3)) : 0;
@@ -170,7 +171,7 @@
         // Trend (Monthly or Daily)
         let trendLabels = monthLabels.slice();
         let trendCounts = monthCounts.slice();
-        let trendKeys = monthKeys.map(function (mm) { return '2026-' + mm; });
+        let trendKeys = monthKeys.slice();
         if (f.granularity === 'DAILY') {
           const sortedDays = Object.keys(dailyMap).sort().slice(-12);
           if (sortedDays.length) {
@@ -255,8 +256,38 @@
       }
 
       async fetchFromServer(token) {
-        return GasRpcClient.call('apiTundaSyncBundle', token);
+        const res = await GasRpcClient.call('apiTundaSyncBundle', token);
+        if (res && res.ok) {
+          res.records = TundaClientStore.unpackRecords(res.recordColumns, res.recordRows);
+          delete res.recordRows;
+        }
+        return res;
       }
+
+      /** Mengubah tabel ringkas dari server menjadi objek per rekening. */
+      static unpackRecords(columns, rows) {
+        const dmy = function (iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; };
+        return (rows || []).map(function (row) {
+          const r = {};
+          columns.forEach(function (c, i) { r[c] = row[i]; });
+          r.baris = Number(r.baris);
+          r.saldo = Number(r.saldo) || 0;
+          r.jumlahNorek = Number(r.jumlahNorek) || 0;
+          ['h1', 'h2', 'h3', 'h4'].forEach(function (k) { r[k] = r[k] === '' ? null : Number(r[k]); });
+          r.tglIso = r.laporIso || r.tglTundaIso;
+          r.monthKey = r.tglIso.slice(0, 7);
+          r.agingMonth = (r.tglIso || r.kaopsIso).slice(0, 7);
+          r.tglTundaDisplay = dmy(r.tglTundaIso);
+          r.bukaDisplay = dmy(r.bukaIso);
+          r.kaopsDisplay = dmy(r.kaopsIso);
+          r.baDisplay = dmy(r.baIso);
+          r.laporDisplay = dmy(r.laporIso);
+          r.statusLaporan = r.laporIso ? 'Dilaporkan goAML' : 'In Progress';
+          return r;
+        });
+      }
+
+      getRekapInfo() { return (this.data && this.data.rekap) || { ada: false, terakhir: '' }; }
 
       getRecords() { return (this.data && this.data.records) || []; }
       getOnboardDaily() { return (this.data && this.data.onboardDaily) || []; }

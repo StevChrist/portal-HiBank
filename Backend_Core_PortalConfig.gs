@@ -1,10 +1,11 @@
 /**
  * Backend_Core_PortalConfig.gs
- * HiPortal — PT Bank Hibank Indonesia (v2.1.0 OOP Architecture)
+ * HiPortal — PT Bank Hibank Indonesia (v2.7.0 OOP Architecture)
  *
  * OOP Role: Core Configuration & Assignment/RBAC Domain Registry
  * - Canonical PALLETE HIBANK colors + per-feature landmark accent colors
- * - Portal global constants, SSO corporate domains (@hibank.com / @hibank.co.id), 14 Kantor Cabang registry
+ * - Portal global constants, SSO corporate domains (@hibank.co.id), 14 Kantor Cabang registry
+ * - Tree-based Pengkinian Data Drive & Summary Sheet + 25 Branch Sheet IDs (Individu & Korporasi)
  * - 7 Official AML Assignments catalog with VIEW, MAKER, REVIEWER, KANTOR_CABANG roles & 10 Tunda routes
  * - AssignmentCatalog class: access normalization, sidebar navigation builder, route RBAC guard
  */
@@ -21,44 +22,106 @@ const HIBANK_PALETTE = Object.freeze({
  * ============================================================================
  * PUSAT KONFIGURASI ID GOOGLE SHEETS & DRIVE KANTOR (EDIT CUKUP DI SINI!)
  * ============================================================================
- * Saat migrasi ke akun Google Workspace kantor (@hibank.co.id), cukup ganti ID
- * di bawah ini dengan ID Google Sheet / Folder Drive milik kantor, lalu jalankan
- * fungsi `setupPortalDatabase()` sekali dari editor Apps Script.
- * (Atau jalankan `createOfficeSpreadsheets()` untuk otomatis membuat 7 Sheet kosong baru!)
  */
+// PERHATIAN: file di laptop lokal ini memakai ID DUMMY supaya tidak menyentuh Sheet kantor.
+// JANGAN menempel seluruh isi file ini ke Apps Script kantor; ubah hanya bagian yang disebut di PERUBAHAN.md.
 const PRODUCTION_RESOURCE_IDS = Object.freeze({
   // 1. Database Users & Audit Log
-  ADMIN_USERS_SHEET_ID: '1yEJTgGdeQceEtMR8NweGJ0IontyvqwWrvLJZCOucNiI',
+  ADMIN_USERS_SHEET_ID: 'DUMMY_ADMIN_USERS_SHEET_ID',
 
   // 2. Korespondensi (Logbook 42 kolom + Master Kantor + Register Nomor Memo)
-  KORESPONDENSI_SHEET_ID: '1C9UdqVLztORQtJvqJQvZlDLtULaBnmU5PXMHN822Lf0',
-  KORESPONDENSI_MEMO_SHEET_ID: '1ihGL9SKXZXOyEqplumFVtahMCpMWQWjMJIfI168Fd0k',
+  KORESPONDENSI_SHEET_ID: 'DUMMY_KORESPONDENSI_SHEET_ID',
+  KORESPONDENSI_MEMO_SHEET_ID: 'DUMMY_KORESPONDENSI_MEMO_SHEET_ID',
 
-  // 3. Pengkinian Data (Master + 14 Tab Cabang)
-  PENGKINIAN_SHEET_ID: '1l5dchkjQRu8lB8XmBIdMvLcIWW9uV4UQcOWsCU5B-_s',
+  // 3. Pengkinian Data (Tree Folder Utama + Sheet Summary Aggregator)
+  PENGKINIAN_ROOT_FOLDER_ID: 'DUMMY_PENGKINIAN_ROOT_FOLDER_ID',
+  PENGKINIAN_SUMMARY_SHEET_ID: 'DUMMY_PENGKINIAN_SUMMARY_SHEET_ID',
+  PENGKINIAN_SHEET_ID: 'DUMMY_PENGKINIAN_SHEET_ID',
 
   // 4. Tunda / IASC (Penundaan, Cust Onboard, Kertas Kerja, Revisi, Log Berita Acara)
-  TUNDA_SHEET_ID: '17OlP5FYIC8YFZPGZYTGCAEZe7TOuP9kvIIPq68JgENg',
-  TUNDA_BERITA_ACARA_FOLDER_ID: '1aYuJZQXZktjCe23Nq1IRTkrE6wUMre__',
-  TUNDA_ROOT_FOLDER_IASC_ID: '1VkLQZdt4krgi46uWI7SwtC-60UrwckR0',
-  TUNDA_CABANG_BA_FOLDER_ID: '1YdMSYxCdAa8tndc8NA2VsjvyD28k-bFI',
-  TUNDA_DOC_TEMPLATE_ID: '13FMCgr6INSqtfBwBFsG_ndAOaOEM2uWrI8BOdgeOMqA',
-  TUNDA_BA_CABANG_TEMPLATE_ID: '1Cop71Y8aM8K5-fIKcSH1pCHPclGB6mPURq6nIEmKGgE',
-  TUNDA_REGISTER_BMKPT_SHEET_ID: '1yqDIkU03iqzqYAwuSjaytAu19aeSrw-kY0Sz5OXha_I',
-  TUNDA_LOG_CABANG_SHEET_ID: '1MD6aSdmKKczseJWu2NC5rhJ7h8SePMGeDZaArPe7c8U',
+  TUNDA_SHEET_ID: 'DUMMY_TUNDA_SHEET_ID',
+  TUNDA_BERITA_ACARA_FOLDER_ID: 'DUMMY_TUNDA_BERITA_ACARA_FOLDER_ID',
+  TUNDA_ROOT_FOLDER_IASC_ID: 'DUMMY_TUNDA_ROOT_FOLDER_IASC_ID',
+  TUNDA_CABANG_BA_FOLDER_ID: 'DUMMY_TUNDA_CABANG_BA_FOLDER_ID',
+  TUNDA_DOC_TEMPLATE_ID: 'DUMMY_TUNDA_DOC_TEMPLATE_ID',
+  TUNDA_BA_CABANG_TEMPLATE_ID: 'DUMMY_TUNDA_BA_CABANG_TEMPLATE_ID',
+  TUNDA_REGISTER_BMKPT_SHEET_ID: 'DUMMY_TUNDA_REGISTER_BMKPT_SHEET_ID',
+  TUNDA_LOG_CABANG_SHEET_ID: 'DUMMY_TUNDA_LOG_CABANG_SHEET_ID',
 
   // 5. hiPRISM — Risk Rating Customer, LTKT (CTR), LTKL (IFTI)
-  HIPRISM_REG_REPORTS_SHEET_ID: '1z32zO9qNJ2qrl3tMpKozg1zDu32ukhWj_1KQjELOb7I',
+  HIPRISM_REG_REPORTS_SHEET_ID: 'DUMMY_HIPRISM_REG_REPORTS_SHEET_ID',
 
   // 6. Advisory (Log Kajian & Log Due Dilligence)
-  ADVISORY_SHEET_ID: '1LqeAqLfmmLcp2pTntAamAUjfPhCOuPddKh7O7h1sock'
+  ADVISORY_SHEET_ID: 'DUMMY_ADVISORY_SHEET_ID'
+});
+
+/**
+ * Mapping 14 Kantor Cabang ke masing-masing Google Sheet Individu & Korporasi
+ */
+const PENGKINIAN_BRANCH_FILES = Object.freeze({
+  'KC Tomang (KC Khusus)': Object.freeze({
+    indvId: 'DUMMY_KC_TOMANG_KC_KHUSUS_INDV',
+    korpId: 'DUMMY_KC_TOMANG_KC_KHUSUS_KORP'
+  }),
+  'KC A Yani Bandung': Object.freeze({
+    indvId: 'DUMMY_KC_A_YANI_BANDUNG_INDV',
+    korpId: ''
+  }),
+  'KC BKT Darmo Surabaya': Object.freeze({
+    indvId: 'DUMMY_KC_BKT_DARMO_SURABAYA_INDV',
+    korpId: 'DUMMY_KC_BKT_DARMO_SURABAYA_KORP'
+  }),
+  'KC Denpasar': Object.freeze({
+    indvId: 'DUMMY_KC_DENPASAR_INDV',
+    korpId: 'DUMMY_KC_DENPASAR_KORP'
+  }),
+  'KC Malahayati Lampung': Object.freeze({
+    indvId: 'DUMMY_KC_MALAHAYATI_LAMPUNG_INDV',
+    korpId: 'DUMMY_KC_MALAHAYATI_LAMPUNG_KORP'
+  }),
+  'KC Medan': Object.freeze({
+    indvId: 'DUMMY_KC_MEDAN_INDV',
+    korpId: ''
+  }),
+  'KCP Bumi Serpong Damai': Object.freeze({
+    indvId: 'DUMMY_KCP_BUMI_SERPONG_DAMAI_INDV',
+    korpId: 'DUMMY_KCP_BUMI_SERPONG_DAMAI_KORP'
+  }),
+  'KCP Daan Mogot': Object.freeze({
+    indvId: 'DUMMY_KCP_DAAN_MOGOT_INDV',
+    korpId: 'DUMMY_KCP_DAAN_MOGOT_KORP'
+  }),
+  'KCP Jatinegara': Object.freeze({
+    indvId: 'DUMMY_KCP_JATINEGARA_INDV',
+    korpId: 'DUMMY_KCP_JATINEGARA_KORP'
+  }),
+  'KCP Kelapa Gading': Object.freeze({
+    indvId: 'DUMMY_KCP_KELAPA_GADING_INDV',
+    korpId: 'DUMMY_KCP_KELAPA_GADING_KORP'
+  }),
+  'KCP Lippo Cikarang': Object.freeze({
+    indvId: 'DUMMY_KCP_LIPPO_CIKARANG_INDV',
+    korpId: 'DUMMY_KCP_LIPPO_CIKARANG_KORP'
+  }),
+  'KCP Mangga Dua': Object.freeze({
+    indvId: 'DUMMY_KCP_MANGGA_DUA_INDV',
+    korpId: 'DUMMY_KCP_MANGGA_DUA_KORP'
+  }),
+  'KCP Panglima Polim': Object.freeze({
+    indvId: 'DUMMY_KCP_PANGLIMA_POLIM_INDV',
+    korpId: 'DUMMY_KCP_PANGLIMA_POLIM_KORP'
+  }),
+  'KCP Surya Kencana': Object.freeze({
+    indvId: 'DUMMY_KCP_SURYA_KENCANA_INDV',
+    korpId: ''
+  })
 });
 
 const PORTAL_CONFIG = Object.freeze({
   APP_NAME: 'HiPortal',
   COMPANY_NAME: 'PT Bank Hibank Indonesia',
   PORTAL_TAGLINE: 'Internal Portal',
-  APP_VERSION: '2.4.0',
+  APP_VERSION: '4.4',
   LOGO_URL: '',
   ADMIN_SPREADSHEET_ID: PRODUCTION_RESOURCE_IDS.ADMIN_USERS_SHEET_ID,
   USERS_SHEET_NAME: 'Users',
@@ -143,7 +206,7 @@ const ASSIGNMENTS_CATALOG = Object.freeze([
     execKpis: Object.freeze([
       { label: 'Target CIF Refresh', icon: 'users', sub: 'Scheduled KYC updates' },
       { label: 'Verified & Updated', icon: 'check-circle', sub: 'Completed by branches' },
-      { label: 'Pending / In Progress', icon: 'clock', sub: 'Active branch follow-up' },
+      { label: 'Dalam Proses & Pending', icon: 'clock', sub: 'Active branch follow-up' },
       { label: 'Completion Rate', icon: 'bar-chart-2', sub: 'Overall refresh ratio' }
     ])
   }),
@@ -398,18 +461,23 @@ class AssignmentCatalog {
               routeId: 'assign-' + def.id + '-cabang-maker',
               assignmentId: def.id,
               featureId: def.id,
-              label: 'Input Pengkinian Cabang',
+              label: 'Input Pengkinian',
               icon: 'edit-3',
               accessMode: 'Kantor Cabang · Maker',
               roleContext: 'KANTOR_CABANG'
             });
           }
         } else if (def.tundaWorkflowMode) {
-          // 10 Official Tunda Menus with exact Role Mapping
           items.push({
             id: 'assign-TUNDA-aging', routeId: 'assign-TUNDA-aging', assignmentId: 'TUNDA', featureId: 'TUNDA',
             label: 'Monitoring Aging', icon: 'clock', accessMode: 'Tunda · Aging & Cohort', roleContext: hasView && !hasMaker && !hasReviewer ? 'VIEW' : 'DASHBOARD'
           });
+          if (hasMaker || hasReviewer) {
+            items.push({
+              id: 'assign-TUNDA-editor-log', routeId: 'assign-TUNDA-editor-log', assignmentId: 'TUNDA', featureId: 'TUNDA',
+              label: 'Editor Log', icon: 'edit-3', accessMode: 'Maker & Reviewer · Editor Log Penundaan', roleContext: hasMaker ? 'MAKER' : 'REVIEWER'
+            });
+          }
           if (hasMaker) {
             items.push(
               { id: 'assign-TUNDA-cari-ba', routeId: 'assign-TUNDA-cari-ba', assignmentId: 'TUNDA', featureId: 'TUNDA', label: 'Berita Acara', icon: 'file-text', accessMode: 'Maker · Daftar Berita Acara', roleContext: 'MAKER' },
@@ -535,7 +603,7 @@ class AssignmentCatalog {
       return {
         routeId: target, pageKind: 'READONLY_WORKPAPER', roleContext: hasReviewer ? 'REVIEWER' : 'VIEW', featureId: assignmentId,
         assignment: defCopy, sectionTitle: def.name, title: 'Kertas Kerja',
-        shortDesc: 'Monitoring daftar pengkinian data nasabah cabang (Read-Only).',
+        shortDesc: 'Monitoring daftar pengkinian data nasabah per cabang (Read-Only).',
         accessMode: hasReviewer ? def.name + ' · Review (Read-Only)' : def.name + ' · View Only'
       };
     }
@@ -543,14 +611,15 @@ class AssignmentCatalog {
     if (subpage === 'cabang-maker' && def.branchMakerMode && hasCabang) {
       return {
         routeId: target, pageKind: 'BRANCH_MAKER_WORKPAPER', roleContext: 'KANTOR_CABANG', featureId: assignmentId,
-        assignment: defCopy, sectionTitle: def.name, title: 'Input Pengkinian Cabang',
-        shortDesc: 'Kertas kerja Maker Kantor Cabang untuk mencatat hasil panggilan P1–P3 dan Ad-hoc.',
+        assignment: defCopy, sectionTitle: def.name, title: 'Input Pengkinian',
+        shortDesc: 'Workspace Kantor Cabang untuk melihat daftar target pengkinian dan menginput hasil pengkinian P1–P3.',
         accessMode: 'Kantor Cabang · Maker'
       };
     }
 
     const tundaRoutes = {
       'aging':       { roles: ['MAKER', 'REVIEWER', 'VIEW'], title: 'Monitoring Aging', mode: 'Tunda · Monitoring Aging & Cohort', desc: 'Analisis Aging Onboard–Tunda, Cohort bulanan, dan daftar rekening saldo tinggi.' },
+      'editor-log':  { roles: ['MAKER', 'REVIEWER'],         title: 'Editor Log', mode: 'Maker & Reviewer · Editor Log Penundaan', desc: 'Cari dan lengkapi data yang masih kosong di log Penundaan.' },
       'cari-ba':     { roles: ['MAKER'],                     title: 'Berita Acara', mode: 'Maker · Daftar Berita Acara', desc: 'Daftar otomatis lampiran PDF Berita Acara dari shared inbox Gmail yang tersimpan di Google Drive.' },
       'log-dwh':     { roles: ['MAKER'],                     title: 'Log & Lookup DWH', mode: 'Maker · Log & Lookup DWH', desc: 'Standarisasi format tanggal & auto-lookup source_data.csv berdasarkan Nama Nasabah.' },
       'laporan-csv': { roles: ['MAKER'],                     title: 'Buat Laporan & CSV', mode: 'Maker · Buat Laporan Docs & CSV', desc: 'Auto-generate nomor register BMKPT/MIUKK, surat Google Docs & Laporan_Tunda.csv.' },

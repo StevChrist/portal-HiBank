@@ -318,7 +318,51 @@
   html[data-theme="dark"] .td-aging-warn { color: #FDBA74; background: rgba(251, 146, 60, 0.20); }
   html[data-theme="dark"] .td-aging-ok { color: #5EEAD4; background: rgba(45, 212, 191, 0.18); }
 
+  /* Aging Proses & Editor Log */
+  .td-aksi { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .td-filter { margin-bottom: 12px; justify-content: flex-start; }
+  .td-pager-btn { height: 28px; padding: 0 10px; font-size: 11.5px; }
+  .td-num { text-align: right !important; font-variant-numeric: tabular-nums; }
+  .td-mono { font-family: var(--font-mono); font-size: 11.5px; }
+  .td-kosong { color: var(--hibank-ink-subtle); }
+  .td-kpi4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .td-jalur { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; border-left: 4px solid; }
+  .td-jalur.active { background: var(--hibank-orange-soft); }
+  .td-jalur .kpi-val { font-size: 22px; }
+  .td-jalur small { font-size: 12px; font-weight: 600; color: var(--hibank-ink-muted); }
+  .td-aging-grid { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr); gap: 12px; align-items: start; }
+  .td-ember { display: grid; grid-template-columns: 74px 1fr 44px; align-items: center; gap: 10px; padding: 7px 0; font-size: 12.5px; }
+  .td-ember b { text-align: right; font-variant-numeric: tabular-nums; }
+  .td-ember-bar { height: 12px; border-radius: 6px; background: var(--hibank-surface-alt); overflow: hidden; }
+  .td-ember-bar i { display: block; height: 100%; border-radius: 6px; }
+  .td-cabang-wrap { max-height: 300px; overflow: auto; }
+  .td-cabang-wrap td:first-child { white-space: nowrap; }
+  .td-sort { border: none; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+  .td-tgl { white-space: nowrap; line-height: 1.6; }
+  .td-tanda { display: inline-block; white-space: nowrap; margin: 4px 4px 0 0; padding: 1px 7px; border: none; border-radius: 999px; font: 700 10.5px/1.6 inherit; font-family: inherit; }
+  .td-tanda-lapor { background: rgba(22, 163, 74, 0.15); color: #15803D; }
+  .td-tanda-ganda { background: rgba(100, 116, 139, 0.20); color: var(--hibank-ink); cursor: pointer; }
+  html[data-theme="dark"] .td-tanda-lapor { color: #86EFAC; }
+  .td-qa { min-width: 190px; max-width: 280px; white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+  .td-qa .td-aksi { margin-top: 6px; }
+  .td-link { border: none; background: none; padding: 2px 0; font: 700 11.5px/1.5 inherit; font-family: inherit; color: var(--hibank-teal); cursor: pointer; text-decoration: underline; }
+  html[data-theme="dark"] .td-link { color: #5EEAD4; }
+  .td-chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .td-chip { border: 1px solid var(--hibank-border); background: var(--hibank-surface); color: var(--hibank-ink); border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 12px; cursor: pointer; }
+  .td-chip.active { border-color: var(--hibank-orange); background: var(--hibank-orange-soft); }
+  .td-pilih-kolom { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-top: 10px; font-size: 12.5px; }
+  .td-memuat { opacity: 0.5; pointer-events: none; }
+  .td-editor-table td { padding: 4px 5px; }
+  .td-editor-table .td-sel { height: 32px; min-width: 128px; font-size: 12px; padding: 0 8px; }
+  .td-editor-table td:nth-child(2) .td-sel { min-width: 210px; }
+  .td-editor-table .td-sel-kosong { border-color: var(--hibank-orange); background: var(--hibank-orange-soft); }
+  .td-editor-table .td-sel-ubah { border-color: var(--hibank-teal); box-shadow: 0 0 0 1px var(--hibank-teal); }
+  .td-simpan-bar { display: none; }
+  .td-simpan-bar.tampil { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--hibank-teal); border-radius: var(--radius-md); background: var(--hibank-surface); box-shadow: var(--shadow-md); }
+
   @media (max-width: 1120px) {
+    .td-aging-grid { grid-template-columns: minmax(0, 1fr); }
+    .td-kpi4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .td-row2 { grid-template-columns: 1fr; }
     .td-row3 { grid-template-columns: 1fr 1fr; }
     .td-xml-grid { grid-template-columns: 1fr; }
