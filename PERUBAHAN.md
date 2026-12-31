@@ -1,3 +1,53 @@
+# Audit log: akun Google, perangkat, dan tampilan ringkas (31 Desember 2026)
+
+Terpisah dari Tunda tahap 1 di bawah; boleh dipasang lebih dulu atau sesudahnya.
+
+## A. Ganti seluruh isi 5 file
+
+| File | Yang berubah |
+|---|---|
+| `Backend_Auth_AuthenticationAndUserAdminService` | Mencatat akun Google dan perangkat, blokir login beruntun ikut tercatat |
+| `Client_Core_BaseFrameworkAndUtilities` | Membuat ID perangkat di browser |
+| `Client_Core_PortalAppRouterAndShellController` | Mengirim ID perangkat saat login |
+| `Client_Admin_UserManagementStoreAndView` | Tampilan Ringkas / Detail, filter perangkat, peringatan |
+| `Style_03_AdminUserManagementPage` | Tampilan |
+
+## B. Code: ubah tiga fungsi
+
+Before:
+
+```js
+  return new AuthenticationService().login(d.identifier, d.password);
+}
+
+function apiLoginSso() {
+  return new AuthenticationService().loginWithSso();
+}
+
+function apiValidateSession(token) {
+  return new AuthenticationService().resumeSession(token);
+}
+```
+
+After:
+
+```js
+  return new AuthenticationService().login(d.identifier, d.password, d.device);
+}
+
+function apiLoginSso(device) {
+  return new AuthenticationService().loginWithSso(device);
+}
+
+function apiValidateSession(token, device) {
+  return new AuthenticationService().resumeSession(token, device);
+}
+```
+
+Tab `Audit_Log` otomatis mendapat dua kolom baru, `Akun_Google` dan `Perangkat`. Catatan lama tetap ada, dan kedua kolom itu kosong untuknya.
+
+---
+
 # Tunda tahap 1 (31 Desember 2026)
 
 Isi: aging proses 4 jalur, justifikasi QA, Editor Log, dan perbaikan bug Tunda.

@@ -63,15 +63,15 @@ function apiGetBootstrap() {
 
 function apiLogin(payload) {
   const d = payload || {};
-  return new AuthenticationService().login(d.identifier, d.password);
+  return new AuthenticationService().login(d.identifier, d.password, d.device);
 }
 
-function apiLoginSso() {
-  return new AuthenticationService().loginWithSso();
+function apiLoginSso(device) {
+  return new AuthenticationService().loginWithSso(device);
 }
 
-function apiValidateSession(token) {
-  return new AuthenticationService().resumeSession(token);
+function apiValidateSession(token, device) {
+  return new AuthenticationService().resumeSession(token, device);
 }
 
 function apiLogout(token) {

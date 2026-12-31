@@ -283,6 +283,24 @@
         return { short: list.slice(0, limit).join(' · ') + ' · +' + hidden + ' lainnya', full: full, hidden: hidden };
       }
 
+      /**
+       * Penanda perangkat untuk audit log: ID acak yang disimpan di browser ini, nama browser, dan sistem operasi.
+       * Dibuat sendiri di browser tanpa layanan luar. ID berganti bila data browser dihapus atau memakai mode penyamaran.
+       */
+      static deviceTag() {
+        let id = SafeStorage.get('hiportal_device_id') || '';
+        if (!/^[A-Z0-9]{6}$/.test(id)) {
+          const abjad = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+          id = Array.from(global.crypto.getRandomValues(new Uint8Array(6)), function (b) { return abjad[b % 32]; }).join('');
+          SafeStorage.set('hiportal_device_id', id);
+        }
+        const ua = navigator.userAgent;
+        const pilih = function (daftar) { return (daftar.find(function (d) { return d[0].test(ua); }) || [0, 'Lainnya'])[1]; };
+        return id + '|' +
+          pilih([[/Edg/, 'Edge'], [/OPR\//, 'Opera'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']]) + ' · ' +
+          pilih([[/Windows/, 'Windows'], [/Android/, 'Android'], [/iPhone|iPad/, 'iOS'], [/Mac OS/, 'macOS'], [/CrOS/, 'ChromeOS'], [/Linux/, 'Linux']]);
+      }
+
       static escapeHtml(str) {
         return String(str == null ? '' : str)
           .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')

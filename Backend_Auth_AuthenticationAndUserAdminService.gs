@@ -16,12 +16,12 @@ const USERS_HEADERS = Object.freeze([
   'Status', 'Created_At', 'Password_Updated_At', 'Branch_Scope'
 ]);
 
-const AUDIT_HEADERS = Object.freeze(['Timestamp', 'Event', 'Actor', 'Scope', 'Detail']);
+const AUDIT_HEADERS = Object.freeze(['Timestamp', 'Event', 'Actor', 'Scope', 'Detail', 'Akun_Google', 'Perangkat']);
 const USERS_CACHE_KEY = 'HIPORTAL_USERS_SHEET_CACHE_V1';
 const USERS_CACHE_TTL_SECONDS = 300; // every admin save clears it immediately; 5 min only bounds manual sheet edits
 const LOGIN_MAX_PER_MINUTE = 10;     // percobaan login per akun per menit
 const SESSION_MAX_PER_USER = 20;     // sesi aktif per akun; yang paling lama dikeluarkan lebih dulu
-const AUDIT_READY_CACHE_KEY = 'HIPORTAL_AUDIT_SHEET_READY_V1';
+const AUDIT_READY_CACHE_KEY = 'HIPORTAL_AUDIT_SHEET_READY_V2';
 const AUDIT_ARCHIVE_SHEET_NAME = 'Audit_Log_Archive';
 const AUDIT_PAGE_DEFAULT = 300;
 const AUDIT_PAGE_MAX = 1000;
@@ -88,6 +88,20 @@ class CryptoHelper {
 }
 
 class AuditLogRepository {
+  /**
+   * Identitas perangkat dari browser, contoh "7KQ2MX|Chrome · Windows". Nilai dengan bentuk lain diabaikan.
+   * Apps Script tidak menyediakan alamat IP pengunjung, jadi ID acak per browser ini yang dipakai.
+   */
+  static cleanDevice(raw) {
+    const m = /^([A-Z0-9]{6})\|([A-Za-z0-9 ·]{1,40})$/.exec(String(raw || ''));
+    return m ? m[1] + ' · ' + m[2].trim() : '';
+  }
+
+  /** Perangkat untuk semua catatan pada proses yang sedang berjalan. */
+  static setDevice(device) {
+    AuditLogRepository.device = device || '';
+  }
+
   static getAdminSpreadsheet() {
     try {
       if (PORTAL_CONFIG.ADMIN_SPREADSHEET_ID) {
@@ -103,7 +117,8 @@ class AuditLogRepository {
   static ensureAuditSheet(ss) {
     if (!ss) return null;
     const res = BaseSheetRepository.getOrCreateSheet(ss, PORTAL_CONFIG.AUDIT_SHEET_NAME);
-    if (res.isNew || res.sheet.getLastRow() === 0) {
+    const kolomKurang = !res.isNew && String(res.sheet.getRange(1, AUDIT_HEADERS.length).getValue() || '') !== AUDIT_HEADERS[AUDIT_HEADERS.length - 1];
+    if (res.isNew || kolomKurang) {
       res.sheet.getRange(1, 1, 1, AUDIT_HEADERS.length).setValues([AUDIT_HEADERS]);
       BaseSheetRepository.styleHeaderRow(res.sheet, AUDIT_HEADERS.length);
     }
@@ -125,6 +140,10 @@ class AuditLogRepository {
     return sheet;
   }
 
+  static deviceId() {
+    return String(AuditLogRepository.device || '-').slice(0, 6);
+  }
+
   static clip(value, maxLen) {
     const str = String(value == null ? '' : value);
     return str.length > maxLen ? str.slice(0, maxLen - 1) + '…' : str;
@@ -137,18 +156,21 @@ class AuditLogRepository {
       AuditLogRepository.clip(event, 60),
       AuditLogRepository.clip(actor || '-', 120),
       AuditLogRepository.clip(scope || '-', 80),
-      AuditLogRepository.clip(detail || '', AUDIT_DETAIL_MAX_CHARS)
+      AuditLogRepository.clip(detail || '', AUDIT_DETAIL_MAX_CHARS),
+      actor === 'system' ? '' : AuthenticationService.getActiveGoogleEmail(),
+      actor === 'system' ? '' : (AuditLogRepository.device || '')
     ];
     try {
       const ss = AuditLogRepository.getAdminSpreadsheet();
       if (ss) {
         // appendRow is atomic in Sheets, so simultaneous users never overwrite each other's rows.
-        AuditLogRepository.getWritableSheet(ss).appendRow(row);
+        // Username yang diketik saat login ikut tercatat, jadi teks berawalan = atau + tidak boleh menjadi rumus.
+        AuditLogRepository.getWritableSheet(ss).appendRow(row.map(function (v) { return /^[=+]/.test(v) ? "'" + v : v; }));
         return;
       }
       const props = PropertiesService.getScriptProperties();
       const existing = JSON.parse(props.getProperty('HIPORTAL_AUDIT_V3') || '[]');
-      existing.unshift({ timestamp: row[0], event: row[1], actor: row[2], scope: row[3], detail: row[4] });
+      existing.unshift({ timestamp: row[0], event: row[1], actor: row[2], scope: row[3], detail: row[4], google: row[5], device: row[6] });
       if (existing.length > AUDIT_PROPS_MAX_ITEMS) existing.length = AUDIT_PROPS_MAX_ITEMS;
       props.setProperty('HIPORTAL_AUDIT_V3', JSON.stringify(existing));
     } catch (err) {
@@ -176,7 +198,7 @@ class AuditLogRepository {
     const ts = r[0] instanceof Date
       ? Utilities.formatDate(r[0], 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss')
       : String(r[0] || '');
-    return { row: rowNumber, timestamp: ts, event: String(r[1] || ''), actor: String(r[2] || ''), scope: String(r[3] || ''), detail: String(r[4] || '') };
+    return { row: rowNumber, timestamp: ts, event: String(r[1] || ''), actor: String(r[2] || ''), scope: String(r[3] || ''), detail: String(r[4] || ''), google: String(r[5] || ''), device: String(r[6] || '') };
   }
 
   /**
@@ -244,10 +266,8 @@ class AuditLogRepository {
       const values = sheet.getRange(2, 1, moveCount, AUDIT_HEADERS.length).getValues();
       const res = BaseSheetRepository.getOrCreateSheet(ss, AUDIT_ARCHIVE_SHEET_NAME);
       const archive = res.sheet;
-      if (res.isNew || archive.getLastRow() === 0) {
-        archive.getRange(1, 1, 1, AUDIT_HEADERS.length).setValues([AUDIT_HEADERS]);
-        BaseSheetRepository.styleHeaderRow(archive, AUDIT_HEADERS.length);
-      }
+      archive.getRange(1, 1, 1, AUDIT_HEADERS.length).setValues([AUDIT_HEADERS]);
+      if (res.isNew) BaseSheetRepository.styleHeaderRow(archive, AUDIT_HEADERS.length);
       archive.getRange(archive.getLastRow() + 1, 1, values.length, AUDIT_HEADERS.length).setValues(values);
       SpreadsheetApp.flush();
       sheet.deleteRows(2, moveCount);
@@ -502,7 +522,9 @@ class AuthenticationService {
    * - Hard-blocks if duplicate email rows exist in Users sheet.
    * - Binds session token to `ssoEmail` and cross-verifies on every subsequent validateSession() call.
    */
-  loginWithSso() {
+  loginWithSso(device) {
+    const cleanDevice = AuditLogRepository.cleanDevice(device);
+    AuditLogRepository.setDevice(cleanDevice);
     const activeEmail = AuthenticationService.getActiveGoogleEmail();
     if (!activeEmail || activeEmail.indexOf('@') === -1) {
       return {
@@ -572,7 +594,8 @@ class AuthenticationService {
         username: matched.username,
         ssoEmail: activeEmail,
         issuedAt: issuedAt,
-        authMethod: 'SSO'
+        authMethod: 'SSO',
+        device: cleanDevice
       }),
       PORTAL_CONFIG.SESSION_TTL_SECONDS
     );
@@ -606,13 +629,16 @@ class AuthenticationService {
     } catch (e) { /* pembatas opsional: login tetap berjalan */ }
   }
 
-  login(identifier, password) {
+  login(identifier, password, device) {
+    const cleanDevice = AuditLogRepository.cleanDevice(device);
+    AuditLogRepository.setDevice(cleanDevice);
     const cleanId = String(identifier || '').trim().toLowerCase();
     const cleanPwd = String(password || '');
     if (!cleanId || !cleanPwd) {
       return { ok: false, code: 'VALIDATION_ERROR', message: 'Please enter both your username and password.' };
     }
     if (AuthenticationService.isLoginThrottled(cleanId)) {
+      AuditLogRepository.writeThrottled('limit:' + cleanId + ':' + AuditLogRepository.deviceId(), 60, 'LOGIN_BLOCKED', cleanId, '-', 'Lebih dari ' + LOGIN_MAX_PER_MINUTE + ' percobaan login dalam 1 menit');
       return { ok: false, code: 'LOGIN_THROTTLED', message: 'Terlalu banyak percobaan login pada akun ini. Silakan tunggu 1 menit, lalu coba lagi.' };
     }
 
@@ -639,7 +665,7 @@ class AuthenticationService {
     const issuedAt = new Date().toISOString();
     CacheService.getScriptCache().put(
       'HIPORTAL_SESS_' + token,
-      JSON.stringify({ token: token, userId: matched.userId, username: matched.username, issuedAt: issuedAt, authMethod: 'PASSWORD' }),
+      JSON.stringify({ token: token, userId: matched.userId, username: matched.username, issuedAt: issuedAt, authMethod: 'PASSWORD', device: cleanDevice }),
       PORTAL_CONFIG.SESSION_TTL_SECONDS
     );
     AuthenticationService.trackSession(matched.userId, token);
@@ -661,6 +687,7 @@ class AuthenticationService {
       return { ok: false, code: 'SESSION_CORRUPT', message: 'Session invalid. Please sign in again.' };
     }
 
+    AuditLogRepository.setDevice(session.device);
     const store = this.userRepo.loadAllWithMode();
     const matched = store.users.find(function (u) { return u.userId === session.userId && u.status === 'ACTIVE'; });
     if (!matched) {
@@ -688,12 +715,28 @@ class AuthenticationService {
     return this.buildSessionPayload(cleanToken, session.issuedAt, store.mode, matched);
   }
 
+  /** Sesi yang dibuat sebelum ada ID perangkat dilengkapi saat portal dibuka kembali. */
+  static saveSessionDevice(token, device) {
+    try {
+      const cache = CacheService.getScriptCache();
+      const session = JSON.parse(cache.get('HIPORTAL_SESS_' + token) || 'null');
+      if (!session || session.device === device) return;
+      session.device = device;
+      cache.put('HIPORTAL_SESS_' + token, JSON.stringify(session), PORTAL_CONFIG.SESSION_TTL_SECONDS);
+    } catch (e) { /* hanya pelengkap log */ }
+  }
+
   /** Page reload / reopened tab: validates the saved token and records the visit (throttled). */
-  resumeSession(token) {
+  resumeSession(token, device) {
     const res = this.validateSession(token);
     if (res && res.ok && res.user) {
+      const cleanDevice = AuditLogRepository.cleanDevice(device);
+      if (cleanDevice) {
+        AuditLogRepository.setDevice(cleanDevice);
+        AuthenticationService.saveSessionDevice(res.token, cleanDevice);
+      }
       AuditLogRepository.writeThrottled(
-        'resume:' + res.user.userId, AUDIT_ACTIVITY_THROTTLE_SECONDS,
+        'resume:' + res.user.userId + ':' + AuditLogRepository.deviceId(), AUDIT_ACTIVITY_THROTTLE_SECONDS,
         'SESSION_RESUMED', res.user.username, res.user.accessType, 'Membuka kembali HiPortal dengan sesi aktif'
       );
     }
@@ -715,7 +758,7 @@ class AuthenticationService {
     const label = (resolved.sectionTitle ? resolved.sectionTitle + ' › ' : '') + (resolved.title || target);
     const scope = (resolved.featureId || '-') + ':' + (resolved.roleContext || '-');
     const logged = AuditLogRepository.writeThrottled(
-      'page:' + user.userId + ':' + target, AUDIT_ACTIVITY_THROTTLE_SECONDS,
+      'page:' + user.userId + ':' + AuditLogRepository.deviceId() + ':' + target, AUDIT_ACTIVITY_THROTTLE_SECONDS,
       'MODULE_OPENED', user.username, scope,
       'Membuka ' + label + (user.branchScope ? ' [Cabang: ' + user.branchScope + ']' : '')
     );
@@ -728,7 +771,11 @@ class AuthenticationService {
     const cache = CacheService.getScriptCache();
     const raw = cache.get('HIPORTAL_SESS_' + cleanToken);
     if (raw) {
-      try { AuditLogRepository.write('LOGOUT', JSON.parse(raw).username, '-', 'Signed out by user'); } catch (e) { /* ignore */ }
+      try {
+        const session = JSON.parse(raw);
+        AuditLogRepository.setDevice(session.device);
+        AuditLogRepository.write('LOGOUT', session.username, '-', 'Signed out by user');
+      } catch (e) { /* ignore */ }
     }
     cache.remove('HIPORTAL_SESS_' + cleanToken);
     return { ok: true };

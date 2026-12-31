@@ -503,6 +503,21 @@
   .audit-scope { font-family: var(--font-mono); font-size: 11px; color: var(--hibank-ink-muted); white-space: nowrap; }
   .audit-detail { color: var(--hibank-ink-muted); font-size: 12px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  .audit-mode { display: inline-flex; border: 1px solid var(--hibank-border); border-radius: var(--radius-sm); overflow: hidden; }
+  .audit-mode button { height: 28px; padding: 0 10px; border: none; background: none; color: var(--hibank-ink-muted); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+  .audit-mode button.active { background: var(--hibank-teal); color: #fff; }
+  .audit-link { border: none; background: none; padding: 0; font: inherit; font-size: 12px; font-weight: 700; color: var(--hibank-teal); text-decoration: underline; cursor: pointer; white-space: nowrap; }
+  .audit-device .audit-link { font-family: var(--font-mono); }
+  .audit-device .audit-rel { white-space: nowrap; }
+  .audit-evts { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .audit-rincian td { background: var(--hibank-surface-alt); padding: 8px 14px; }
+  .audit-rincian ul { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+  .audit-rincian li { display: grid; grid-template-columns: 70px 190px minmax(0, 1fr); gap: 10px; align-items: center; padding: 4px 0; font-size: 12px; color: var(--hibank-ink-muted); overflow-wrap: anywhere; }
+  .audit-rincian .audit-evt { justify-self: start; }
+  .audit-alert { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 8px 12px; border-radius: var(--radius-sm); background: rgba(220, 38, 38, 0.08); color: var(--hibank-ink); font-size: 12.5px; }
+  .audit-alert .icon { color: #DC2626; flex-shrink: 0; }
+  .audit-alert.info { background: var(--hibank-teal-soft); }
+  html[data-theme="dark"] .audit-link { color: #5EEAD4; }
   .audit-pager { flex-wrap: wrap; gap: 8px; }
   .audit-pager-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 

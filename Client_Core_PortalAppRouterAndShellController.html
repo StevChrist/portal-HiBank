@@ -606,7 +606,7 @@
         btn.disabled = true;
         if (this.dom.ssoBtnLabel) this.dom.ssoBtnLabel.textContent = 'Authenticating SSO…';
         try {
-          const res = await GasRpcClient.call('apiLoginSso');
+          const res = await GasRpcClient.call('apiLoginSso', DomHelper.deviceTag());
           if (!res || !res.ok) {
             this.dom.loginErrorText.textContent = (res && res.message) || 'SSO @hibank.co.id tidak terdeteksi atau belum terdaftar. Silakan login dengan Username & Password.';
             this.dom.loginError.classList.remove('hidden');
@@ -633,7 +633,7 @@
         this.dom.loginSubmitBtn.disabled = true;
         this.dom.loginSubmitBtn.innerHTML = '<span class="spinner spinner-sm"></span><span>Signing in…</span>';
         try {
-          const res = await GasRpcClient.call('apiLogin', { identifier: id, password: pwd });
+          const res = await GasRpcClient.call('apiLogin', { identifier: id, password: pwd, device: DomHelper.deviceTag() });
           if (!res || !res.ok) {
             this.dom.loginErrorText.textContent = (res && res.message) || 'Invalid username or password.';
             this.dom.loginError.classList.remove('hidden');
@@ -912,7 +912,7 @@
         // Start restoring the saved session immediately (in parallel), instead of waiting for bootstrap first.
         const savedToken = SafeStorage.get(STORAGE_KEYS.SESSION_TOKEN);
         const sessionPromise = savedToken
-          ? GasRpcClient.call('apiValidateSession', savedToken).catch(function () { return null; })
+          ? GasRpcClient.call('apiValidateSession', savedToken, DomHelper.deviceTag()).catch(function () { return null; })
           : null;
         try {
           const inline = global.__HIPORTAL_BOOTSTRAP__;
